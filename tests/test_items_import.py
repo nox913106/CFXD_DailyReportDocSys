@@ -1,3 +1,4 @@
+import hashlib
 """自動儲存、告警列順序、照片位置、檢查項目維護、範本對應、歷史日報 Excel 匯入。
 
 真正的 CheckList 範本不放在 git：這裡依資料庫的檢查項目產生一份格式相同的活頁簿
@@ -382,10 +383,12 @@ def test_import_history_xlsx(app):
         assert dl.state == "queued" and [dl.step_map()[k]["status"] for k in ("upload", "link", "mail")] == ["skipped"] * 3
     preview = fm.c.get(f"/reports/{bid}/pdf")
     assert preview.status_code == 200 and preview.data.startswith(b"%PDF")
+    app.config["PDF_SUBPROCESS"] = True  # 正式 PDF 實際在子程序產生（與主機相同的路徑）
     with app.app_context():
         assert delivery.tick()
         dl = Delivery.query.filter_by(report_id=bid).one()
         assert dl.state == "done" and dl.pdf_md5, dl.step_map()
+        assert hashlib.md5(open(delivery.final_path(dl), "rb").read()).hexdigest() == dl.pdf_md5
         import pypdf
 
         text = "".join(pg.extract_text() for pg in pypdf.PdfReader(io.BytesIO(open(delivery.final_path(dl), "rb").read())).pages)

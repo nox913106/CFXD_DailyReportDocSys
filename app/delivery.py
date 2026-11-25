@@ -184,14 +184,20 @@ def _step_pdf(d):
     rel = os.path.join("final_pdf", f"{r.report_date:%Y}", f"{r.report_date:%m}", name)
     full = os.path.join(current_app.instance_path, rel)
     os.makedirs(os.path.dirname(full), exist_ok=True)
-    from .pdf.render_proc import render_lock, trim
+    from .pdf.render_proc import official_to_file, render_lock, trim, use_subprocess
 
-    with render_lock():  # 與預覽共用：全系統一次只產生一份 PDF
-        data, stamp = render_official(r)
-    trim()
     tmp = full + ".part"
-    with open(tmp, "wb") as fh:
-        fh.write(data)
+    with render_lock():  # 與預覽共用：全系統一次只產生一份 PDF
+        if use_subprocess():
+            # 子程序產生：維護服務常駐，自己產生的話會一直佔著產生時用掉的記憶體（約 0.7–1 GB）
+            stamp = official_to_file(r.id, tmp)
+            with open(tmp, "rb") as fh:
+                data = fh.read()
+        else:
+            data, stamp = render_official(r)
+            trim()
+            with open(tmp, "wb") as fh:
+                fh.write(data)
     os.replace(tmp, full)
     d.pdf_path, d.pdf_name, d.pdf_size = rel, name, len(data)
     d.pdf_md5, d.pdf_sha256 = hashlib.md5(data).hexdigest(), hashlib.sha256(data).hexdigest()
