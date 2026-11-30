@@ -112,7 +112,8 @@
 {% if w.known %}
 <details class="card wr-known">
   <summary><h3 class="inline">已知狀態，不列入異常（{{ w.known|length }}）</h3>
-    <span class="hint">檢查表勾「未上線」，或內容含 {{ w.keywords|join('、') }}</span></summary>
+    <span class="hint">未上線 {{ w.known_counts.not_launched }} · 關鍵字 {{ w.known_counts.known }}。
+      檢查表勾「未上線」（不論 Normal / Warning / Failed），或內容含 {{ w.keywords|join('、') }}</span></summary>
   <ul class="wr-resolved">
     {% for e in w.known %}<li>{% for t in e.sources %}<span class="wr-type t-{{ t }}">{{ TYPES[t][0] }}</span> {% endfor %}
       <span class="wr-state {{ e.state }}">{{ '未上線' if e.state == 'not_launched' else '已知：' ~ e.known_by }}</span>

@@ -210,6 +210,7 @@ def create_app():
         _add_missing_columns()
         _migrate_roles()
         seed_master_data()
+        _backfill_not_launched()
 
     from flask_wtf.csrf import CSRFError
 
@@ -268,6 +269,24 @@ def _add_missing_columns():
                 ddl = col.type.compile(dialect=db.engine.dialect)
                 with db.engine.begin() as conn:
                     conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}'))
+
+
+def _backfill_not_launched():
+    """v4.48.2 以前匯入的 Excel 日報沒有設定「未上線」：備註寫 Not officially launched、而且從來沒有人設定過
+    （None）的項目補成未上線。已經有人在填寫頁存過（True / False）的不動。只做一次。"""
+    from . import sysconf
+    from .models import ChecklistResult, note_says_not_launched
+
+    if sysconf.get("migr_not_launched_v1"):
+        return
+    n = 0
+    for res in ChecklistResult.query.filter(ChecklistResult.not_launched.is_(None),
+                                            ChecklistResult.note.ilike("%launch%")):
+        if note_says_not_launched(res.note):
+            res.not_launched = True
+            n += 1
+    sysconf.put("migr_not_launched_v1", n or -1)
+    db.session.commit()
 
 
 def _migrate_roles():

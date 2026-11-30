@@ -318,7 +318,9 @@ def test_import_history_xlsx(app):
     some = next(iter(first))
     d1, d2 = dt.date(2026, 10, 1), dt.date(2026, 10, 2)
     x1 = build_checklist_xlsx(items, d1, alarms=[_alarm("FW-01", "IPSec Tunnel"), _alarm("SW-02", "Fan", "Y")],
-                              results={("physical", some): ("F", "Fan failed")}, doc_no="Document ID : CFXD-SCA-RLY-DPR-000863")
+                              results={("physical", some): ("F", "Fan failed"),
+                                       ("physical", list(first)[1]): ("N", "Down, Not officially launched")},
+                              doc_no="Document ID : CFXD-SCA-RLY-DPR-000863")
     # 舊版範本：VM 少最後一項
     old = {**items, "vm": items["vm"][:-1]}
     all_n = {(sh, it.item_no): ("N", None) for sh, its in items.items() for it in its}
@@ -364,6 +366,9 @@ def test_import_history_xlsx(app):
         assert (b.alarm_new, b.alarm_known, b.alarm_false) == (1, 1, 0)  # UTM-01 是新的
         res = {r.item.item_no: (r.result, r.note) for r in a.results if r.item.sheet == "physical"}
         assert res[some] == ("F", "Fan failed")
+        # Excel 沒有未上線勾選欄：備註寫 Not officially launched 就設成未上線（勾 Normal 也一樣）
+        nl = {r.item.item_no: r.not_launched for r in a.results if r.item.sheet == "physical"}
+        assert nl[list(first)[1]] is True and nl[some] is None
         assert ChecklistResult.query.filter_by(report_id=b.id, result=None).count() == 1  # 舊範本沒有的 VM 項目
         assert "Nobody Here" in b.import_info["author"]
         bid = b.id

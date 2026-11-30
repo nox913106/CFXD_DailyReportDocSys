@@ -2765,14 +2765,15 @@ def test_checklist_flags_and_warroom_states(app):
     set_role(app, "boss", "file_manager")
     rid = report_id_from(alice.post("/reports/new", {"report_date": "2026-11-01"}))
     with app.app_context():
-        items = ChecklistItem.query.filter_by(sheet="physical", active=True).order_by(ChecklistItem.order).all()[:4]
+        items = ChecklistItem.query.filter_by(sheet="physical", active=True).order_by(ChecklistItem.order).all()[:5]
         res = {r.item_id: r for r in ChecklistResult.query.filter_by(report_id=rid)}
         ids = [res[i.id].id for i in items]
     form = {f"r_{x}": "N" for x in ids}
     form.update({f"r_{ids[0]}": "F", f"n_{ids[0]}": "Down date: 2026/04/16 Down", f"nl_{ids[0]}": "1",
                  f"r_{ids[1]}": "F", f"n_{ids[1]}": "vendor repair", f"rp_{ids[1]}": "1",
                  f"r_{ids[2]}": "W", f"n_{ids[2]}": "Certificate Error: no paid cert",
-                 f"r_{ids[3]}": "F", f"n_{ids[3]}": "Down date: 2026/08/16 Device Down"})
+                 f"r_{ids[3]}": "F", f"n_{ids[3]}": "Down date: 2026/08/16 Device Down",
+                 f"n_{ids[4]}": "Not officially launched", f"nl_{ids[4]}": "1"})  # 勾 Normal 但勾了未上線
     html = alice.get(f"/reports/{rid}/checklist/physical")
     assert 'name="nl_' in html and 'name="rp_' in html and "不會出現在 PDF" in html
     alice.post(f"/reports/{rid}/checklist/physical", form)
@@ -2804,15 +2805,48 @@ def test_checklist_flags_and_warroom_states(app):
         db.session.commit()
         data = warroom.build()
         ev = {e.key: e for e in data["events"] + data["known"]}
-        e0, e1, e2, e3 = (ev[("check", i.id)] for i in items)
-        assert len(data["events"]) + len(data["known"]) == 4  # 告警與檢查表合併，不重複
+        e0, e1, e2, e3, e4 = (ev[("check", i.id)] for i in items)
+        assert len(data["events"]) + len(data["known"]) == 5  # 告警與檢查表合併，不重複
+        # 勾了未上線的項目不論 Normal / Warning / Failed 都列入已知狀態（告警也併入，不算異常）
+        assert e4.state == "not_launched" and e4 in data["known"] and e4.severity == "" and "alarm" in e4.sources
         assert e0.sources == ["alarm", "check"] and e0.state == "not_launched" and e0 in data["known"]
         assert e2.state == "known" and e2.known_by.lower() == "certificate error"
         assert e1.state == "reported" and e1 in data["events"] and e1.at_least and e1.days == 2
         assert e3.state == "" and e3.first == date(2026, 8, 16) and not e3.at_least
-        assert data["counts"]["unreported"] == 1 and data["counts"]["reported"] == 1 and data["counts"]["known"] == 2
+        assert data["counts"]["unreported"] == 1 and data["counts"]["reported"] == 1 and data["counts"]["known"] == 3
+        assert data["known_counts"] == {"not_launched": 2, "known": 1}
     html = boss.get("/")
-    assert "已知狀態，不列入異常（2）" in html and "已通報" in html and "≥2" in html
+    assert "已知狀態，不列入異常（3）" in html and "未上線 2 · 關鍵字 1" in html and "已通報" in html and "≥2" in html
+
+
+def test_not_launched_from_excel_note(app):
+    """Excel 沒有「未上線」勾選欄：備註寫 Not officially launched 就是未上線（匯入時設定）；
+    舊版匯入的資料啟動時補一次，只補從來沒設定過的，有人存過的勾選不動。"""
+    from app import _backfill_not_launched, db, sysconf
+    from app.models import ChecklistItem, ChecklistResult, Report, note_says_not_launched
+
+    for t in ("Not officially launched", "Down, Not officially launched", "not  official launched", "NOT OFFICIALLY LAUNCH"):
+        assert note_says_not_launched(t), t
+    for t in ("", None, "launched", "officially launched", "Certificate Error"):
+        assert not note_says_not_launched(t), t
+    a = Browser(app)
+    a.login("alice")
+    rid = report_id_from(a.post("/reports/new", {"report_date": "2026-11-01"}))
+    with app.app_context():
+        rows = ChecklistResult.query.filter_by(report_id=rid).order_by(ChecklistResult.id).all()[:3]
+        for r, (note, nl) in zip(rows, (("Down, Not officially launched", None), ("Not officially launched", False),
+                                        ("OK", None))):
+            r.result, r.note, r.not_launched = "N", note, nl
+        sysconf.put("migr_not_launched_v1", None)
+        db.session.commit()
+        _backfill_not_launched()
+        got = [db.session.get(ChecklistResult, r.id).not_launched for r in rows]
+        assert got == [True, False, None]  # 沒設定過 → 補上；有人存過 False → 不動
+        assert sysconf.get("migr_not_launched_v1") == 1
+        rows[0].not_launched = None
+        db.session.commit()
+        _backfill_not_launched()  # 只做一次
+        assert db.session.get(ChecklistResult, rows[0].id).not_launched is None
 
 
 def test_original_images_after_close(app):

@@ -202,7 +202,8 @@ sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --u
 - **狀態**：檢查表每一列多了兩個勾選欄 **未上線**（Not officially launched）與 **已通報**（Reported：處理中、待料、已經通報）。
   只用於填寫與戰情室，**不出現在 PDF、不影響檢查結果與正式 PDF 的內容雜湊**；新增日報時跟著備註沿用前一份。
   勾「未上線」或內容含已知狀態關鍵字（後台可設定，預設 Not officially launched、end-of-life、EOL、Certificate Error；
-  Not officially launched 是給沒有勾選欄位的舊日報與匯入日報用）的事件列在下方收合的「已知狀態」，不算異常、不計入數字與趨勢；
+  Not officially launched 是給沒有勾選欄位的舊日報與匯入日報用）的事件列在下方收合的「已知狀態」，不算異常、不計入數字與趨勢。
+  勾了「未上線」的項目不論勾 Normal、Warning 或 Failed 都列入已知狀態；匯入 Excel 時，備註寫 Not officially launched 的項目自動勾「未上線」；
   勾「已通報」的仍算異常，標示已通報、排在未通報之後。上方數字：進行中異常、未通報、已通報、今日新增、今日解除、持續超過 M 天。
 - **持續與解除**：從最新一份往回逐份比對，連續出現的第一份日報到最新日期的天數就是持續天數（中斷重新起算）。
   說明 / 原因 / 備註寫了 `Down date: YYYY/MM/DD` 而且一路延續到系統最早的日報時，從那天起算；

@@ -1,3 +1,4 @@
+import re as _re
 from datetime import datetime
 
 from flask_login import UserMixin
@@ -341,7 +342,7 @@ class ChecklistResult(db.Model):
     result = db.Column(db.String(1))  # N / W / F；None 表示尚未勾選
     note = db.Column(db.Text, default="")
     # 只用於填寫與戰情室（不影響 PDF）：設備尚未正式上線、異常已通報（處理中、待料）
-    not_launched = db.Column(db.Boolean)
+    not_launched = db.Column(db.Boolean)  # 未上線（專用勾選）；None = 從來沒有人設定過
     reported = db.Column(db.Boolean)
 
     __table_args__ = (db.UniqueConstraint("report_id", "item_id"),)
@@ -654,3 +655,11 @@ class TeamsMessage(db.Model):
     attempts = db.Column(db.Integer, default=0, nullable=False)
     result = db.Column(db.String(512))
 
+
+
+NOT_LAUNCHED_RE = _re.compile(r"not\s*official(?:ly)?\s*launch", _re.I)
+
+
+def note_says_not_launched(note):
+    """Excel 沒有「未上線」勾選欄，備註寫 Not officially launched 就是未上線（容許大小寫、空白、officially / official）。"""
+    return bool(note) and bool(NOT_LAUNCHED_RE.search(note))

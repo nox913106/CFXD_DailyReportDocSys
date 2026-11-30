@@ -26,6 +26,7 @@ from flask import current_app
 
 from . import db, docno
 from .checklist_template import CHECK_COLS, align, item_key, sheet_rows
+from .models import note_says_not_launched
 from .models import (
     OFFICIAL_STATUSES,
     AlarmSummaryRow,
@@ -313,7 +314,8 @@ def import_one(filename, data, user, dry_run=False):
         ids.add(iid)
     for iid in ids:
         res, note = p.results.get(iid, (None, ""))
-        db.session.add(ChecklistResult(report_id=report.id, item_id=iid, result=res, note=note))
+        db.session.add(ChecklistResult(report_id=report.id, item_id=iid, result=res, note=note,
+                                       not_launched=True if note_says_not_launched(note) else None))
     # 正式 PDF 由維護服務產生（與結案後的流程相同，只是不上傳、不寄信）
     skip = {k: {"status": "skipped", "message": "Excel 匯入的過去日報不發送", "at": now.isoformat(timespec="seconds")}
             for k, _ in DELIVERY_STEPS if k != "pdf"}

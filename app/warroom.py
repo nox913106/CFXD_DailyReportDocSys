@@ -4,7 +4,8 @@
   真實告警（沒有結束時間）、現場待辦（有 Further Action）。
 - 同一件事只算一次：Alarm Summary 的告警對應到檢查表同一個項目的 Warning / Failed 時合併成一件（標示兩個來源）。
 - 狀態：
-  - 未上線：檢查表勾「未上線」（Not officially launched），或說明 / 原因 / 備註含已知狀態關鍵字 → 列在「已知狀態」，不算異常。
+  - 未上線：檢查表勾「未上線」（Not officially launched，不論勾 Normal / Warning / Failed），
+    或說明 / 原因 / 備註含已知狀態關鍵字 → 列在「已知狀態」，不算異常。
   - 已通報：檢查表勾「已通報」（Reported：處理中、待料）→ 仍算異常，標示已通報。
   - 其餘為未通報的異常。
 - 依據：已核准、已結案的正式日報；最新一份若是「待審核」也列入，標示「審核中」。草稿、退回不算。檢視者只看正式日報。
@@ -149,17 +150,18 @@ def _extract(reports, types, known_re):
     if not ids:
         return out
     want_alarm, want_check = "alarm" in types, "check" in types
-    abnormal = {i: [] for i in ids}  # report_id -> [(res, item)]
+    abnormal = {i: [] for i in ids}  # report_id -> [(res, item)]：Warning / Failed 或勾未上線的項目
     if want_alarm or want_check:
         q = (db.session.query(ChecklistResult, ChecklistItem).join(ChecklistItem)
-             .filter(ChecklistResult.report_id.in_(ids), ChecklistResult.result.in_(("W", "F"))))
+             .filter(ChecklistResult.report_id.in_(ids),
+                     ChecklistResult.result.in_(("W", "F")) | ChecklistResult.not_launched.is_(True)))
         for res, it in q:
             abnormal[res.report_id].append((res, it))
             if want_check:
                 key = ("check", it.id)
                 title = " ".join(x for x in (it.device_name, it.status_type) if x) or it.item_no
                 ev = Event(key, "check", title, it.description or "", res.note or "", it.category or it.device_type or "",
-                           severity=res.result, sources=["check"])
+                           severity=res.result if res.result in ("W", "F") else "", sources=["check"])
                 ev.state = "not_launched" if res.not_launched else ("reported" if res.reported else "")
                 out[res.report_id][key] = ev
     if want_alarm:
@@ -297,6 +299,8 @@ def _build(official_only, types):
     active = sorted((e for e in events if not e.is_known), key=order)
     data["events"] = active
     data["known"] = sorted((e for e in events if e.is_known), key=lambda e: (e.state, e.title))
+    data["known_counts"] = {"not_launched": sum(1 for e in data["known"] if e.state == "not_launched"),
+                            "known": sum(1 for e in data["known"] if e.state == "known")}
     if len(reports) > 1:
         prev = reports[1]
         data["resolved"] = [e for k, e in per[prev.id].items() if k not in per[latest.id] and not e.is_known]
