@@ -243,6 +243,7 @@ def detail(report_id):
         ai_enabled=ai_enabled(),
         can={
             "ai": _can_request_ai(u, report),
+            "ai_backfill": ai_enabled() and bool(perm.can_backfill_ai(u, report)),
             "edit": perm.can_edit(u, report), "submit": perm.can_submit(u, report),
             "withdraw": perm.can_withdraw(u, report),
             "delete": perm.can_delete(u, report),
@@ -386,6 +387,29 @@ def _can_request_ai(u, report):
     if not ai_enabled() or report.status not in ("draft", "rejected", "submitted"):
         return False
     return bool(perm.can_edit(u, report) or perm.can_review(u, report) or u.is_admin or u.role == "file_manager")
+
+
+@bp.route("/reports/<int:report_id>/ai/backfill", methods=["POST"])
+def backfill_ai(report_id):
+    """補產生 Excel 匯入日報的 AI 分析（依據補產生當下的檢查結果.md）。"""
+    report = get_report(report_id)
+    d = perm.can_backfill_ai(current_user, report)
+    if not d:
+        abort(403)
+    back = redirect(url_for("views.detail", report_id=report.id))
+    if not ai_enabled():
+        flash("AI 建議尚未啟用。", "error")
+        return back
+    if report.check_reports.filter(CheckReport.ai_status.in_(("pending", "running"))).count():
+        flash("這份日報的 AI 分析已在排隊或產生中，請稍後重新整理。", "error")
+        return back
+    snap = snapshot(report, "backfill", current_user, ai=True)
+    db.session.add(AuditLog(action="ai_backfill", actor_id=current_user.id, target=report.doc_no,
+                            detail=f"補產生匯入日報的 AI 分析（{report.report_date}）"))
+    db.session.commit()
+    flash("已排入 AI 分析，通常一兩分鐘內完成，請稍後重新整理。"
+          + ("" if snap.ai_status else "（AI 服務目前無法排入，請檢查 AI 設定）"), "success")
+    return back
 
 
 @bp.route("/reports/<int:report_id>/ai", methods=["POST"])

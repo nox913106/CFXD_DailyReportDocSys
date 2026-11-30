@@ -1,12 +1,29 @@
 {# 結案 / 作廢後：唯讀顯示當時的 AI 建議（不再產生、不顯示即時檢查結果）。最新一份完成的在上，較早的可展開。 #}
 {% set done = snaps|selectattr('ai_status', 'equalto', 'done')|list %}
+{% set any_ai = snaps|selectattr('ai_status')|list %}
+{% set busy = any_ai and any_ai[0].ai_status in ('pending', 'running') %}
 <section class="card no-print checks">
   <div class="ai-box">
     <div class="row-between">
-      <h3>AI 建議與提醒<span class="hint">（{{ report.status_label }}，當時的紀錄，唯讀）</span></h3>
-      {% if done %}<div class="actions"><a class="button secondary small"
-        href="{{ url_for('views.checks_md', report_id=report.id, snap=done[0].id) }}">下載當時的檢查結果.md</a></div>{% endif %}
+      <h3>AI 建議與提醒<span class="hint">（{{ report.status_label }}，{{ '補產生的分析' if report.imported else '當時的紀錄，唯讀' }}）</span></h3>
+      <div class="actions">
+        {% if can.ai_backfill and not busy %}
+        <form method="post" action="{{ url_for('views.backfill_ai', report_id=report.id) }}" class="inline"
+              onsubmit="return confirm('補產生這份匯入日報的 AI 分析？\n\n會呼叫一次 AI（雲端服務會計費）。匯入的日報沒有截圖，分析不含截圖相關檢查。')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="secondary small">{{ '重新產生 AI 分析' if done else '補產生 AI 分析' }}</button>
+        </form>
+        {% endif %}
+        {% if done %}<a class="button secondary small"
+          href="{{ url_for('views.checks_md', report_id=report.id, snap=done[0].id) }}">下載{{ '' if report.imported else '當時的' }}檢查結果.md</a>{% endif %}
+      </div>
     </div>
+    {% if busy %}
+    <p class="ai-wait">{{ any_ai[0].ai_state_label }}…依據 {{ any_ai[0].created_at.strftime('%m/%d %H:%M') }}
+      {{ any_ai[0].stage_label }}時的檢查結果.md。請稍後重新整理。</p>
+    {% elif any_ai and any_ai[0].ai_status == 'error' and (not done or any_ai[0].id > done[0].id) %}
+    <p class="flash error">AI 分析產生失敗：{{ any_ai[0].ai_error }}</p>
+    {% endif %}
     {% if done %}
     {% set s = done[0] %}
     <div class="ai-body">{{ s.ai_markdown|ai_html }}</div>
@@ -27,7 +44,10 @@
     </details>
     {% endif %}
     {% elif report.imported %}
-    <p class="hint">這是從 Excel 匯入的過去日報，沒有經過系統的送審與審核，所以沒有 AI 建議。</p>
+    {% if not busy %}<p class="hint">這是從 Excel 匯入的過去日報，沒有經過系統的送審與審核，所以沒有 AI 建議。
+      {%- if can.ai_backfill %}可以按「補產生 AI 分析」依據目前的檢查結果產生（不含截圖相關檢查）。
+      {%- elif ai_enabled %}檔案管理員可以補產生。{% endif %}</p>{% endif %}
+    {% elif busy %}
     {% elif snaps|selectattr('ai_status')|list %}
     {% set s = (snaps|selectattr('ai_status')|list)[0] %}
     <p class="hint">當時的 AI 建議沒有完成（{{ s.ai_state_label }}{% if s.ai_error %}：{{ s.ai_error }}{% endif %}）。</p>

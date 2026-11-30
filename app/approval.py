@@ -142,6 +142,15 @@ def can_submit(user, report):
     return Decision(user.is_admin or user.role in ("admin", "file_manager", "second_line", "first_line"))
 
 
+def can_backfill_ai(user, report):
+    """補產生 Excel 匯入日報的 AI 分析：檔案管理員以上（每次會呼叫 AI，雲端服務會計費）。"""
+    if not (user.is_admin or user.role == "file_manager"):
+        return Decision(False, None, "只有檔案管理員、系統管理員可以補產生匯入日報的 AI 分析。")
+    if not (report.imported and report.status == "closed"):
+        return Decision(False, None, "只有 Excel 匯入的過去日報需要補產生；系統建立的日報在送審時產生。")
+    return Decision(True, None, "")
+
+
 def can_withdraw(user, report):
     """收回送審：核准前，撰寫人或送審人自己收回成草稿修改，不用等審核者退回。系統管理員、檔案管理員也可以代為收回。"""
     if report.status != "submitted":
@@ -272,6 +281,7 @@ PERMISSION_MATRIX = (
         ("授權二線管理員代理", "yynnnn"),
         ("下載已結案的正式 PDF", "yyyyyn"),
         ("調閱已結案日報的原始圖檔（截圖、照片原檔，可整份打包下載）", "yyyyyn"),
+        ("補產生 Excel 匯入日報的 AI 分析", "yynnnn"),
     )),
     ("系統", (
         ("調整角色、指派系統管理員", "ynnnnn"),

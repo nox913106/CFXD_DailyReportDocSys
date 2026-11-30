@@ -2172,6 +2172,8 @@ def test_permission_matrix_matches_code(app):
         assigned = rep("submitted")
         assigned.approver_id = fm.id
         locked, failed = rep("closed", delivery_state="scheduled"), rep("closed", delivery_state="error")
+        imported = rep("closed")
+        imported.import_meta = "{\"author\": \"x\"}"
 
         def check(label, u):
             own = rep("submitted", author=u) if label in ("審核自己撰寫或送審的日報", "收回自己撰寫或送審的日報（核准前，回到草稿修改後再送審）") else None
@@ -2196,6 +2198,7 @@ def test_permission_matrix_matches_code(app):
                 "授權二線管理員代理": lambda: bool(perm.can_manage_delegations(u)),
                 "下載已結案的正式 PDF": lambda: u.role != "guest",
                 "調閱已結案日報的原始圖檔（截圖、照片原檔，可整份打包下載）": lambda: u.role != "guest",
+                "補產生 Excel 匯入日報的 AI 分析": lambda: bool(perm.can_backfill_ai(u, imported)),
                 "調整角色、指派系統管理員": lambda: perm.can_manage_users(u),
                 "本機緊急帳號（新增、改密碼、停用）": lambda: perm.can_manage_users(u),
                 "系統設定（AD、備份還原、健康檢查、PDF 範本、HTTPS、發送與通知、AI）": lambda: perm.can_manage_settings(u),

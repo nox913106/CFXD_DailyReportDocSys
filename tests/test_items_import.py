@@ -373,7 +373,39 @@ def test_import_history_xlsx(app):
         assert "Nobody Here" in b.import_info["author"]
         bid = b.id
     assert 'form="del-official"' in fm.get("/import/")  # 已匯入清單可以複選刪除
-    assert "從 Excel 匯入的過去日報，沒有經過系統的送審與審核，所以沒有 AI 建議" in fm.get(f"/reports/{bid}")
+    html = fm.get(f"/reports/{bid}")
+    assert "從 Excel 匯入的過去日報，沒有經過系統的送審與審核，所以沒有 AI 建議" in html
+    assert f"/reports/{bid}/ai/backfill" not in html  # AI 未啟用時沒有按鈕
+    # AI 啟用後：檔案管理員可以補產生（排入背景服務）；排隊中不能重複排入；其他角色不行
+    from app import ai_providers as prov
+    from app.models import AIProvider, AuditLog, CheckReport
+
+    with app.app_context():
+        db.session.add(AIProvider(name="Local", preset="ollama", kind="openai", base_url="http://x/v1", model="q",
+                                  billing="self_hosted", external=False, priority=10))
+        prov.set_setting("ai_enabled", True)
+        db.session.commit()
+    html = fm.get(f"/reports/{bid}")
+    assert "補產生 AI 分析" in html and f"/reports/{bid}/ai/backfill" in html
+    assert "已排入 AI 分析" in fm.post(f"/reports/{bid}/ai/backfill")
+    assert "已在排隊或產生中" in fm.post(f"/reports/{bid}/ai/backfill")
+    with app.app_context():
+        snap = CheckReport.query.filter_by(report_id=bid).one()
+        assert snap.stage == "backfill" and snap.ai_status == "pending" and "日報檢查結果" in snap.markdown
+        assert AuditLog.query.filter_by(action="ai_backfill").count() == 1
+        from app import ai
+
+        seen = {}
+
+        def fake(p, key, system, user, opts):
+            seen["user"] = user
+            return prov.Reply("**匯入日報分析**", "q", 100, 20)
+
+        assert ai.process_one(db, caller=fake)  # 背景服務實際處理已結案的匯入日報
+        snap = db.session.get(CheckReport, snap.id)
+        assert snap.ai_status == "done" and "檢查結果.md" in seen["user"], snap.ai_error
+    html = fm.get(f"/reports/{bid}")
+    assert "<strong>匯入日報分析</strong>" in html and "重新產生 AI 分析" in html and "補產生的分析" in html
     html = fm.get(f"/reports/{bid}")
     assert "從過去的 CheckList Excel 匯入" in html and "下載原始 Excel" in html and "正式 PDF 產生中" in html
     assert "撰寫人為 Excel 的 Recorded By「Nobody Here」" in html and "不是系統帳號" not in html  # 撰寫人照 Excel 原文，不換成匯入者
