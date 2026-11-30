@@ -73,7 +73,7 @@
 <div class="flash no-print">還有 {{ ocr_pending }} 張截圖正在辨識系統時間；辨識完成前不能送審或核准。</div>
 {% endif %}
 
-{% if checks %}{% include "_checks.html" %}{% endif %}
+{% if checks %}{% include "_checks.html" %}{% elif report.status in ('closed', 'voided') %}{% include "_ai_archive.html" %}{% endif %}
 {% if report.status == 'submitted' %}
 <div class="card no-print">
   核准人：<strong>{{ report.approver_name or '（未指定）' }}</strong>

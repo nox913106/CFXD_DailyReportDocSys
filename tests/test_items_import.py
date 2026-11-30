@@ -373,6 +373,7 @@ def test_import_history_xlsx(app):
         assert "Nobody Here" in b.import_info["author"]
         bid = b.id
     assert 'form="del-official"' in fm.get("/import/")  # 已匯入清單可以複選刪除
+    assert "從 Excel 匯入的過去日報，沒有經過系統的送審與審核，所以沒有 AI 建議" in fm.get(f"/reports/{bid}")
     html = fm.get(f"/reports/{bid}")
     assert "從過去的 CheckList Excel 匯入" in html and "下載原始 Excel" in html and "正式 PDF 產生中" in html
     assert "撰寫人為 Excel 的 Recorded By「Nobody Here」" in html and "不是系統帳號" not in html  # 撰寫人照 Excel 原文，不換成匯入者

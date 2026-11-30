@@ -1,0 +1,51 @@
+{# 結案 / 作廢後：唯讀顯示當時的 AI 建議（不再產生、不顯示即時檢查結果）。最新一份完成的在上，較早的可展開。 #}
+{% set done = snaps|selectattr('ai_status', 'equalto', 'done')|list %}
+<section class="card no-print checks">
+  <div class="ai-box">
+    <div class="row-between">
+      <h3>AI 建議與提醒<span class="hint">（{{ report.status_label }}，當時的紀錄，唯讀）</span></h3>
+      {% if done %}<div class="actions"><a class="button secondary small"
+        href="{{ url_for('views.checks_md', report_id=report.id, snap=done[0].id) }}">下載當時的檢查結果.md</a></div>{% endif %}
+    </div>
+    {% if done %}
+    {% set s = done[0] %}
+    <div class="ai-body">{{ s.ai_markdown|ai_html }}</div>
+    <p class="hint">依據：{{ s.created_at.strftime('%Y-%m-%d %H:%M') }} {{ s.stage_label }}時的檢查結果.md
+      （錯誤 {{ s.errors }} / 警告 {{ s.warnings }} / 提醒 {{ s.infos }}）· 模型 {{ s.ai_model or '—' }} ·
+      {{ s.ai_at.strftime('%Y-%m-%d %H:%M') if s.ai_at }} 產生。AI 建議僅供參考，核准或退回以檢查結果與審核者判斷為準。</p>
+    {% if done|length > 1 %}
+    <details>
+      <summary>較早的 AI 建議（{{ done|length - 1 }} 份）</summary>
+      {% for o in done[1:] %}
+      <div class="ai-old">
+        <p class="hint"><b>{{ o.created_at.strftime('%Y-%m-%d %H:%M') }} {{ o.stage_label }}</b>
+          （錯誤 {{ o.errors }} / 警告 {{ o.warnings }} / 提醒 {{ o.infos }}）· 模型 {{ o.ai_model or '—' }} ·
+          <a href="{{ url_for('views.checks_md', report_id=report.id, snap=o.id) }}">檢查結果.md</a></p>
+        <div class="ai-body">{{ o.ai_markdown|ai_html }}</div>
+      </div>
+      {% endfor %}
+    </details>
+    {% endif %}
+    {% elif report.imported %}
+    <p class="hint">這是從 Excel 匯入的過去日報，沒有經過系統的送審與審核，所以沒有 AI 建議。</p>
+    {% elif snaps|selectattr('ai_status')|list %}
+    {% set s = (snaps|selectattr('ai_status')|list)[0] %}
+    <p class="hint">當時的 AI 建議沒有完成（{{ s.ai_state_label }}{% if s.ai_error %}：{{ s.ai_error }}{% endif %}）。</p>
+    {% else %}
+    <p class="hint">這份日報送審時沒有產生 AI 建議（當時 AI 尚未啟用或沒有設定送審時自動產生）。</p>
+    {% endif %}
+    {% if snaps %}
+    <details>
+      <summary>歷次檢查結果.md（{{ snaps|length }} 份）</summary>
+      <table class="list">
+        <tr><th>時間</th><th>時機</th><th>錯誤 / 警告 / 提醒</th><th>AI</th><th></th></tr>
+        {% for s in snaps %}
+        <tr><td>{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ s.stage_label }}</td>
+          <td>{{ s.errors }} / {{ s.warnings }} / {{ s.infos }}</td><td>{{ s.ai_state_label or '—' }}</td>
+          <td><a href="{{ url_for('views.checks_md', report_id=report.id, snap=s.id) }}">下載</a></td></tr>
+        {% endfor %}
+      </table>
+    </details>
+    {% endif %}
+  </div>
+</section>

@@ -927,6 +927,17 @@ def test_check_report_and_ai(app, tmp_path):
     assert r.status_code == 200 and r.mimetype == "text/markdown" and "日報檢查結果" in r.get_data(as_text=True)
     alice.post(f"/reports/{rid}/ai", status=403)  # 撰寫人：送審中不能編輯也不能審核
 
+    # 結案（或作廢）後：唯讀顯示當時的 AI 建議，不能再產生
+    with app.app_context():
+        from app.models import Report
+
+        db.session.get(Report, rid).status = "closed"
+        db.session.commit()
+    html = boss.get(f"/reports/{rid}")
+    assert "當時的紀錄，唯讀" in html and "<strong>建議退回修正</strong>" in html and "Backup / llama-3" in html
+    assert f'action="/reports/{rid}/ai"' not in html and "下載當時的檢查結果.md" in html
+    boss.post(f"/reports/{rid}/ai", status=403)
+
 
 def test_ai_billing_and_external(app):
     """按量預算、包月額度用完就跳過；外部服務需明確允許；金鑰加密保存。"""
