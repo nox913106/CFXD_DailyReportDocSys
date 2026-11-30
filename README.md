@@ -230,7 +230,7 @@ sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --u
 
 | 類別 | 檢查內容 |
 |---|---|
-| 檢查表 | 未勾選；勾 Warning / Failed 但 Note 空白 |
+| 檢查表 | 未勾選；勾 Warning / Failed 但 Note 空白；Note 寫 Not officially launched 但沒有勾「未上線」 |
 | 告警 vs 檢查表 | Alarm Summary 每一筆都要對應到 Warning / Failed 勾選，反之亦然；Reason 與 Note 是否一致 |
 | 告警表 | 缺 Reason、缺 Category / Device、重複項目 |
 | 告警數量 | New + Known + False = 告警項數；False Alarm 數 = 標 Y 的項數；有 New Alarm 但 True Alarm Record 為 N/A |

@@ -13,7 +13,8 @@ from datetime import date, timedelta
 
 from . import db
 from .helpers import SHEETS
-from .models import OFFICIAL_STATUSES, AlarmSummaryRow, ChecklistItem, ChecklistResult, Report, ScreenshotSection
+from .models import (OFFICIAL_STATUSES, AlarmSummaryRow, ChecklistItem, ChecklistResult, Report, ScreenshotSection,
+                     note_says_not_launched)
 
 ALARM_CATEGORY = {"vm": "Virtual Machines", "software": "Software", "physical": "Physical Devices", "pi": "PI"}
 SEVERITY_ORDER = {"錯誤": 0, "警告": 1, "提醒": 2}
@@ -194,6 +195,10 @@ def _check_checklist(r, results):
         elif res.result in ("W", "F") and not (res.note or "").strip():
             r.add("警告", "備註缺漏", f"勾選 {RESULT[res.result]} 但 Note 空白", ref=item.item_no, obj=obj,
                   a=f"勾選「{RESULT[res.result]}」", b="Note「(空白)」", link=f"checklist:{item.sheet}")
+        if not res.not_launched and note_says_not_launched(res.note):
+            r.add("警告", "未上線未勾", "Note 寫 Not officially launched，但沒有勾「未上線」；"
+                  "戰情室會把這一項當成異常（勾 Normal 時則不會列在已知狀態）", ref=item.item_no, obj=obj,
+                  a="「未上線」未勾", b=f"Note「{(res.note or '').strip()[:80]}」", link=f"checklist:{item.sheet}")
 
 
 def _check_alarm_table(r, alarms):

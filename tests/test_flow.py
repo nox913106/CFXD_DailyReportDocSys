@@ -2847,6 +2847,13 @@ def test_not_launched_from_excel_note(app):
         db.session.commit()
         _backfill_not_launched()  # 只做一次
         assert db.session.get(ChecklistResult, rows[0].id).not_launched is None
+        # 送審檢查：備註寫未上線卻沒勾 → 警告（勾了的不提醒）
+        from app.checks import run_checks
+
+        rows[0].not_launched = True
+        db.session.commit()
+        hits = [i for i in run_checks(db.session.get(Report, rid), history=False).issues if i.area == "未上線未勾"]
+        assert [i.ref for i in hits] == [rows[1].item.item_no] and hits[0].severity == "警告"
 
 
 def test_original_images_after_close(app):
