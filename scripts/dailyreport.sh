@@ -349,6 +349,8 @@ setup_nginx() {
   [[ -s /proc/net/if_inet6 ]] && v6=1
   {
     echo "# 由 dailyreport.sh install 產生，重跑 install 會覆蓋。"
+    # 登入頁限速（每個來源每分鐘 10 次，可突發 20 次）：擋大量猜密碼，也避免把請求灌到 AD
+    echo "limit_req_zone \$binary_remote_addr zone=dailyreport_login:10m rate=10r/m;"
     if [[ "$TLS" != none ]]; then
       cat <<EOF
 server {
@@ -365,8 +367,13 @@ ${v6:+    listen [::]:443 ssl default_server;}
     ssl_certificate_key $KEY;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:dailyreport:10m;
+    ssl_session_tickets off;
+    ssl_prefer_server_ciphers off;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
 EOF
-      # 不送 HSTS：憑證可在系統設定頁改回自簽，HSTS 會讓瀏覽器無法略過自簽憑證的警告
+      # HSTS 只在使用公司 CA 簽發的憑證時送出：自簽憑證送 HSTS 會讓瀏覽器無法略過警告。
+      # 送出後若改回自簽，瀏覽器在 max-age（180 天）內會拒絕連線，所以系統設定頁改回自簽前會再提醒。
+      if [[ "$TLS" == custom ]]; then echo '    add_header Strict-Transport-Security "max-age=15552000" always;'; fi
     else
       cat <<EOF
 server {
@@ -388,18 +395,38 @@ EOF
         expires 7d;
     }
 
+    location = /login {
+        limit_req zone=dailyreport_login burst=20 nodelay;
+        limit_req_status 429;
+        include /etc/nginx/dailyreport-proxy.conf;
+    }
+
+    location = /admin {
+        limit_req zone=dailyreport_login burst=20 nodelay;
+        limit_req_status 429;
+        include /etc/nginx/dailyreport-proxy.conf;
+    }
+
     location / {
-        proxy_pass http://127.0.0.1:$PORT;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-        proxy_set_header X-Forwarded-Host \$host;
-        proxy_read_timeout 180s;   # PDF 第一次產生約 20 秒
+        include /etc/nginx/dailyreport-proxy.conf;
     }
 }
 EOF
   } > "$conf"
+  # 共用的反向代理設定。應用程式自己也送這三個標頭，隱藏掉避免與上面的 add_header 重複
+  cat > /etc/nginx/dailyreport-proxy.conf <<EOF
+# 由 dailyreport.sh install 產生，重跑 install 會覆蓋。
+proxy_pass http://127.0.0.1:$PORT;
+proxy_set_header Host \$host;
+proxy_set_header X-Real-IP \$remote_addr;
+proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto \$scheme;
+proxy_set_header X-Forwarded-Host \$host;
+proxy_read_timeout 180s;   # PDF 第一次產生約 20 秒
+proxy_hide_header X-Content-Type-Options;
+proxy_hide_header X-Frame-Options;
+proxy_hide_header Referrer-Policy;
+EOF
   ln -sf "$conf" /etc/nginx/sites-enabled/dailyreport
   # 系統預設站台也是 default_server，會衝突
   if [[ -L /etc/nginx/sites-enabled/default ]]; then rm -f /etc/nginx/sites-enabled/default; info "停用 nginx 預設站台"; fi

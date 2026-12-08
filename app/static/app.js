@@ -73,6 +73,34 @@
       if (msg && !window.confirm(msg)) e.preventDefault();
     });
   });
+  // 表單送出前確認（取代 onsubmit="return confirm(...)"：內容安全政策 CSP 不允許行內 script）
+  document.querySelectorAll("form[data-confirm]").forEach(function (f) {
+    f.addEventListener("submit", function (e) {
+      if (!window.confirm(f.getAttribute("data-confirm"))) e.preventDefault();
+    });
+  });
+  // 登出：以 POST + CSRF token 送出（GET 登出會被其他網站用一張圖片觸發）
+  document.querySelectorAll("a[data-logout]").forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      var f = document.createElement("form");
+      f.method = "post";
+      f.action = a.href;
+      var t = document.createElement("input");
+      t.type = "hidden";
+      t.name = "csrf_token";
+      t.value = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+      f.appendChild(t);
+      document.body.appendChild(f);
+      f.submit();
+    });
+  });
+  // 選完立刻送出（月份、角色下拉選單）
+  document.querySelectorAll("[data-autosubmit]").forEach(function (el) {
+    el.addEventListener("change", function () {
+      if (el.form) { if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit(); }
+    });
+  });
   // 觸控裝置（平板橫放仍是電腦版面）：內嵌的 PDF 改用站內檢視器，iPad 的內建 PDF 只能看第一頁
   if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) {
     document.querySelectorAll("iframe[data-viewer]").forEach(function (f) { f.src = f.getAttribute("data-viewer"); });

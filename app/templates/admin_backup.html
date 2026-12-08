@@ -73,7 +73,7 @@
     <button type="submit">儲存</button>
   </form>
 </section>
-<script>
+<script nonce="{{ csp_nonce() }}">
 (function () {
   function sync() {
     var f = document.querySelector('[data-freq]').value, m = document.querySelector('[data-incr]').value;
@@ -161,7 +161,7 @@
     </div>
   </form>
 </dialog>
-<script>
+<script nonce="{{ csp_nonce() }}">
 (function () {
   var dlg = document.getElementById('auth-dlg'), form = dlg.querySelector('form');
   var OPS = {restore: ['還原備份', '還原到', '確認還原'], delete: ['刪除備份', '刪除', '確認刪除'],

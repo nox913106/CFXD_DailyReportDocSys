@@ -100,7 +100,7 @@
       {% endif %}
       <button type="submit" formaction="{{ url_for('editors.shot_batch_commit', report_id=report.id) }}" {{ 'disabled' if not r.can_commit }}
               title="{{ '' if r.can_commit else '還有待處理的問題' }}">放入報告（{{ r.entries|length }} 張）</button>
-      <button type="submit" name="discard" value="1" class="danger" onclick="return confirm('清空暫存區？已上傳的 {{ r.entries|length }} 張都會移除。')">清空暫存區</button>
+      <button type="submit" name="discard" value="1" class="danger" data-confirm="清空暫存區？已上傳的 {{ r.entries|length }} 張都會移除。">清空暫存區</button>
     </div>
     {% endif %}
   </section>

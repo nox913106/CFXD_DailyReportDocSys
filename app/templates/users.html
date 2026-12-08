@@ -23,7 +23,7 @@
         <form method="post" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="user_id" value="{{ u.id }}">
-          <select name="role" onchange="this.form.submit()">
+          <select name="role" data-autosubmit>
             {% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == u.role }}>{{ role_labels[r] }}</option>{% endfor %}
           </select>
         </form>
@@ -70,7 +70,7 @@
         </details>
       </td>
       <td>{% if u.id != current_user.id and local_accounts|length > 1 %}
-        <form method="post" action="{{ url_for('settings.local_disable', uid=u.id) }}" class="inline" onsubmit="return confirm('停用 {{ u.username }}？')">
+        <form method="post" action="{{ url_for('settings.local_disable', uid=u.id) }}" class="inline" data-confirm="停用 {{ u.username }}？">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="link danger">停用</button>
         </form>{% endif %}</td>

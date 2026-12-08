@@ -32,6 +32,12 @@ DEFAULTS = {
     "warroom_alert_days": 7,  # 持續超過這個天數標紅
     # 說明 / 原因 / 備註含這些字的事件列為「已知狀態」，不算異常（不分大小寫；英數字要完整的字）
     "warroom_known_keywords": ["Not officially launched", "end-of-life", "EOL", "Certificate Error"],  # 登入頁帳號欄後面顯示的 @後綴；空白 = 網域（ad_domain）
+    # 登入安全（開放外部連入時必要）
+    "login_fail_user": 5,  # 同一帳號 N 分鐘內失敗幾次就暫時鎖定（在送到 AD 之前擋下，避免 AD 帳號被鎖）
+    "login_fail_ip": 20,  # 同一來源 IP N 分鐘內失敗幾次就暫時封鎖
+    "login_lock_minutes": 15,
+    "session_idle_minutes": 120,  # 閒置多久自動登出
+    "session_max_hours": 12,  # 登入後最長多久必須重新登入
     # 上傳
     "max_upload_mb": 20,
     # 備份

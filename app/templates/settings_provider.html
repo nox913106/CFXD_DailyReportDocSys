@@ -71,13 +71,13 @@
     </div>
   </form>
   {% if p.id %}
-  <form method="post" action="{{ url_for('settings.delete_provider', pid=p.id) }}" onsubmit="return confirm('刪除 {{ p.name }}？用量紀錄會保留。')">
+  <form method="post" action="{{ url_for('settings.delete_provider', pid=p.id) }}" data-confirm="刪除 {{ p.name }}？用量紀錄會保留。">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="danger">刪除這個服務</button>
   </form>
   {% endif %}
 </section>
-<script>
+<script nonce="{{ csp_nonce() }}">
   (function () {
     var form = document.querySelector('[data-provider-form]');
     var kind = form.querySelector('[data-kind]'), bill = form.querySelector('[data-billing]');

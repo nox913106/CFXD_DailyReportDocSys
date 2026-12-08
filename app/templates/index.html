@@ -99,7 +99,7 @@
     {% endif %}
   </div>
   <form method="get" class="inline">
-    <label class="inline">月份 <input type="month" name="month" value="{{ month }}" onchange="this.form.submit()"></label>
+    <label class="inline">月份 <input type="month" name="month" value="{{ month }}" data-autosubmit></label>
   </form>
   <ul class="m-list m-only">
     {% for r in reports %}{{ m_item(r, r.author_name) }}{% else %}<li class="hint">這個月還沒有日報。</li>{% endfor %}

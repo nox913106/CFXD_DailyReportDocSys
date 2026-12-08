@@ -13,7 +13,7 @@
     {% if can.edit %}<a class="button secondary desk-only" href="{{ url_for('editors.basic', report_id=report.id) }}">編輯</a>{% endif %}
     {% if can.submit %}
     <form method="post" action="{{ url_for('views.submit', report_id=report.id) }}" class="inline desk-only"
-          onsubmit="return confirm('確定送出審核？送出後不能再修改。')">
+          data-confirm="確定送出審核？送出後不能再修改。">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit">送出審核</button>
     </form>
@@ -80,7 +80,7 @@
   {% if not can_review %}<span class="hint">· 等待核准人{% if report.approver_id %}或其代簽人{% endif %}審核</span>{% endif %}
   {% if can.withdraw %}
   <form method="post" action="{{ url_for('views.withdraw', report_id=report.id) }}" class="withdraw-form"
-        onsubmit="return confirm('確定收回送審？日報會回到草稿，修改後需要重新送審。')">
+        data-confirm="確定收回送審？日報會回到草稿，修改後需要重新送審。">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <span class="hint">送審後發現錯誤？核准前可以自己收回修改，不用等審核者退回。</span>
     <input type="text" name="reason" maxlength="200" placeholder="收回原因（選填，會通知審核者）">
@@ -145,7 +145,7 @@
   <div class="actions">
     {% if can.close %}
     <form method="post" action="{{ url_for('views.close', report_id=report.id) }}" class="inline"
-          onsubmit="return confirm('確定結案？結案後鎖檔，1 分鐘後自動產生正式 PDF 並寄出日報 Mail。')">
+          data-confirm="確定結案？結案後鎖檔，1 分鐘後自動產生正式 PDF 並寄出日報 Mail。">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit">結案</button>
     </form>

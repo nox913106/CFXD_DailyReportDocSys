@@ -9,7 +9,7 @@
       <div class="actions">
         {% if can.ai_backfill and not busy %}
         <form method="post" action="{{ url_for('views.backfill_ai', report_id=report.id) }}" class="inline"
-              onsubmit="return confirm('補產生這份匯入日報的 AI 分析？\n\n會呼叫一次 AI（雲端服務會計費）。匯入的日報沒有截圖，分析不含截圖相關檢查。')">
+              data-confirm="補產生這份匯入日報的 AI 分析？&#10;&#10;會呼叫一次 AI（雲端服務會計費）。匯入的日報沒有截圖，分析不含截圖相關檢查。">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="secondary small">{{ '重新產生 AI 分析' if done else '補產生 AI 分析' }}</button>
         </form>

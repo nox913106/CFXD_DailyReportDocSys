@@ -77,6 +77,12 @@ def create_app():
 
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
+    # SECRET_KEY 簽署 session cookie：用預設值或太短，任何人都能偽造登入狀態，正式環境拒絕啟動
+    debug = app.debug or os.environ.get("FLASK_DEBUG") == "1"
+    sk = app.config["SECRET_KEY"] or ""
+    if not debug and (sk in ("dev-only-change-me", "請改成一段很長的隨機字串") or len(sk) < 16):
+        raise RuntimeError("SECRET_KEY 使用預設值或太短：在 .env 設定 SECRET_KEY=$(openssl rand -hex 32) 後重新啟動")
+
     # dev 模式會讓任何帳號登入，正式環境必須用 ldap
     if app.config["AUTH_MODE"] == "dev" and not app.debug and os.environ.get("FLASK_DEBUG") != "1":
         raise RuntimeError("AUTH_MODE=dev 只能在開發模式 (FLASK_DEBUG=1) 下使用")
@@ -84,6 +90,10 @@ def create_app():
     db.init_app(app)
     csrf.init_app(app)
     login_manager.init_app(app)
+    from . import security
+
+    security.install()  # 角色 / 密碼變更時撤銷工作階段
+    _security_headers(app)
 
     @login_manager.unauthorized_handler
     def _unauthorized():
@@ -299,3 +309,39 @@ def _migrate_roles():
         changed = True
     if changed:
         db.session.commit()
+
+
+CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; "
+       "frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+
+
+def _security_headers(app):
+    """OWASP A05（安全設定錯誤）：每個回應加上安全標頭；HTML 頁面另加 CSP（只允許本站與帶 nonce 的 script，
+    即使有人塞進 <script> 或 onclick 也不會執行）與不快取（登出後按上一頁看不到內容）。
+    PDF、圖片等不加 CSP：報告頁用 iframe 內嵌 PDF 檢視器。"""
+    import secrets
+
+    from flask import g, request
+
+    def nonce():
+        if "csp_nonce" not in g:
+            g.csp_nonce = secrets.token_urlsafe(16)
+        return g.csp_nonce
+
+    app.jinja_env.globals["csp_nonce"] = nonce
+
+    @app.after_request
+    def _headers(resp):
+        h = resp.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("X-Frame-Options", "SAMEORIGIN")
+        h.setdefault("Referrer-Policy", "same-origin")
+        h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+        if resp.mimetype == "text/html":
+            h["Content-Security-Policy"] = CSP.format(nonce=nonce())
+        if resp.mimetype in ("text/html", "application/json"):
+            h["Cache-Control"] = "no-store"
+            h.pop("Expires", None)
+        return resp

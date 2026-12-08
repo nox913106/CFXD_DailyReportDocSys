@@ -4,14 +4,17 @@ from datetime import datetime
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from flask_login import login_required, login_user, logout_user
 from ldap3 import ALL, SUBTREE, Connection, Server, Tls
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 from ldap3.core.exceptions import LDAPBindError, LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
-from . import db, sysconf
+from . import db, security, sysconf
 from .models import User
 
 bp = Blueprint("auth", __name__)
+
+# 帳號不存在時也算一次雜湊，回應時間與「帳號存在但密碼錯」相同，無法從時間差猜出哪些帳號存在
+_DUMMY_HASH = generate_password_hash("not-a-real-password")
 
 
 def _in_group_filter(username, groups):
@@ -185,10 +188,11 @@ def verify_password(username, password):
     """重新確認身分（刪除正式文件等高風險操作）：本機帳號比對本機密碼，其他用 AD 驗證。
     回傳 User 或 None。不登入、不改 session。"""
     username = clean_username(username)
-    if not username or not password:
+    if not username or not password or len(password) > security.MAX_PASSWORD:
         return None
     user = User.query.filter_by(username=username).first()
     if user is None:
+        check_password_hash(_DUMMY_HASH, password)
         return None
     if user.password_hash:
         return user if check_password_hash(user.password_hash, password) else None
@@ -207,10 +211,14 @@ def confirm_identity(what, fail_action):
     name = (request.form.get("auth_username") or "").strip()
     if not name or not request.form.get("auth_password"):
         return f"請輸入您的帳號與密碼確認{what}。"
+    locked = security.blocked(current_user.username)
+    if locked:
+        return locked  # 已鎖定：不再送到 AD，也不再寫稽核（避免灌爆紀錄）
     if clean_username(name) != current_user.username:
         err = f"帳號必須是目前登入的您本人（{current_user.username}）。"
     elif verify_password(name, request.form.get("auth_password")) is None:
         err = "帳號或密碼錯誤，" + ("未刪除任何檔案。" if what == "刪除" else f"未{what}。")
+        security.record_failure(current_user.username)  # 與登入共用鎖定計數
     else:
         return None
     db.session.add(AuditLog(action=fail_action, actor_id=current_user.id, target=name[:128],
@@ -220,16 +228,17 @@ def confirm_identity(what, fail_action):
 
 
 def _next_url(default=None):
-    next_url = request.args.get("next", "")
-    # 只允許站內相對路徑，避免開放式重新導向
-    if not next_url.startswith("/") or next_url.startswith("//") or next_url.startswith("/\\"):
-        next_url = default or url_for("views.warroom")
-    return next_url
+    # 只允許站內相對路徑，避免開放式重新導向（規則見 security.safe_next）
+    return security.safe_next(request.args.get("next", "")) or default or url_for("views.warroom")
 
 
 def clean_username(raw):
-    """接受 user、user@網域、DOMAIN\\user，統一成 sAMAccountName（小寫）。"""
-    return (raw or "").strip().split("\\")[-1].split("@")[0].strip().lower()
+    """接受 user、user@網域、DOMAIN\\user，統一成 sAMAccountName（小寫）。
+    只保留可見字元，長度上限 64（過長或含控制字元視為空帳號）。"""
+    name = (raw or "")[:256].strip().split("\\")[-1].split("@")[0].strip().lower()
+    if len(name) > security.MAX_USERNAME or any(not c.isprintable() or c.isspace() for c in name):
+        return ""
+    return name
 
 
 def _fail_audit(username, why):
@@ -241,9 +250,12 @@ def _fail_audit(username, why):
 
 
 def _local_login(username, password):
-    """本機帳號（系統管理員緊急帳號）：不經 AD，只比對本機密碼。只能從後台登入頁使用。"""
+    """本機帳號（系統管理員緊急帳號）：不經 AD，只比對本機密碼。只能從後台登入頁使用。
+    帳號不存在或不是本機帳號時也比對一次假雜湊，回應時間一致。"""
     user = User.query.filter_by(username=username).first()
-    if user is None or not user.password_hash or not password or not check_password_hash(user.password_hash, password):
+    ok = check_password_hash(user.password_hash if user is not None and user.password_hash else _DUMMY_HASH,
+                             password or "")
+    if user is None or not user.password_hash or not password or not ok:
         return None
     current_app.logger.warning("本機帳號 %s 登入（後台）", username)
     return user
@@ -281,6 +293,8 @@ def _finish(user, front=False):
 
     manager = user.is_admin or user.role in REVIEWER_ROLES
     user.last_login = datetime.now()
+    security.clear_failures(user.username)
+    security.start_session(user)  # 清掉登入前的 session 內容，換新的伺服器端工作階段
     db.session.commit()
     login_user(user)
     session[FRONT_ONLY] = bool(front)
@@ -297,7 +311,12 @@ def login():
     suffix = sysconf.login_suffix()
     if request.method == "POST":
         username = clean_username(request.form.get("username"))
-        user = _ad_login(username, request.form.get("password", "")) if username else None
+        password = _password()
+        locked = security.blocked(username)
+        if locked:
+            flash(locked, "error")
+            return render_template("login.html", suffix=suffix), 429
+        user = _ad_login(username, password) if username and password else None
         if user:
             _finish(user, front=True)
             return redirect(_next_url())
@@ -305,8 +324,29 @@ def login():
         if local is not None and local.password_hash:
             current_app.logger.warning("本機帳號 %s 嘗試從前台登入，已拒絕", username)
             _fail_audit(username, "本機帳號不能從前台登入")
+        elif username:
+            _fail_audit(username, "前台登入失敗")
+        _record(username)
         flash(FAIL, "error")
     return render_template("login.html", suffix=suffix)
+
+
+def _password():
+    """密碼過長（> 1024）直接當成空密碼，不送去雜湊或 AD。"""
+    pw = request.form.get("password", "")
+    return "" if len(pw) > security.MAX_PASSWORD else pw
+
+
+def _record(username):
+    """記一次登入失敗；剛好達到鎖定門檻時寫一筆稽核（之後被擋的嘗試不寫，避免灌爆紀錄）。"""
+    before = security.blocked(username)
+    security.record_failure(username)
+    if not before and security.blocked(username):
+        from .models import AuditLog
+
+        db.session.add(AuditLog(action="login_locked", actor_id=None, target=(username or "")[:128],
+                                detail=f"登入失敗次數過多，暫時鎖定；來源 {security.client_ip()}"[:500]))
+        db.session.commit()
 
 
 def _backoffice_ok(user):
@@ -339,34 +379,37 @@ def admin_login():
         method = "ad"
     if request.method == "POST":
         username = clean_username(request.form.get("username"))
-        password = request.form.get("password", "")
+        password = _password()
+        locked = security.blocked(username)
+        if locked:
+            flash(locked, "error")
+            return render_template("admin_login.html", suffix=suffix, method=method), 429
         user = None
         if username:
             user = _local_login(username, password) if method == "local" else _ad_login(username, password)
         if user and _backoffice_ok(user):
             _finish(user)
             return redirect(_next_url(default=_backoffice_home(user)))
-        if user:  # 帳密正確但不是二線以上：不登入
+        if user:  # 帳密正確但不是二線以上：不登入（帳密正確，不計入鎖定）
             db.session.rollback()
             _fail_audit(username, f"後台登入（{'本機' if method == 'local' else 'AD'}）：不是管理員")
             flash("後台只限管理員（二線管理員、檔案管理員、系統管理員）使用，請離開或改由前台登入。", "error")
         else:
             if username:
                 _fail_audit(username, f"後台登入（{'本機' if method == 'local' else 'AD'}）失敗")
+            _record(username)
             flash("帳號或密碼錯誤。", "error")
     return render_template("admin_login.html", suffix=suffix, method=method)
 
 
-@bp.route("/logout")
+@bp.route("/logout", methods=["POST"])
 @login_required
 def logout():
+    """登出只接受 POST（含 CSRF token）：避免別的網站用一張圖片或連結把使用者登出。
+    同時刪除伺服器端工作階段，舊 cookie 即使被複製也不能再用。"""
     from flask_login import current_user
-
-    from flask import session
-
-    from .models import FRONT_ONLY
 
     local = bool(current_user.password_hash)
     logout_user()
-    session.pop(FRONT_ONLY, None)
+    security.end_session()
     return redirect(url_for("auth.admin_login" if local or request.args.get("to") == "admin" else "auth.login"))

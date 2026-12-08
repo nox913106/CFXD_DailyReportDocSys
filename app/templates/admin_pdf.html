@@ -29,7 +29,7 @@
   <table class="list">
     {% for f in fonts %}
     <tr><td>{{ f }}</td><td>
-      <form method="post" action="{{ url_for('settings.pdf_font_delete') }}" class="inline" onsubmit="return confirm('刪除 {{ f }}？')">
+      <form method="post" action="{{ url_for('settings.pdf_font_delete') }}" class="inline" data-confirm="刪除 {{ f }}？">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="name" value="{{ f }}">
         <button type="submit" class="link danger">刪除</button>
       </form></td></tr>

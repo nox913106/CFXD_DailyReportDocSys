@@ -50,6 +50,12 @@ class Browser:
             self.tok = token(html)
         return html
 
+    def logout(self, to=None):
+        """登出只接受 POST（含 CSRF token）。回傳未跟隨的回應。"""
+        if not self.tok:
+            self.get("/")
+        return self.c.post("/logout" + (f"?to={to}" if to else ""), data={"csrf_token": self.tok})
+
     def post(self, url, data=None, status=200, **kw):
         data = dict(data or {})
         data.setdefault("csrf_token", self.tok)
@@ -342,9 +348,15 @@ def set_role(app, username, role):
     from app import db
     from app.models import User
 
+    # 直接改資料庫（不經 ORM flush）：正式流程改角色會撤銷工作階段，測試裡登入後才設定角色，要保留登入狀態
+    from sqlalchemy import update
+
     with app.app_context():
         u = User.query.filter_by(username=username).one()
         u.set_role(role)
+        vals = {"role": u.role, "is_approver": u.is_approver, "sys_admin": u.sys_admin}
+        db.session.rollback()
+        db.session.execute(update(User).where(User.id == u.id).values(**vals))
         db.session.commit()
         return u.id
 
@@ -555,6 +567,9 @@ def test_local_admin(app):
     b.post("/admin/users", {"user_id": str(eid), "role": "admin"}, status=400)  # 系統管理員只能用指令建立
     with app.app_context():
         assert db.session.get(User, eid).role == "file_manager"
+    # 角色變更後原本的工作階段失效，要重新登入
+    assert other.c.get("/").status_code == 302
+    other.login("erin")
     # 稽核紀錄：獨立頁面，以天為單位查詢，可依動作、操作者、對象、內容篩選，可匯出 CSV
     from datetime import date as _date, datetime as _dt, timedelta as _td
 
@@ -1080,6 +1095,7 @@ def test_settings_page_and_admin_assignment(app):
         db.session.get(User, bid).sys_admin = False
         db.session.commit()
     root.post("/admin/users", {"user_id": str(bid), "sys_admin": "1"})
+    bob.login("bob")  # 角色改過（一線 → 二線），原本的工作階段已失效
     html = bob.get("/admin/settings/ai")
     assert "系統設定" in html and "AI 服務" in html and "系統管理員" in bob.get("/")
 
@@ -1311,7 +1327,7 @@ def test_admin_ldap_and_local_accounts(app):
         assert not u.is_admin and u.password_hash is None and u.username.startswith("breakglass#")
         assert AuditLog.query.filter_by(action="local_account").count() == 4
     assert "<td>breakglass" not in b.get("/admin/users").split("稽核紀錄")[0]
-    nb.get("/admin/settings/", status=403)  # 停用後原本的登入階段也失去權限
+    assert nb.c.get("/admin/settings/").status_code == 302  # 停用後原本的登入階段立即失效（要重新登入）
     erin.get("/admin/settings/ldap", status=403)
     erin.post("/admin/settings/local/create", {"username": "evil", "password": "p" * 14, "password2": "p" * 14}, status=403)
 
@@ -2247,7 +2263,7 @@ def test_ad_first_login_is_guest(app, monkeypatch):
         a.set_role("file_manager")
         a.sys_admin = True
         db.session.commit()
-    adm.c.get("/logout")  # 管理員要從後台登入才有完整權限
+    adm.logout()  # 管理員要從後台登入才有完整權限
     adm.get("/admin")
     adm.post("/admin", {"method": "ad", "username": "anna", "password": "pw"})
 
@@ -2587,7 +2603,7 @@ def test_login_suffix_and_admin_login(app):
     b.post("/login", {"username": "  Mike.Lin@rallytech.com.tw ", "password": "x"})
     with app.app_context():
         assert User.query.filter_by(username="mike.lin").one()
-    b.c.get("/logout")
+    b.logout()
     b.get("/login")
     b.post("/login", {"username": "RALLY\\mike.lin", "password": "x"})
     with app.app_context():
@@ -2690,7 +2706,7 @@ def test_front_login_limits_managers_to_first_line(app):
         u = User.query.filter_by(username="boss").one()
         assert u.role == "file_manager" and u.sys_admin
     # 登出並改由後台登入：恢復完整權限
-    r = b.c.get("/logout?to=admin")
+    r = b.logout("admin")
     assert r.headers["Location"].endswith("/admin")
     b.get("/admin")
     r = b.c.post("/admin", data={"csrf_token": b.tok, "method": "ad", "username": "boss", "password": "x"})

@@ -11,7 +11,7 @@
     <a class="button secondary" href="{{ url_for('views.detail', report_id=report.id) }}">完整檢視</a>
     {% if report.editable %}
     <form method="post" action="{{ url_for('views.submit', report_id=report.id) }}" class="inline"
-          onsubmit="return confirm('確定送出審核？送出後不能再修改。')">
+          data-confirm="確定送出審核？送出後不能再修改。">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit">送出審核</button>
     </form>

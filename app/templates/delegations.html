@@ -48,7 +48,7 @@
       <td>{{ d.note }}</td><td>{{ d.state_label }}</td>
       <td>{% if not d.revoked_at %}
         <form method="post" action="{{ url_for('views.revoke_delegation', delegation_id=d.id) }}" class="inline"
-              onsubmit="return confirm('確定撤銷 {{ d.delegate.name }} 的代理權限？')">
+              data-confirm="確定撤銷 {{ d.delegate.name }} 的代理權限？">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="link danger">撤銷</button>
         </form>{% endif %}</td>

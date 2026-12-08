@@ -43,7 +43,7 @@
     </div>
   </form>
   {% if cert and not cert.self_signed %}
-  <form method="post" action="{{ url_for('settings.tls_self_signed') }}" class="top-gap" onsubmit="return confirm('改回自簽憑證？瀏覽器會再顯示警告。')">
+  <form method="post" action="{{ url_for('settings.tls_self_signed') }}" class="top-gap" data-confirm="改回自簽憑證？瀏覽器會再顯示警告。&#10;&#10;使用公司憑證期間有送出 HSTS：180 天內曾連過本站的瀏覽器會直接拒絕自簽憑證（無法略過警告），只有在公司憑證確定無法使用時才改回。">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="secondary" {{ 'disabled' if st.pending }}>改回自簽憑證</button>
   </form>

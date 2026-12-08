@@ -87,6 +87,11 @@ def load_user(user_id):
     真正的角色留在 g.front_real_role，供頁面提醒。"""
     from flask import g, has_request_context, session
 
+    if has_request_context():
+        from .security import session_valid
+
+        if not session_valid(int(user_id)):  # 登出、逾時、被撤銷：舊 cookie 一律無效
+            return None
     user = db.session.get(User, int(user_id))
     if user is not None and has_request_context() and session.get(FRONT_ONLY):
         if user.role in ("file_manager", "second_line") or user.is_admin:
@@ -442,6 +447,26 @@ class ReviewLog(db.Model):
     on_behalf_of = db.relationship("User", foreign_keys=[on_behalf_of_id])
     comment = db.Column(db.Text, default="")
     created_at = db.Column(db.DateTime, default=datetime.now)
+
+
+class LoginFailure(db.Model):
+    """登入失敗紀錄（暴力破解防護）：依來源 IP 與帳號計數，所有網頁 worker 共用。只保留一天。"""
+
+    id = db.Column(db.Integer, primary_key=True)
+    ip = db.Column(db.String(64), index=True)
+    username = db.Column(db.String(64), index=True)
+    at = db.Column(db.DateTime, default=datetime.now, index=True)
+
+
+class UserSession(db.Model):
+    """伺服器端登入工作階段：cookie 只存隨機 sid，登出、逾時、角色變更時刪除，偷到的舊 cookie 立即失效。"""
+
+    id = db.Column(db.String(64), primary_key=True)  # 隨機 sid
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), index=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    last_seen = db.Column(db.DateTime, default=datetime.now)
+    ip = db.Column(db.String(64), default="")
+    user_agent = db.Column(db.String(200), default="")
 
 
 class AuditLog(db.Model):

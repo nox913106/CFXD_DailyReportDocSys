@@ -99,7 +99,7 @@
     <textarea name="ai_system_prompt" rows="14">{{ s.ai_system_prompt }}</textarea>
     <div class="actions">
       <button type="submit">儲存提示詞</button>
-      <button type="submit" name="reset" value="1" class="secondary" onclick="return confirm('還原成預設提示詞？')">還原預設</button>
+      <button type="submit" name="reset" value="1" class="secondary" data-confirm="還原成預設提示詞？">還原預設</button>
     </div>
   </form>
 </section>
@@ -117,7 +117,7 @@
     {% else %}<tr><td colspan="8" class="hint">尚無紀錄。</td></tr>{% endfor %}
   </table>
 </section>
-<script>
+<script nonce="{{ csp_nonce() }}">
   document.querySelectorAll('[data-external-toggle]').forEach(function (cb) {
     var warn = document.querySelector('[data-external-warning]');
     cb.addEventListener('change', function () { warn.hidden = false; warn.classList.toggle('error', !cb.checked); });

@@ -18,7 +18,7 @@
     <h3>升級</h3>
     {% if up_available and not up_to_date and remote %}
     <form method="post" action="{{ url_for('settings.upgrade_now') }}" class="inline"
-          onsubmit="return confirm('升級到 GitHub 上的最新版？\n\n會先自動備份，再更新程式並重新啟動服務，約需 1–5 分鐘，期間網頁會短暫無法使用。\n請確認目前沒有人正在填寫或審核。')">
+          data-confirm="升級到 GitHub 上的最新版？&#10;&#10;會先自動備份，再更新程式並重新啟動服務，約需 1–5 分鐘，期間網頁會短暫無法使用。&#10;請確認目前沒有人正在填寫或審核。">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" {{ 'disabled' if up_status.pending or up_status.state == 'running' }}>升級到最新版</button>
     </form>

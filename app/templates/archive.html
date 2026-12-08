@@ -6,7 +6,7 @@
   <div class="row-between">
     <h2>正式文件（已結案日報）</h2>
     <form method="get" class="inline">
-      <label class="inline">月份 <input type="month" name="month" value="{{ month }}" onchange="this.form.submit()"></label>
+      <label class="inline">月份 <input type="month" name="month" value="{{ month }}" data-autosubmit></label>
       {% if month %}<a href="{{ url_for('views.archive') }}">全部</a>{% endif %}
     </form>
   </div>
