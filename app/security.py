@@ -26,15 +26,31 @@ def client_ip():
     return (request.remote_addr or "?")[:64]
 
 
-def _int(key, lo, hi):
+# 後台「登入安全」頁可調整的設定：key → (最小, 最大, 名稱, 單位, 說明)。頁面、儲存檢查、執行時都用這一份範圍
+SETTINGS = {
+    "login_fail_user": (3, 50, "帳號鎖定門檻", "次", "同一帳號在鎖定時間內失敗達這個次數就暫時鎖定（在送到 AD 之前擋下）"),
+    "login_fail_ip": (5, 500, "來源 IP 封鎖門檻", "次",
+                      "同一來源 IP 在鎖定時間內失敗達這個次數就暫時封鎖（擋換帳號猜密碼）；公司出口共用一個 IP 時請調高"),
+    "login_lock_minutes": (1, 1440, "鎖定時間", "分鐘", "計算失敗次數的時間範圍，也是鎖定多久"),
+    "session_idle_minutes": (5, 1440, "閒置登出", "分鐘", "多久沒有操作就要重新登入"),
+    "session_max_hours": (1, 168, "最長登入時間", "小時", "登入後最多多久一定要重新登入（不論是否有操作）"),
+}
+
+
+def setting(key):
+    lo, hi = SETTINGS[key][:2]
     try:
         return max(lo, min(hi, int(sysconf.get(key))))
     except (TypeError, ValueError):
-        return lo
+        return int(sysconf.DEFAULTS[key])
 
 
 def limits():
-    return (_int("login_fail_user", 3, 50), _int("login_fail_ip", 5, 500), _int("login_lock_minutes", 1, 1440))
+    return setting("login_fail_user"), setting("login_fail_ip"), setting("login_lock_minutes")
+
+
+def _timeouts():
+    return timedelta(minutes=setting("session_idle_minutes")), timedelta(hours=setting("session_max_hours"))
 
 
 # ---------------------------------------------------------------- 暴力破解防護
@@ -70,6 +86,60 @@ def clear_failures(username):
     LoginFailure.query.filter_by(username=username).delete(synchronize_session=False)
 
 
+def active_lockouts():
+    """目前被鎖定的帳號與來源：[{kind: 'user'|'ip', value, count, until}]，解除時間早的在前。"""
+    from sqlalchemy import func
+
+    from .models import LoginFailure
+
+    per_user, per_ip, minutes = limits()
+    since = datetime.now() - timedelta(minutes=minutes)
+    out = []
+    for kind, col, limit in (("user", LoginFailure.username, per_user), ("ip", LoginFailure.ip, per_ip)):
+        rows = (db.session.query(col, func.count(LoginFailure.id), func.min(LoginFailure.at), func.max(LoginFailure.at))
+                .filter(LoginFailure.at >= since, col.isnot(None), col != "").group_by(col)
+                .having(func.count(LoginFailure.id) >= limit).all())
+        for value, count, _first, last in rows:
+            out.append({"kind": kind, "value": value, "count": count, "last": last,
+                        "until": last + timedelta(minutes=minutes)})
+    return sorted(out, key=lambda r: r["until"])
+
+
+def unlock(kind, value):
+    """系統管理員手動解除鎖定：刪除該帳號或來源的失敗紀錄。回傳刪除筆數（呼叫端 commit）。"""
+    from .models import LoginFailure
+
+    col = LoginFailure.username if kind == "user" else LoginFailure.ip
+    return LoginFailure.query.filter(col == value).delete(synchronize_session=False)
+
+
+def active_sessions():
+    """還有效的工作階段（新到舊）：[(UserSession, User)]。順便清掉已逾時的。"""
+    from .models import User, UserSession
+
+    _expire_old(datetime.now())
+    return (db.session.query(UserSession, User).join(User, User.id == UserSession.user_id)
+            .order_by(UserSession.last_seen.desc()).all())
+
+
+def session_ref(sid):
+    """頁面上用來指認工作階段的代號（不把 sid 本身放進網頁）。"""
+    import hashlib
+
+    return hashlib.sha256(sid.encode()).hexdigest()[:16]
+
+
+def revoke_session(ref):
+    """以代號撤銷一個工作階段，回傳被撤銷者的 user_id（找不到 None；呼叫端 commit）。"""
+    from .models import UserSession
+
+    for row in UserSession.query.all():
+        if session_ref(row.id) == ref:
+            db.session.delete(row)
+            return row.user_id
+    return None
+
+
 # ---------------------------------------------------------------- 工作階段
 
 
@@ -93,8 +163,7 @@ def start_session(user):
 def _expire_old(now):
     from .models import UserSession
 
-    idle = timedelta(minutes=_int("session_idle_minutes", 5, 1440))
-    hard = timedelta(hours=_int("session_max_hours", 1, 168))
+    idle, hard = _timeouts()
     UserSession.query.filter((UserSession.last_seen < now - idle) | (UserSession.created_at < now - hard)).delete(
         synchronize_session=False)
 
@@ -110,8 +179,7 @@ def session_valid(user_id):
     now = datetime.now()
     if row is None or row.user_id != user_id:
         return False
-    idle = timedelta(minutes=_int("session_idle_minutes", 5, 1440))
-    hard = timedelta(hours=_int("session_max_hours", 1, 168))
+    idle, hard = _timeouts()
     if row.last_seen < now - idle or row.created_at < now - hard:
         db.session.delete(row)
         db.session.commit()

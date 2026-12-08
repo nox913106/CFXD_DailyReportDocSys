@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}登入安全 - CFXD{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
+{% include "_admin_nav.html" %}
+
+<section class="card">
+  <h3>登入鎖定與逾時</h3>
+  <p class="hint">儲存後立即生效，不需要重啟。逾時設定也套用到目前登入中的人。</p>
+  {% if 'default' in sources.values() %}
+  <p class="hint">標示「預設值」的項目還沒有在這裡儲存過。</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('settings.login_security') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      {% for key, (lo, hi, label, unit, hint) in settings.items() %}
+      <label>{{ label }}（{{ unit }}，{{ lo }}–{{ hi }}）{{ '・預設值' if sources[key] == 'default' }}
+        <input name="{{ key }}" type="number" min="{{ lo }}" max="{{ hi }}" step="1" required value="{{ values[key] }}">
+        <span class="hint">{{ hint }}</span></label>
+      {% endfor %}
+    </div>
+    <p class="hint">鎖定時不會把帳號密碼送到 AD，所以攻擊者無法藉此把員工的 AD 帳號鎖住；高風險操作前的身分確認也計入同一個鎖定。
+      nginx 另外限制登入頁每個來源每分鐘 10 次（可突發 20 次），不受這裡的設定影響。</p>
+    <div class="actions"><button type="submit">儲存</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h3>目前鎖定中（{{ lockouts|length }}）</h3>
+  {% if lockouts %}
+  <table class="list">
+    <tr><th>類型</th><th>帳號 / 來源 IP</th><th>失敗次數</th><th>最後一次失敗</th><th>自動解除</th><th></th></tr>
+    {% for l in lockouts %}
+    <tr>
+      <td>{{ '帳號' if l.kind == 'user' else '來源 IP' }}</td>
+      <td>{{ l.value }}</td>
+      <td>{{ l.count }}</td>
+      <td class="nw">{{ l.last.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+      <td class="nw">{{ l.until.strftime('%H:%M:%S') }}</td>
+      <td>
+        <form method="post" action="{{ url_for('settings.login_unlock') }}" class="inline"
+              data-confirm="解除 {{ l.value }} 的鎖定？&#10;&#10;請先確認是本人輸錯，而不是有人在猜密碼（稽核紀錄可查來源）。">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="kind" value="{{ l.kind }}">
+          <input type="hidden" name="value" value="{{ l.value }}">
+          <button type="submit" class="secondary small">解除鎖定</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="hint">目前沒有被鎖定的帳號或來源。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h3>登入中的工作階段（{{ sessions|length }}）</h3>
+  {% if sessions %}
+  <table class="list">
+    <tr><th>使用者</th><th>登入時間</th><th>最後活動</th><th>來源 IP</th><th>瀏覽器</th><th></th></tr>
+    {% for ref, s, u in sessions %}
+    <tr>
+      <td>{{ u.name }}<br><span class="hint">{{ u.username }}・{{ u.role_label }}</span></td>
+      <td class="nw">{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td class="nw">{{ s.last_seen.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ s.ip }}</td>
+      <td class="hint">{{ s.user_agent|truncate(60) }}</td>
+      <td>{% if ref == my_sid %}<span class="badge approved">目前的您</span>{% else %}
+        <form method="post" action="{{ url_for('settings.session_revoke') }}" class="inline"
+              data-confirm="強制登出 {{ u.name }} 的這個工作階段？對方下一個動作就會回到登入頁，未儲存的內容會遺失。">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="ref" value="{{ ref }}">
+          <button type="submit" class="danger small">強制登出</button>
+        </form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="hint">最後活動每分鐘更新一次。</p>
+  {% else %}
+  <p class="hint">沒有登入中的工作階段。</p>
+  {% endif %}
+</section>
+{% endblock %}

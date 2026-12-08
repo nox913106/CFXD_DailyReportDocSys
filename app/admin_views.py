@@ -160,6 +160,99 @@ def ldap_test():
                            carry_pem=c["ldap_ca_pem"] if c["ldap_ca_pem"] != stored else "")
 
 
+# ---------------------------------------------------------------- 登入安全（鎖定門檻、逾時、目前鎖定、登入中的工作階段）
+
+
+def _security_page(values=None):
+    from . import security
+
+    keys = security.SETTINGS
+    values = values or {k: security.setting(k) for k in keys}
+    sessions = [(security.session_ref(s.id), s, u) for s, u in security.active_sessions()]
+    db.session.commit()  # active_sessions 會清掉逾時的工作階段
+    return render_template("admin_security.html", tab="security", settings=keys, values=values,
+                           sources={k: sysconf.source(k) for k in keys}, lockouts=security.active_lockouts(),
+                           sessions=sessions, my_sid=security.session_ref(session_sid()) if session_sid() else "")
+
+
+def session_sid():
+    from flask import session
+
+    from .security import SID
+
+    return session.get(SID)
+
+
+@bp.route("/security", methods=["GET", "POST"])
+def login_security():
+    from . import security
+
+    if request.method == "GET":
+        return _security_page()
+    values, errors = {}, []
+    for key, (lo, hi, label, unit, _hint) in security.SETTINGS.items():
+        raw = (request.form.get(key) or "").strip()
+        try:
+            v = int(raw)
+        except ValueError:
+            errors.append(f"{label}必須是整數")
+            values[key] = raw
+            continue
+        if not lo <= v <= hi:
+            errors.append(f"{label}必須介於 {lo}–{hi} {unit}")
+        values[key] = v
+    if not errors and values["session_idle_minutes"] > values["session_max_hours"] * 60:
+        errors.append("閒置登出時間不能比最長登入時間還長")
+    if not errors and values["login_fail_ip"] < values["login_fail_user"]:
+        errors.append("來源 IP 封鎖門檻不能小於帳號鎖定門檻（否則只錯一個帳號就封鎖整個來源）")
+    if errors:
+        for e in errors:
+            flash(e + "。", "error")
+        return _security_page(values), 400
+    old = {k: security.setting(k) for k in values}
+    changed = [k for k, v in values.items() if v != old[k]]
+    for k, v in values.items():
+        sysconf.put(k, v, current_user)
+    if changed:
+        _audit("sys_settings", "登入安全", "、".join(f"{security.SETTINGS[k][2]} {old[k]} → {values[k]}" for k in changed))
+    db.session.commit()
+    flash("已儲存登入安全設定，立即生效（逾時設定也套用到目前登入中的人）。", "success")
+    return redirect(url_for("settings.login_security"))
+
+
+@bp.route("/security/unlock", methods=["POST"])
+def login_unlock():
+    from . import security
+
+    kind, value = request.form.get("kind"), (request.form.get("value") or "")[:64]
+    if kind not in ("user", "ip") or not value:
+        abort(400)
+    n = security.unlock(kind, value)
+    _audit("login_unlock", value, f"手動解除{'帳號' if kind == 'user' else '來源 IP'}鎖定（清除 {n} 筆失敗紀錄）")
+    db.session.commit()
+    flash(f"已解除 {value} 的鎖定。", "success")
+    return redirect(url_for("settings.login_security"))
+
+
+@bp.route("/security/revoke", methods=["POST"])
+def session_revoke():
+    from . import security
+
+    ref = request.form.get("ref") or ""
+    if session_sid() and ref == security.session_ref(session_sid()):
+        flash("不能強制登出自己目前的工作階段，請用右上角的「登出」。", "error")
+        return redirect(url_for("settings.login_security"))
+    uid = security.revoke_session(ref)
+    if uid is None:
+        flash("這個工作階段已經結束。", "error")
+        return redirect(url_for("settings.login_security"))
+    u = db.session.get(User, uid)
+    _audit("session_revoke", u.username if u else str(uid), "強制登出一個工作階段")
+    db.session.commit()
+    flash(f"已強制登出 {u.name if u else uid} 的這個工作階段。", "success")
+    return redirect(url_for("settings.login_security"))
+
+
 # ---------------------------------------------------------------- 本機緊急帳號（在帳號管理頁顯示）
 
 
@@ -685,7 +778,7 @@ AUDIT_LABELS = {"delete_report": "刪除日報", "set_role": "變更角色", "se
                 "ai_provider_add": "新增 AI 服務", "ai_provider_edit": "修改 AI 服務", "ai_provider_delete": "刪除 AI 服務",
                 "sys_settings": "系統設定", "local_account": "本機緊急帳號", "backup": "備份", "restore": "還原",
                 "delegation": "代理權限", "checklist_items": "檢查項目", "import_report": "匯入歷史日報",
-                "delete_auth_fail": "刪除身分確認失敗", "restore_request": "要求還原", "restore_auth_fail": "還原身分確認失敗", "backup_del_auth_fail": "刪除備份身分確認失敗", "backup_dl_auth_fail": "下載備份身分確認失敗", "login_fail": "登入失敗", "login_locked": "登入暫時鎖定",
+                "delete_auth_fail": "刪除身分確認失敗", "restore_request": "要求還原", "restore_auth_fail": "還原身分確認失敗", "backup_del_auth_fail": "刪除備份身分確認失敗", "backup_dl_auth_fail": "下載備份身分確認失敗", "login_fail": "登入失敗", "login_locked": "登入暫時鎖定", "login_unlock": "解除登入鎖定", "session_revoke": "強制登出",
                 "audit_export": "匯出稽核紀錄", "sysinfo_export": "下載系統資訊", "upgrade": "升級程式", "images_export": "下載原始圖檔", "ai_backfill": "補產生 AI 分析", "audit_retention": "稽核保存天數", "audit_purge": "清除過期稽核紀錄"}
 
 

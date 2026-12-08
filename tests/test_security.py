@@ -203,3 +203,78 @@ def test_refuses_default_secret_key(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="SECRET_KEY"):
         create_app()
+
+
+def _sysadmin(app):  # noqa: F811
+    _admin(app)
+    b = Browser(app)
+    b.get("/admin")
+    assert _local(b, PW).status_code == 302
+    b.get("/admin/settings/security")
+    return b
+
+
+def test_security_settings_page(app):  # noqa: F811
+    from app import security, sysconf
+    from app.models import AuditLog
+
+    b = _sysadmin(app)
+    html = b.get("/admin/settings/security")
+    assert "帳號鎖定門檻" in html and "閒置登出" in html and "登入安全" in html
+    other = Browser(app)
+    other.login("erin")
+    assert other.c.get("/admin/settings/security").status_code == 403
+    form = {"login_fail_user": "3", "login_fail_ip": "30", "login_lock_minutes": "10",
+            "session_idle_minutes": "30", "session_max_hours": "8"}
+    assert "已儲存登入安全設定" in b.post("/admin/settings/security", form)
+    with app.app_context():
+        assert sysconf.get("login_fail_user") == 3 and sysconf.get("session_idle_minutes") == 30
+        assert security.limits() == (3, 30, 10)
+        a = AuditLog.query.filter_by(action="sys_settings", target="登入安全").one()
+        assert "帳號鎖定門檻 5 → 3" in a.detail
+    # 新門檻立即生效：3 次就鎖定
+    c = Browser(app)
+    c.get("/admin")
+    for _ in range(3):
+        _local(c, "wrong")
+    assert _local(c, PW).status_code == 429
+    # 不合理的值不儲存
+    for bad, msg in [({"login_fail_user": "1"}, "必須介於 3–50"), ({"session_max_hours": "abc"}, "必須是整數"),
+                     ({"session_idle_minutes": "600", "session_max_hours": "2"}, "不能比最長登入時間還長"),
+                     ({"login_fail_ip": "5", "login_fail_user": "10"}, "不能小於帳號鎖定門檻")]:
+        html = b.post("/admin/settings/security", dict(form, **bad), status=400)
+        assert msg in html, msg
+    with app.app_context():
+        assert sysconf.get("login_fail_user") == 3
+
+
+def test_unlock_and_revoke(app):  # noqa: F811
+    from app import db
+    from app.models import AuditLog, LoginFailure, UserSession
+
+    b = _sysadmin(app)
+    with app.app_context():
+        for _ in range(5):
+            db.session.add(LoginFailure(ip="10.0.0.9", username="erin"))
+        db.session.commit()
+    html = b.get("/admin/settings/security")
+    assert "目前鎖定中（1）" in html and "erin" in html
+    assert "已解除 erin 的鎖定" in b.post("/admin/settings/security/unlock", {"kind": "user", "value": "erin"})
+    with app.app_context():
+        assert LoginFailure.query.filter_by(username="erin").count() == 0
+        assert AuditLog.query.filter_by(action="login_unlock", target="erin").count() == 1
+    # 強制登出別人的工作階段；自己的不行
+    erin = Browser(app)
+    erin.login("erin")
+    assert erin.c.get("/").status_code == 200
+    html = b.get("/admin/settings/security")
+    assert "目前的您" in html
+    refs = re.findall(r'name="ref" value="([0-9a-f]{16})"', html)
+    assert len(refs) == 1  # 只有 erin 的可以強制登出
+    with app.app_context():
+        assert all(r not in html for (r,) in db.session.query(UserSession.id))  # 網頁上沒有 sid 本身
+    assert "已強制登出" in b.post("/admin/settings/security/revoke", {"ref": refs[0]})
+    assert erin.c.get("/").status_code == 302
+    assert b.c.get("/admin/settings/security").status_code == 200  # 自己還在
+    with app.app_context():
+        assert AuditLog.query.filter_by(action="session_revoke", target="erin").count() == 1
