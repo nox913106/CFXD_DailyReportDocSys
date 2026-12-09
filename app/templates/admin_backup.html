@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% from "_status.html" import job_rows %}
-{% block title %}備份還原 - CFXD{% endblock %}
+{% block title %}備份還原 - {{ SITE_TITLE }}{% endblock %}
 {% block head %}{% if busy %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
 {% include "_admin_nav.html" %}
 
 {% if not worker_alive %}
-<div class="flash error">維護背景服務（dailyreport-maint）沒有回應，備份與還原工作不會執行。請在主機執行 <code>sudo systemctl restart dailyreport-maint</code>。</div>
+<div class="flash error">維護背景服務（{{ MAINT_UNIT }}）沒有回應，備份與還原工作不會執行。請在主機執行 <code>sudo systemctl restart {{ MAINT_UNIT }}</code>。</div>
 {% endif %}
 {% if dir_error %}<div class="flash error">備份位置 {{ root }} {{ dir_error }}</div>{% endif %}
 
@@ -42,7 +42,7 @@
         <label>時間（24 小時制）<input name="backup_time" value="{{ b.backup_time }}" placeholder="02:30" pattern="[0-2][0-9]:[0-5][0-9]"></label>
         <label>保留最近幾份<input name="backup_keep" type="number" min="1" max="365" value="{{ b.backup_keep }}"></label>
       </div>
-      <p class="hint">資料庫與全部檔案（截圖、正式 PDF、範本、字型、檢查結果.md）都重新完整複製一份，不依賴其他備份。</p>
+      <p class="hint">資料庫（PostgreSQL，pg_dump）與全部檔案（截圖、正式 PDF、範本、字型、檢查結果.md）都重新完整複製一份，不依賴其他備份。</p>
     </fieldset>
     <fieldset>
       <legend>增量備份</legend>
@@ -66,8 +66,8 @@
         <input name="backup_dir" value="{{ b.backup_dir or '' }}" placeholder="{{ default_dir }}"></label>
     </div>
     <label class="inline"><input type="checkbox" name="backup_include_env" value="1" {{ 'checked' if b.backup_include_env }}>
-      完整備份包含設定檔 .env（含 SECRET_KEY；換主機還原時 AI 金鑰才能解密）</label>
-    <p class="hint">目前位置：{{ root }}。備份在線上進行，不需要停止服務。
+      備份包含設定檔 app.env（含 SECRET_KEY；換主機還原時 AI 金鑰、Microsoft 365 用戶端密碼才能解密）</label>
+    <p class="hint">目前位置：{{ root }}。每個專案要有自己的備份位置（第一次使用時記錄為專案 {{ project }} 的位置，其他專案不能共用）。備份在線上進行，不需要停止服務。
       建議：每週完整備份 + 每天（或每幾小時）增量備份。增量備份需要備份位置支援硬連結（本機磁碟、NFS 可以；部分 SMB 共享不支援時會自動改為完整複製）。
       備份與日報資料放在同一顆磁碟時，磁碟損壞會一起遺失，建議設定到 NAS。</p>
     <button type="submit">儲存</button>
@@ -108,12 +108,12 @@
       <td class="nw">{{ it.time.strftime('%Y-%m-%d %H:%M:%S') }}<br><span class="hint">{{ it.name }}</span></td>
       <td>{{ {'manual': '手動', 'scheduled': '排程', 'pre_restore': '還原前自動', 'cli': '主機指令'}.get(it.meta.trigger, it.meta.trigger) }}
         {%- if it.meta.by %}・{{ it.meta.by }}{% endif %}
-        <br>{% if it.kind == 'incr' %}<span class="badge submitted" title="沿用 {{ it.meta.base }}">增量</span>{% elif it.kind == 'db' %}<span class="badge">僅資料庫</span>{% else %}<span class="badge approved">完整</span>{% endif %}</td>
+        <br>{% if it.legacy %}<span class="badge" title="還原時自動轉換為 PostgreSQL">v4 舊備份</span> {% endif %}{% if it.kind == 'incr' %}<span class="badge submitted" title="沿用 {{ it.meta.base }}">增量</span>{% elif it.kind == 'db' %}<span class="badge">僅資料庫</span>{% else %}<span class="badge approved">完整</span>{% endif %}</td>
       <td class="nw">{{ '%.1f'|format(it.size / 1e6) }} MB
         {% if it.kind == 'incr' and it.meta.new_bytes is defined %}<br><span class="hint">新增 {{ '%.1f'|format(it.meta.new_bytes / 1e6) }} MB（{{ it.meta.files_copied }} 個檔案）</span>{% endif %}</td>
       <td>{{ it.meta.reports if it.meta.reports is defined else '' }}</td>
       <td class="nw">{% if it.readable %}<button type="button" class="link" data-auth-op="download" data-what="資料庫"
-          data-url="{{ url_for('settings.backup_download', name=it.name, fname='dailyreport.db') }}"
+          data-url="{{ url_for('settings.backup_download', name=it.name, fname=it.db_name) }}"
           data-when="{{ it.time.strftime('%Y-%m-%d %H:%M:%S') }}" data-name="{{ it.name }}">資料庫</button>
         {% if it.kind != 'db' %}· <button type="button" class="link" data-auth-op="download" data-what="檔案"
           data-url="{{ url_for('settings.backup_download', name=it.name, fname='instance.tar.gz') }}"
@@ -131,8 +131,22 @@
     </tr>
     {% else %}<tr><td colspan="8" class="hint">還沒有備份。按右上角「立即備份」。</td></tr>{% endfor %}
   </table>
-  <p class="hint">還原會把資料庫與檔案換成備份當時的內容（系統設定、帳號也一起），不需要停服務；設定檔 .env 不會被覆蓋。
-    下載的資料庫與檔案含全部日報資料，請妥善保管。
+  {% if skipped %}
+  <details class="skipped-backups">
+    <summary>其他專案的備份，已略過（{{ skipped|length }} 份）</summary>
+    <p class="hint">這些備份不是本專案（{{ project }}）這個系統的備份：不會列入保留份數、不會被自動刪除，也不能在這裡還原或下載。</p>
+    <table class="list">
+      <tr><th>時間</th><th>名稱</th><th>原因</th></tr>
+      {% for it in skipped %}
+      <tr><td class="nw">{{ it.time.strftime('%Y-%m-%d %H:%M:%S') }}</td><td><code>{{ it.name }}</code></td>
+        <td>其他專案的備份，已略過（{{ it.reason }}）</td></tr>
+      {% endfor %}
+    </table>
+  </details>
+  {% endif %}
+  <p class="hint">還原會把資料庫與檔案換成備份當時的內容（系統設定、帳號也一起），不需要停服務；設定檔 app.env 不會被覆蓋。
+    下載的資料庫（database.dump，PostgreSQL pg_dump 格式；v4 舊備份為 dailyreport.db）與檔案含全部日報資料，請妥善保管。
+    v4 舊備份（SQLite）還原時會自動轉換為 PostgreSQL。
     增量與完整備份的還原方式相同，都會還原當時完整的資料；「僅資料庫」（v4.42.0 的快速備份）只換資料庫，主機上現有的檔案保持不動。
     大小是這份備份的完整大小；增量備份另外列出實際新增佔用的空間。</p>
 </section>

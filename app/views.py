@@ -4,6 +4,7 @@ from flask import Blueprint, Response, abort, flash, redirect, render_template, 
 from flask_login import current_user, login_required
 
 from . import db, docno, teams
+from .security import safe_next
 import os
 
 from flask import current_app
@@ -51,7 +52,7 @@ def welcome():
     """訪客（AD 首次登入、尚未開通）唯一能看到的頁面：請系統管理員設定權限。"""
     if current_user.role != "guest":
         return redirect(url_for("views.warroom"))
-    admins = [u for u in User.query.order_by(User.display_name, User.username) if u.is_admin and not u.is_local_admin
+    admins = [u for u in User.query.order_by(User.display_name.asc().nulls_first(), User.username) if u.is_admin and not u.is_local_admin
               and "#" not in u.username]
     return render_template("welcome.html", admins=admins)
 
@@ -487,8 +488,8 @@ def delegations():
     mine = q.all() if current_user.is_admin else q.filter_by(principal_id=current_user.id).all()
     granted = (ApprovalDelegation.query.filter_by(delegate_id=current_user.id)
                .order_by(ApprovalDelegation.id.desc()).all())
-    users = User.query.filter_by(role="second_line").order_by(User.display_name, User.username).all()
-    managers = User.query.filter_by(role="file_manager").order_by(User.display_name, User.username).all()
+    users = User.query.filter_by(role="second_line").order_by(User.display_name.asc().nulls_first(), User.username).all()
+    managers = User.query.filter_by(role="file_manager").order_by(User.display_name.asc().nulls_first(), User.username).all()
     return render_template("delegations.html", mine=mine, granted=granted, users=users, managers=managers,
                            today=date.today().isoformat(), tab="delegations")
 
@@ -554,9 +555,7 @@ def _remove_report(report, note=""):
     db.session.add(AuditLog(action="delete_report", actor_id=current_user.id, target=report.doc_no, detail=detail))
     if not report.imported:
         teams.status_changed(report, report.status, "delete", current_user)
-    for log in report.review_logs:
-        db.session.delete(log)
-    db.session.delete(report)
+    db.session.delete(report)  # review_logs 由 cascade 一併刪除
     return folder
 
 
@@ -602,9 +601,8 @@ def delete(report_id):
 @bp.route("/reports/delete-official", methods=["POST"])
 def delete_official():
     """一次刪除多份已結案的正式文件（正式文件頁、匯入頁勾選）。全部通過檢查才刪，任何一份不能刪就整批不刪。"""
-    back = request.form.get("back") or url_for("views.archive")
-    if not back.startswith("/"):
-        back = url_for("views.archive")
+    # 只接受站內相對路徑（「//evil.com」、反斜線等開放式重新導向寫法一律改回正式文件頁）
+    back = safe_next(request.form.get("back")) or url_for("views.archive")
     if not perm.can_delete_official(current_user):
         abort(403)
     ids = sorted({int(x) for x in request.form.getlist("ids") if x.isdigit()})
@@ -670,7 +668,7 @@ def users():
         return redirect(url_for("views.users"))
     from . import admin_views as adm
 
-    all_users = User.query.order_by(User.role, User.display_name, User.username).all()
+    all_users = User.query.order_by(User.role, User.display_name.asc().nulls_first(), User.username).all()
     all_users.sort(key=lambda u: u.role != "guest")  # 等待開通的訪客排最前面
     return render_template("users.html", tab="users", users=all_users, roles=ASSIGNABLE_ROLES, role_labels=ROLE_LABELS,
                            admin_roles=ADMIN_ELIGIBLE_ROLES,
@@ -753,7 +751,7 @@ def audit():
     for (ts,) in q.with_entities(AuditLog.created_at):
         per_day[ts.date()] = per_day.get(ts.date(), 0) + 1
     actions = dict(adm.AUDIT_LABELS)
-    for (a,) in db.session.query(AuditLog.action).distinct():
+    for (a,) in db.session.query(AuditLog.action).distinct().order_by(AuditLog.action):
         actions.setdefault(a, a)
     actor_ids = [i for (i,) in db.session.query(AuditLog.actor_id).distinct() if i]
     actors = sorted(User.query.filter(User.id.in_(actor_ids)).all(), key=lambda u: u.name.casefold()) if actor_ids else []
@@ -973,9 +971,8 @@ def pdf_view(report_id):
     else:
         src, download, label = (url_for("views.pdf", report_id=report.id),
                                 url_for("views.pdf", report_id=report.id, download=1), "預覽")
-    back = request.args.get("back", "")
-    if not back.startswith("/") or back.startswith("//"):
-        back = url_for("views.archive") if current_user.role == "viewer" else url_for("views.detail", report_id=report.id)
+    back = safe_next(request.args.get("back")) or (
+        url_for("views.archive") if current_user.role == "viewer" else url_for("views.detail", report_id=report.id))
     return render_template("pdf_view.html", report=report, src=src, download=download, label=label, back=back)
 
 
@@ -1078,9 +1075,8 @@ def report_images(report_id):
     _fill_sha256(imgs)
     sizes = {i.id: (os.path.getsize(_image_file(i)) if os.path.isfile(_image_file(i)) else None) for i in imgs}
     users = {u.id: u for u in User.query.filter(User.id.in_({i.uploaded_by_id for i in imgs if i.uploaded_by_id}))}
-    back = request.args.get("back", "")
-    if not back.startswith("/") or back.startswith("//"):
-        back = url_for("views.archive") if current_user.role == "viewer" else url_for("views.detail", report_id=report.id)
+    back = safe_next(request.args.get("back")) or (
+        url_for("views.archive") if current_user.role == "viewer" else url_for("views.detail", report_id=report.id))
     return render_template("report_images.html", report=report, groups=groups, sizes=sizes, users=users,
                            total=len(imgs), total_size=sum(s or 0 for s in sizes.values()), back=back,
                            final=bool(report.delivery and report.delivery.pdf_md5))

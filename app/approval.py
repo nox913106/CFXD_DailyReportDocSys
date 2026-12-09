@@ -36,7 +36,7 @@ DENY = Decision(False, None, "您沒有權限執行此動作。")
 
 def approvers():
     """可被指定為核准人的帳號（檔案管理員）。"""
-    return User.query.filter_by(role="file_manager").order_by(User.display_name, User.username).all()
+    return User.query.filter_by(role="file_manager").order_by(User.display_name.asc().nulls_first(), User.username).all()
 
 
 def active_principals(user, day=None):

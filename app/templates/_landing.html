@@ -8,7 +8,8 @@
   <div class="landing-in">
     <section class="intro">
       <img class="intro-logo" src="{{ url_for('static', filename='logo.png') }}" alt="RallyTech 雷力科技股份有限公司" width="360" height="104">
-      <h1>CFXD SLA 日報系統</h1>
+      <h1>{{ SYSTEM_NAME }}</h1>
+      {% if PROJECT_NAME %}<p class="intro-project">{{ PROJECT_NAME }}</p>{% endif %}
       <p class="lead">SCADA 每日巡檢的撰寫、審核、結案與發送，一站完成。</p>
       <ul class="points">
         <li>{{ check() }}<span><b>截圖 OCR</b> 自動檢查日期</span></li>

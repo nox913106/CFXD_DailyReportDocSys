@@ -15,6 +15,7 @@ from flask_login import current_user, login_required
 from . import ai_providers as prov
 from . import approval as perm
 from . import db
+from .guards import INT4_MAX
 from .models import AIProvider, AIUsage, AuditLog
 
 bp = Blueprint("settings", __name__, url_prefix="/admin/settings")
@@ -69,14 +70,14 @@ def versions():
     head = up.remote_head()
     return render_template("admin_versions.html", tab="versions", rows=rows, current=current,
                            commit=(version() or "")[:7], counts=counts, type_labels=TYPE_LABELS,
-                           up_available=up.available(), up_status=up.status(), up_cmd=up.UPGRADE_CMD,
+                           up_available=up.available(), up_status=up.status(), up_cmd=up.upgrade_cmd(),
                            remote=head[:7], up_to_date=bool(head) and head == (version() or ""),
                            new_rows=up.new_versions(current) if head and head != (version() or "") else [])
 
 
 @bp.route("/upgrade", methods=["POST"])
 def upgrade_now():
-    """升級到 GitHub 上的最新版：寫入要求，由主機上以 root 執行的 dailyreport-upgrade 完成（與主機指令升級相同）。"""
+    """升級到 GitHub 上的最新版：寫入要求，由主機上以 root 執行的 rallydrs-upgrade@<專案> 完成（與主機指令升級相同）。"""
     from . import upgrade as up
     from .backup import semver
     from .models import Delivery, MaintJob
@@ -165,7 +166,9 @@ def sysinfo_json():
     _audit("sysinfo_export", "系統資訊", "下載 JSON")
     db.session.commit()
     body = json.dumps(info, ensure_ascii=False, indent=2, default=str)
-    name = f"dailyreport-sysinfo-{datetime.now():%Y%m%d-%H%M}.json"
+    from .naming import download_name
+
+    name = download_name(f"sysinfo-{datetime.now():%Y%m%d-%H%M}", "json")
     return Response(body, mimetype="application/json", headers={"Content-Disposition": f"attachment; filename={name}"})
 
 
@@ -272,7 +275,7 @@ def _save_provider(p):
         except ValueError:
             flash(f"{k} 必須是數字。", "error")
             return redirect(request.url)
-    p.monthly_token_quota = _int("monthly_token_quota", 0, 10**12, 0)
+    p.monthly_token_quota = _int("monthly_token_quota", 0, INT4_MAX, 0)  # 資料庫欄位是 Integer（int4）
     p.reset_day = _int("reset_day", 1, 28, 1)
     p.kind = f.get("kind") if f.get("kind") in prov.KINDS else p.kind
     p.billing = f.get("billing") if f.get("billing") in prov.BILLING else p.billing

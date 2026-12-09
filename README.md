@@ -1,6 +1,10 @@
-# CFXD 日報系統 (CFXD_DailyReportDocSys)
+# Rally_DailyReportSys（日報系統）
 
-公司內部日報 Web 輸入系統。Flask + SQLite，使用公司 AD 帳號登入，部署於 Ubuntu 24.04 以上。
+公司內部日報 Web 輸入系統。Flask + PostgreSQL，使用公司 AD 帳號登入，部署於 Ubuntu 24.04 以上。
+一台主機可放多個客戶專案（例如 CFXD、TotalEnergies），每個專案是完全獨立的系統：自己的網址 `https://<專案>.drs.rallytech.com.tw/`、
+系統帳號、資料庫、檔案、備份與外部服務設定，專案之間沒有任何關聯。主機部署見 [docs/deploy.md](docs/deploy.md)。
+
+以下說明以目前的 CFXD 專案為例（文件編號、PDF 標題、Mail 主旨等文件內容沿用 CFXD 的格式）。
 
 尚未動工的規劃與等待決定的項目見 [TODO.md](TODO.md)。
 
@@ -207,7 +211,7 @@ CheckList 的圓餅圖數值由範本公式（COUNTIFS、Qty / SUM）依日報�
 安裝時會自動建立 `sysadmin`。忘記所有本機帳號密碼、網頁也無法登入時，才需要在主機上救援：
 
 ```bash
-sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --username sysadmin   # 重設密碼
+sudo rallydrs --project <專案> flask create-admin --username sysadmin   # 重設密碼
 ```
 
 ### 戰情室（所有角色的首頁）
@@ -267,14 +271,14 @@ sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --u
 不會中斷連續天數；告警以 Category + Item + Device + Description 判斷是否為同一筆。查詢固定回溯 365 天
 （`app/checks.py` 的 `HISTORY_DAYS`，提醒門檻為 `LONG_RUNNING_DAYS`、`RECUR_WITHIN_DAYS`），連續超過一年顯示「超過 365 天」，
 因此查詢量不會隨資料累積變大：以 10 年、3,650 份日報、9.5 萬筆告警模擬，計算約 0.09 秒、固定 3 次查詢。
-待審清單不計算告警歷程。SQLite 啟用 WAL 與 busy_timeout，網頁讀取不會被 OCR 背景服務的寫入擋住。
+待審清單不計算告警歷程。資料庫是 PostgreSQL，網頁讀取不會被 OCR 背景服務的寫入擋住。
 
 **截圖日期 OCR** 是確認截圖確實是當天畫面的唯一依據，規則沿用 DDoc_compare（只辨識兩個時鐘位置，
-不會把畫面內容的日期誤當截圖時間）。截圖上傳後排隊，由背景服務 `dailyreport-ocr`（單一程序，約 1 GB 記憶體）
+不會把畫面內容的日期誤當截圖時間）。截圖上傳後排隊，由背景服務 `rallydrs-ocr@<專案>`（單一程序，約 1 GB 記憶體）
 依序辨識，每張約 2 秒、85 張約 3 分鐘，網頁不會被拖慢。截圖分頁顯示每張的辨識結果，可「全部重新辨識」；
 更新規則後可執行 `flask --app wsgi ocr-requeue [--date YYYY-MM-DD]`。
 防止佇列卡住：服務啟動時先載入模型；每一輪都會撿起從沒排入、或卡在「辨識中」的截圖；單張超過 3 分鐘標為「辨識逾時」並自動重啟服務
-（不會重啟後又卡在同一張）；每張辨識完成在 `journalctl -u dailyreport-ocr` 記一行（結果、秒數、佇列剩幾張）；
+（不會重啟後又卡在同一張）；每張辨識完成在 `journalctl -u rallydrs-ocr@<專案>` 記一行（結果、秒數、佇列剩幾張）；
 服務每 30 秒寫入心跳，健康檢查在「有截圖等待但服務沒有心跳」或「等待超過 15 分鐘」時列為失敗。
 以 2026-11-03 的 85 張實際截圖驗證：77 張日期正確，8 張 12 NVR 畫面本身沒有日期（6 張只有時間、2 張沒有時鐘）。
 
@@ -296,7 +300,7 @@ sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --u
 **AI 建議與提醒**：檢查結果最上方保留一個區塊。依據只有檢查結果.md：
 
 - 送審時自動排入；撰寫人也可以在送審前按「產生 AI 建議」自我檢查，審核者可「重新產生」。
-- 背景服務 `dailyreport-ai` 呼叫 AI，網頁不等 AI 回應。截圖還在 OCR 時先等辨識完成（最多 30 分鐘），
+- 背景服務 `rallydrs-ai@<專案>` 呼叫 AI，網頁不等 AI 回應。截圖還在 OCR 時先等辨識完成（最多 30 分鐘），
   並在產生前依最新辨識結果更新檢查結果.md。
 - 送給 AI 的內容：提示詞、本次檢查結果.md（不含截圖逐張明細），加上 RAG 參考：前 N 份正式日報
   （預設 7，可在設定調整 0–10）各自最新的檢查結果，用來判斷每個異常從今天往前連續出現幾天，N 份全部都出現就回答「異常持續 >N 天」；
@@ -308,7 +312,7 @@ sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --u
 
 ### 系統設定（只有系統管理員）
 
-右上角「系統設定」。所有日常系統設定都在網頁上完成，存在資料庫、儲存後立即套用，不需要登入主機、改 `.env` 或重啟；
+右上角「系統設定」。所有日常系統設定都在網頁上完成，存在資料庫、儲存後立即套用，不需要登入主機、改 `app.env` 或重啟；
 每一項變更都寫入稽核紀錄。
 
 | 分頁 | 內容 |
@@ -318,12 +322,12 @@ sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --u
 | 帳號管理 | AD 帳號的角色與系統管理員指派；本機緊急帳號新增 / 變更密碼 / 重設 / 停用；權限說明 |
 | 稽核紀錄 | 以天為單位查詢（起訖日期，預設今天，最多 366 天；快速區間：今天、昨天、近 7 天、近 30 天、本月），可依動作、操作者（含主機上執行的指令）、對象（包含）、內容（包含）篩選；結果依日期分組並列出每天筆數，每頁 200 筆；「匯出 CSV」匯出目前條件的全部結果（Excel 可直接開，匯出也會記一筆）；保存期限 180–366 天（預設 366），維護服務每天清除超過期限的紀錄並記一筆 |
 | 代理權限 | 授權二線管理員代理檔案管理員（期間、備註），撤銷；系統管理員可替任何檔案管理員設定，檔案管理員也可在右上角「代理設定」自行授權。授權與撤銷寫入稽核紀錄 |
-| 備份還原 | **完整備份**（每天 / 每週某天 / 每月某日的時間、保留份數）與**增量備份**（關閉 / 每天固定時間 / 每 1–12 小時、保留份數）分開設定；備份位置（可設 NAS）、是否含 `.env`；立即完整 / 增量備份；備份共佔用的空間。增量備份的資料庫每次完整複製，檔案只複製新增或變更的，其餘與前一份以硬連結共用，每一份都能單獨還原、刪任何一份都不影響其他份；備份清單（下載資料庫或檔案、刪除，可複選一次處理多份、多份下載打包成一個 ZIP；都要輸入本人 AD 帳號密碼確認並記在稽核紀錄）；還原（輸入本人 AD 帳號密碼確認，成功與失敗都記在稽核紀錄；還原前自動備份，不需停服務；比備份新的稽核紀錄還原後保留） |
+| 備份還原 | **完整備份**（每天 / 每週某天 / 每月某日的時間、保留份數）與**增量備份**（關閉 / 每天固定時間 / 每 1–12 小時、保留份數）分開設定；備份位置（可設 NAS）、是否含 `app.env`；立即完整 / 增量備份；備份共佔用的空間。增量備份的資料庫每次完整複製，檔案只複製新增或變更的，其餘與前一份以硬連結共用，每一份都能單獨還原、刪任何一份都不影響其他份；備份清單（下載資料庫或檔案、刪除，可複選一次處理多份、多份下載打包成一個 ZIP；都要輸入本人 AD 帳號密碼確認並記在稽核紀錄）；還原（輸入本人 AD 帳號密碼確認，成功與失敗都記在稽核紀錄；還原前自動備份，不需停服務；比備份新的稽核紀錄還原後保留） |
 | PDF 與上傳 | 上傳 / 下載 CheckList 範本、上傳字型、單次上傳上限 |
-| HTTPS 憑證 | 目前憑證與到期日；上傳公司 CA 憑證（檢查格式、配對、期限後由主機套用到 nginx，失敗自動還原）；改回自簽 |
+| HTTPS 憑證 | 目前憑證與到期日（唯讀）。憑證屬於主機層、所有專案共用，由主機管理員以 `sudo rallydrs host-tls` 更換，專案的系統管理員不能更換 |
 | 發送與通知 | 結案後自動發送的開關；Microsoft 365 應用程式（租用戶 ID、應用程式 ID、用戶端密碼，加密保存）；SharePoint 網站、文件庫、資料夾（`{yyyy}/{mm}/{dd}`）與分享連結類型；**日報 Mail**（寄件信箱、收件人、副本、今日紀錄及狀態追蹤檔的檔名、網站、文件庫與資料夾（檔名可用 `{month_range}`，模版用 `{tracking_link}` / `{tracking_name}`）、主旨與 HTML 內容模版（字型與段距用 inline style，Graph 寄出的信不套 Outlook 預設樣式），可用範例資料寄測試信）；**Teams 內部通知**（Workflow 網址，加密保存；每日提醒時間、期限、是否 @ 二線；每日提醒、發送中止、發送完成三種事件的開關與標題 / 內容模版，可發測試訊息）。「預覽模版」用範例資料顯示日報 Mail與 Teams 訊息 |
 | AI 建議 | 見下方 |
-| 系統資訊 | 每次開頁即時從主機讀取（不是固定資料）：硬體（CPU 型號、核心數、指令集、時脈、負載、記憶體、Swap、主機型號、虛擬化、磁碟）、程式 / 資料 / 上傳 / 根目錄所在檔案系統的容量；作業系統（版本、核心、主機名稱、開機時間、時區、時間同步、語系）；執行環境（程式版本、Python、虛擬環境、網站程序、OpenSSL、SQLite 與資料庫大小、nginx / git / curl / systemd 等工具版本）；服務（狀態、開機啟動、PID、啟動時間、記憶體、重啟次數）；系統套件（安裝腳本裝的套件與實際版本，可列出全部已安裝套件）；Python 套件（全部套件與版本、授權、直接 / 間接相依，與 requirements.txt 不一致時標紅）；PDF 實際使用的字型檔與 OCR 模型。可下載 JSON（記入稽核紀錄） |
+| 系統資訊 | 每次開頁即時從主機讀取（不是固定資料）：硬體（CPU 型號、核心數、指令集、時脈、負載、記憶體、Swap、主機型號、虛擬化、磁碟）、程式 / 資料 / 上傳 / 根目錄所在檔案系統的容量；作業系統（版本、核心、主機名稱、開機時間、時區、時間同步、語系）；執行環境（程式版本、Python、虛擬環境、網站程序、OpenSSL、PostgreSQL 與資料庫大小、nginx / git / curl / systemd 等工具版本）；服務（狀態、開機啟動、PID、啟動時間、記憶體、重啟次數）；系統套件（安裝腳本裝的套件與實際版本，可列出全部已安裝套件）；Python 套件（全部套件與版本、授權、直接 / 間接相依，與 requirements.txt 不一致時標紅）；PDF 實際使用的字型檔與 OCR 模型。可下載 JSON（記入稽核紀錄） |
 
 **Microsoft 365 需要先申請**：由公司 M365 管理員在 Entra ID 註冊應用程式，授予「應用程式」權限 `Sites.Selected`（再授權指定的網站寫入）
 與 `Mail.Send`（建議用 Application Access Policy 限制只能用日報 Mail 的寄件信箱），產生用戶端密碼後填入設定頁；主機要能連到
@@ -331,10 +335,9 @@ sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi create-admin --u
 
 **儲存空間健康度**：每個掛載點（資料庫與正式 PDF、截圖、備份、系統）列出已用 / 總量 / 剩餘（GB，1024³）與使用率（與 `df` 的 Use% 相同算法）。使用率 80% 以上為「事件」、85% 「注意」、90% 「告警」、95% 「危險」。主機上的 `doctor` 使用相同分級，最後列出所有不是正常的項目。
 
-**Teams 內部通知**：在頻道建立 Workflow「收到 webhook 要求時張貼到頻道」（Post to a channel when a webhook request is received），把網址貼到設定頁。不需要 Entra ID 應用程式，所以寄信設定出問題時發送中止的通知照樣送得出去；主機要能連到網址的主機。通知中的「開啟日報」連結使用 `.env` 的 `PUBLIC_URL`（安裝時依主機名稱自動寫入）。
+**Teams 內部通知**：在頻道建立 Workflow「收到 webhook 要求時張貼到頻道」（Post to a channel when a webhook request is received），把網址貼到設定頁。不需要 Entra ID 應用程式，所以寄信設定出問題時發送中止的通知照樣送得出去；主機要能連到網址的主機。通知中的「開啟日報」連結使用 `app.env` 的 `PUBLIC_URL`（安裝時依主機名稱自動寫入）。
 
-備份、還原、自動健康檢查、結案後的發送與每日提醒由維護背景服務 `dailyreport-maint` 執行（錯過備份時間，例如當時關機，啟動後會補做）。
-上傳的 HTTPS 憑證由 `dailyreport-tls.path` 偵測後以 root 套用（網頁服務本身沒有 root 權限）。
+備份、還原、自動健康檢查、結案後的發送與每日提醒由維護背景服務 `rallydrs-maint@<專案>` 執行（錯過備份時間，例如當時關機，啟動後會補做）。
 
 **AI 建議**分頁：存在資料庫，背景服務每次產生前重新讀取。
 
@@ -391,7 +394,7 @@ ChatGPT Plus、Claude Pro 這類個人訂閱不提供 API，不能接入。
   - 重複的**略過並說明**，不影響其他檔案：同一個檔案選了兩次、同一批裡同一天有兩個檔案（只匯入第一個）、系統已經有該日期或該文件編號。
   - 正式匯入時每個檔案都要帶檢查時取得的憑證（內容與操作者相同、3 小時內），沒有檢查過或檢查後內容改變的檔案不能匯入。
 - 量大時在主機上執行：
-  `sudo -u dailyreport /opt/dailyreport/.venv/bin/flask --app wsgi import-xlsx <資料夾> --user <帳號> [--dry-run]`（含子資料夾，可直接讀 NAS）。
+  `sudo rallydrs --project <專案> flask import-xlsx <資料夾> --user <帳號> [--dry-run]`（含子資料夾，可直接讀 NAS）。
 - 日期取 Alarm Summary 的 Inspection Date（I2），讀不到用檔名中的日期；該日期已有日報就略過，不覆蓋。
 - **內容不做任何修改**：原始 Excel 逐位元保存在 `instance/imported_xlsx/`（日報頁可下載，SHA-256 與匯入紀錄一致）。
   預覽與正式 PDF 的 CheckList 部分直接由原始 Excel 的儲存格值與版面畫出（不經過系統範本、不重算公式），
@@ -414,17 +417,23 @@ ChatGPT Plus、Claude Pro 這類個人訂閱不提供 API，不能接入。
 目前版本見 `VERSION`（語意化版本），各版變更見 [CHANGELOG.md](CHANGELOG.md)。
 ## 本機開發
 
+需要 PostgreSQL 16（本機 socket，peer 驗證）。
+
 ```bash
 python -m venv .venv
-.venv/Scripts/activate        # Linux: source .venv/bin/activate
+source .venv/bin/activate
 pip install -r requirements.txt
+createdb -T template0 -E UTF8 --lc-collate=C --lc-ctype=C rallydrs_dev
 cp .env.example .env          # 開發時可設 AUTH_MODE=dev 免連 AD（任何帳號直接登入，角色在帳號管理設定）
+flask --app wsgi db upgrade   # 建立 / 更新資料表（Alembic）
+flask --app wsgi seed         # 檢查項目、截圖章節等主檔（可重跑）
 FLASK_DEBUG=1 flask --app wsgi run
 ```
 
 開啟 http://127.0.0.1:5000
 
 > `AUTH_MODE=dev` 允許任何帳號登入，只能在 `FLASK_DEBUG=1` 下啟用，正式環境請用 `ldap`。
+> 資料庫結構不是最新版時服務拒絕啟動，先執行 `flask db upgrade`。資料表有變更時以 `flask db migrate` 產生遷移檔並檢查後 commit。
 
 ### 測試
 
@@ -433,81 +442,41 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-`tests/test_flow.py` 涵蓋登入、建立日報、各分頁編輯、檢查表、截圖上傳、送審、退回、核准，以及隔天日報沿用前日資料。測試使用暫存資料庫，不會動到 `instance/`。
+測試需要本機 PostgreSQL（目前使用者可建立資料庫）。每個測試從範本資料庫複製一個獨立的資料庫，結束後刪除，不會動到開發資料。
+涵蓋登入、建立日報、各分頁編輯、檢查表、截圖上傳、送審、退回、核准、OCR / AI 佇列並行、備份還原、SQLite 轉換、專案隔離（cookie、跨站送出、代理權杖）。
 
-## 部署（一行指令）
+## 部署
 
 介紹首頁：<https://nox913106.github.io/CFXD_DailyReportDocSys/>（`docs/index.html`，GitHub Pages）
 
-### 硬體與系統需求
+安裝、新增專案、HTTPS 憑證、升級、救援指令與舊版（v4）主機轉換見 **[docs/deploy.md](docs/deploy.md)**。重點：
+
+- 網址：入口頁 `https://drs.rallytech.com.tw/`（不含任何專案資料），各專案 `https://<專案>.drs.rallytech.com.tw/`。
+  DNS 把 `drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向同一台主機（同一個 IP、只開 443 與 80），nginx 依網址名稱分流。
+- 憑證：一張涵蓋 `drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 的憑證；對外開放請用公開 CA 簽發，只有 CA 簽發的憑證才送 HSTS。
+- 主機指令：`sudo rallydrs list | doctor | host-setup | host-tls`、`sudo rallydrs --project <專案> install | upgrade | backup | restore | restart | status | template | flask`。
+- 網頁升級：「系統設定 → 版本紀錄」按「升級到最新版」，只升級這個專案。
+- 舊版主機（v4，`/opt/dailyreport`）不會自動轉換，需安排停機執行 `sudo rallydrs migrate-legacy --project cfxd`（約 30 分鐘，可 `rollback-legacy` 退回）。
+
+### 硬體與系統需求（每台主機）
 
 | 項目 | 最低 | 建議 |
 |---|---|---|
-| CPU | 1 核心（x86_64 / aarch64） | 2 核心 |
-| 記憶體 | 2 GB（建議另加 swap） | 4 GB |
-| 磁碟 | 3 GB 可用空間 | 20 GB 以上（依截圖量與備份保留份數） |
-| 作業系統 | Ubuntu 24.04 / 26.04、Debian 13（Python 3.12 以上） | Ubuntu 24.04（已實測，其餘未實測） |
-| 網路 | 安裝與更新時能連到 GitHub、PyPI 與 OCR 模型下載站；平時需要 UDP 123 連到 `time.google.com`（或 `--ntp` 指定的時間伺服器） | 公司有 Proxy 時先設定 `https_proxy`；私有 PyPI 鏡像用 `PIP_INDEX_URL` |
+| CPU | 2 核心（x86_64 / aarch64） | 每個專案 2 核心 |
+| 記憶體 | 4 GB（一個專案） | 每多一個專案加 2 GB |
+| 磁碟 | 每個專案 3 GB 可用空間 | 每個專案 20 GB 以上（依截圖量與備份保留份數） |
+| 作業系統 | Ubuntu 24.04 / 26.04、Debian 13（Python 3.12 以上、PostgreSQL 16 以上） | Ubuntu 24.04 |
+| 網路 | 安裝與更新時能連到 GitHub、PyPI 與 OCR 模型下載站；平時需要 UDP 123 連到時間伺服器 | 公司有 Proxy 時先設定 `https_proxy` |
 
-- **記憶體**：截圖 OCR 背景服務（`dailyreport-ocr`）約需 1 GB；結案後由維護服務（`dailyreport-maint`）產生正式 PDF，
-  85 張截圖時約 0.6–0.9 GB（服務上限 2 GB，只在產生的幾十秒內用到）；網頁、AI 與 nginx 用量小。
-  維護服務在發送中被終止（例如記憶體不足）時，下次啟動或 30 分鐘後該發送會改為「已中止」，日報頁可以按「重試」。
-  記憶體少於 4 GB 時網頁最多 2 個 worker；系統狀態頁可用記憶體低於 1 GB 會警告。
-- **磁碟**：主要是截圖與備份。備份預設在 `/var/backups/dailyreport`、保留 14 份，每份含完整資料庫與截圖，
-  約佔目前資料量的 14 倍；可在「系統設定 → 備份還原」改到 NAS 或減少保留份數。
-- **安裝檢查**：CPU 架構或作業系統不符、磁碟可用空間不足 3 GB 會停止安裝（`DR_SKIP_OS_CHECK=1` 可略過作業系統檢查）；
-  記憶體少於 2 GB 只會警告。
-- 一般部門每天幾份日報、幾十張截圖，2 核心 / 4 GB / 20 GB 即足夠。
+- **記憶體**：每個專案的 OCR 背景服務約 1 GB；結案後產生正式 PDF 時約 0.6–0.9 GB（只在產生的幾十秒內用到）；網頁、AI 用量小。
+  各服務的記憶體 / CPU 上限在 `/etc/rallydrs/<專案>/install.conf` 設定，一個專案用量暴增不會拖垮其他專案。
+- **磁碟**：主要是截圖與備份。備份預設在 `/var/backups/rallydrs/<專案>`、保留 14 份，可在「系統設定 → 備份還原」改到 NAS 或減少保留份數。
 
-```bash
-# 安裝：所有步驟自動完成（可重跑，不會覆蓋 .env、資料庫、憑證與緊急帳號密碼）
-curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash
-
-# 也可以一次帶入 AD、主機名稱與範本（都可以之後在系統設定頁補上）
-curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- install \
-  --hostname report.corp.local \
-  --ldap-url ldaps://dc01.corp.local:636 --ad-domain corp.local --base-dn DC=corp,DC=local \
-  --template "/tmp/CFXD SLA - SCADA Daily Inspection CheckList.xlsx"
-
-# 檢查部署結果（失敗項目會印出修正指令；有失敗時結束代碼為 1）
-curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- doctor
-
-# 升級（先備份，再更新程式、相依套件、重啟，最後用 doctor 驗證）
-curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- upgrade
-```
-
-v4.43.0 起也可以在網頁升級：系統管理員到「系統設定 → 版本紀錄」，頁面列出 GitHub 上比目前新的版本與內容，按「升級到最新版」。
-網頁只寫一個要求檔，由主機上以 root 執行的 `dailyreport-upgrade.path` / `.service` 做與上面指令完全相同的升級，
-頁面顯示進度與記錄（服務重啟時自動等候再重新整理），每次升級記錄在稽核紀錄。要求檔內容不會被採用，升級來源固定為安裝時的 GitHub 分支。
-從 v4.43.0 以前的版本升級時，第一次仍需在主機執行上面的指令（安裝升級服務），之後就能用按鈕。
-
-安裝腳本（`scripts/dailyreport.sh install`）會：檢查作業系統、記憶體與磁碟 → 安裝 Python、nginx、SQLite、字型與相依套件 →
-時間同步（優先使用 Google 時間伺服器 `time.google.com`，原本的伺服器保留當備援；`--ntp <伺服器,…>` 改用公司時間伺服器，`--ntp none` 不變更）→
-建立系統帳號 `dailyreport` 與虛擬環境 → 產生 `.env`（隨機 `SECRET_KEY`）→ 建立本機緊急帳號 `sysadmin`（密碼只在結束時印一次，
-也存在 `/etc/dailyreport/.admin-initial-password`，僅 root 可讀）→ 下載 OCR 模型 → 自簽 HTTPS 憑證（`--tls custom --cert … --key …`
-可換公司 CA 憑證，之後也可在系統設定頁上傳）→ nginx（HTTP 轉 HTTPS、安全標頭）→ 網頁、OCR、AI、維護（備份 / 健康檢查）
-四個服務與憑證套用 → 等服務啟動後，**首次安裝會詢問本機管理員帳號名稱與密碼**（至少 12 字元，輸入不顯示；
-`curl … | sudo bash` 也能輸入；直接按 Enter 沿用 `sysadmin` 與隨機密碼；自動化安裝加 `--no-prompt`，沒有終端機時也會略過）→ 執行健檢。安裝時帶入的 AD 選項直接寫進系統設定（資料庫），`.env` 只放基礎設施設定。
-
-日常設定都在網頁「系統設定」，不需要登入主機。主機上的指令只用於安裝、升級（升級後自動 doctor 驗證）與網頁無法開啟時的救援：
-
-| 指令（`sudo bash /opt/dailyreport/scripts/dailyreport.sh …`） | 做什麼 |
-|---|---|
-| `doctor` | 以 root 檢查系統、版本、套件、權限、設定、資料庫、PDF 範本與字型、OCR / AI 佇列、備份、服務、HTTPS；網頁「系統狀態」是同一套檢查 |
-| `upgrade` | 備份 → 更新程式 → 相依套件 → 重啟 → doctor |
-| `backup` | 立即備份（與網頁相同的位置與格式，另附 `install.conf`） |
-| `restore <資料夾>` | 停止服務後還原（網頁無法開啟時用；平常在網頁還原）；還原前先備份目前的資料 |
-| `template <xlsx>` | 放入或更新 CheckList 範本（平常在網頁上傳） |
-| `restart` / `status` | 重新啟動 / 查看狀態 |
-
-安裝後用本機緊急帳號從 `https://主機/admin`（選「本機帳號」）登入，在「系統設定」依序：AD 驗證（測試後儲存）→ PDF 與上傳（CheckList 範本）→ 用 AD 帳號登入一次 →
-帳號管理（把檔案管理員指派為系統管理員）→ 備份還原（確認時間與位置，建議 NAS）→ HTTPS 憑證（換成公司 CA 憑證）→（選用）AI 建議。
-
-`/healthz` 不需登入，只回報資料庫是否可用（`{"status": "ok"}`），可給監控使用。
+`/healthz` 只允許主機本機存取，回報資料庫是否可用與專案代號（`{"project": "cfxd", "status": "ok"}`）。
 
 ## AD 驗證
 
-在「系統設定 → AD 驗證」設定（舊版安裝寫在 `.env` 的 `LDAP_URL` 等值會沿用，在設定頁儲存一次後以設定頁為準）。
+在「系統設定 → AD 驗證」設定（舊版安裝寫在 `.env`（v5 為 `app.env`）的 `LDAP_URL` 等值會沿用，在設定頁儲存一次後以設定頁為準）。
 
 | 欄位 | 說明 | 範例 |
 |---|---|---|

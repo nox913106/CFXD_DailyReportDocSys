@@ -88,7 +88,7 @@ def _front_matter(report, chk, stage, now):
         "baseline_doc_no": chk.baseline.doc_no if chk.baseline else "",
         "baseline_date": chk.baseline.report_date.isoformat() if chk.baseline else "",
         "generated_at": now.isoformat(timespec="seconds"),
-        "source": "CFXD_DailyReportDocSys",
+        "source": "Rally_DailyReportSys",
     }
 
     def val(v):

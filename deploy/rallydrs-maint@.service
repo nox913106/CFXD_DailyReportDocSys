@@ -1,0 +1,32 @@
+[Unit]
+Description=Rally_DailyReportSys %i maintenance worker (backup, restore, health check, PDF)
+PartOf=rallydrs@%i.target
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=rallydrs_%i
+Group=rallydrs_%i
+WorkingDirectory=/opt/rallydrs/%i
+EnvironmentFile=/etc/rallydrs/%i/app.env
+Environment=DR_PROJECT=%i DR_ROLE=maint
+# 備份、還原、排程、健康檢查、結案後產生正式 PDF（85 張 1920x1080 截圖約需 0.6–0.9 GB，512M 會被系統終止）
+ExecStart=/opt/rallydrs/%i/.venv/bin/flask --app wsgi maint-worker
+Restart=always
+RestartSec=10
+Nice=10
+# 記憶體 / CPU 上限：預設值在這裡，各專案在 /etc/rallydrs/<專案>/install.conf 調整（重跑 install 寫入 drop-in）
+MemoryMax=2G
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=rallydrs@%i.target

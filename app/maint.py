@@ -1,4 +1,4 @@
-"""維護背景服務（flask maint-worker，systemd：dailyreport-maint）。
+"""維護背景服務（flask maint-worker，systemd：rallydrs-maint@<專案>）。
 
 - 執行系統設定頁排入的備份 / 還原工作
 - 依「系統設定 → 備份還原」的時間自動備份（錯過時間，例如當時關機，啟動後會補做）
@@ -9,7 +9,6 @@
 """
 
 import logging
-import os
 import time
 from datetime import datetime, timedelta
 
@@ -18,6 +17,9 @@ from . import db, sysconf
 log = logging.getLogger("dailyreport.maint")
 POLL_SECONDS = 10
 HEARTBEAT_SECONDS = 60
+# PostgreSQL advisory lock 的鍵（同一個資料庫內唯一即可）
+ENQUEUE_LOCK_KEY = 0x52445301  # 排入工作：同時按兩次也只會有一個進行中的工作
+WORKER_LOCK_KEY = 0x52445302  # 維護背景服務：每個資料庫只能有一個在執行
 
 
 WEEKDAYS = ("一", "二", "三", "四", "五", "六", "日")
@@ -182,9 +184,14 @@ def run_health(trigger="scheduled"):
 
 
 def enqueue(kind, user=None, trigger="manual", param=""):
+    from sqlalchemy import text
+
     from .models import MaintJob
 
+    # 交易層級的 advisory lock：檢查與新增之間不會有另一個請求插進來（commit / rollback 時自動釋放）
+    db.session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": ENQUEUE_LOCK_KEY})
     if MaintJob.query.filter(MaintJob.status.in_(("pending", "running"))).count():
+        db.session.commit()
         return None
     job = MaintJob(kind=kind, trigger=trigger, param=param, requested_by_id=user.id if user else None)
     db.session.add(job)
@@ -198,20 +205,28 @@ def worker_alive():
 
 
 def _audit_since(name):
-    """還原會把稽核紀錄一起換回備份當時：先記下目前資料庫中比備份新的紀錄（含要求還原、身分確認失敗），還原後再寫回。"""
-    import sqlite3
-
+    """還原會把稽核紀錄一起換回備份當時：先記下目前資料庫中比備份新的紀錄（含要求還原、身分確認失敗），還原後再寫回。
+    備份中的最大 id：v5 備份記在 meta.json（與 pg_dump 同一個快照），v4 舊備份讀 SQLite（見 backup.audit_max_id）。"""
     from . import backup
+
+    return audit_after(backup.audit_max_id(backup.path_of(name)))
+
+
+def audit_after(last):
     from .models import AuditLog
 
-    with sqlite3.connect(f"file:{os.path.join(backup.path_of(name), 'dailyreport.db')}?mode=ro", uri=True) as con:
-        try:
-            last = con.execute("SELECT MAX(id) FROM audit_log").fetchone()[0] or 0
-        except sqlite3.Error:
-            last = 0
     return [{"action": a.action, "actor": a.actor.username if a.actor else "", "target": a.target or "",
              "detail": a.detail or "", "created_at": a.created_at}
             for a in AuditLog.query.filter(AuditLog.id > last).order_by(AuditLog.id)]
+
+
+def end_stale_jobs():
+    """還原後：備份當時正在執行的工作（至少有產生那份備份的工作本身）也一起回來了，標成結束。"""
+    from .models import MaintJob
+
+    MaintJob.query.filter(MaintJob.status.in_(("pending", "running"))).update(
+        {"status": "error", "message": "備份當時尚未完成的工作（已因還原結束）", "finished_at": datetime.now()},
+        synchronize_session=False)
 
 
 def _put_back(rows):
@@ -232,6 +247,7 @@ def _run_job(job):
     db.session.commit()
     info = {"kind": job.kind, "trigger": job.trigger, "param": job.param, "requested_by_id": job.requested_by_id,
             "created_at": job.created_at, "started_at": job.started_at}
+    job_id = job.id
     user = db.session.get(User, job.requested_by_id) if job.requested_by_id else None
     try:
         if job.kind == "backup":
@@ -242,16 +258,13 @@ def _run_job(job):
             msg, ok = f"{name}（{size / 1e6:.1f} MB）", True
         elif job.kind == "restore":
             username = user.username if user else ""
-            newer = _audit_since(job.param)
-            pre = backup.restore(job.param, user)
-            # 資料庫已換成備份當時的內容：這筆工作與稽核紀錄要重新寫入
-            msg, ok = f"已還原 {job.param}；還原前的資料已備份為 {pre}", True
+            newer = _audit_since(info["param"])
+            pre = backup.restore(info["param"], user)
+            # 資料庫已換成備份當時的內容：這筆工作與稽核紀錄要重新寫入（原本的 job 物件已不能用）
+            msg, ok = f"已還原 {info['param']}；還原前的資料已備份為 {pre}", True
             actor = User.query.filter_by(username=username).first() if username else None
             info["requested_by_id"] = actor.id if actor else None
-            # 備份當時正在執行的工作（至少有產生那份備份的工作本身）也一起回來了，標成結束
-            MaintJob.query.filter(MaintJob.status.in_(("pending", "running"))).update(
-                {"status": "error", "message": "備份當時尚未完成的工作（已因還原結束）", "finished_at": datetime.now()},
-                synchronize_session=False)
+            end_stale_jobs()
             job = MaintJob(**info)
             db.session.add(job)
             _put_back(newer)
@@ -262,7 +275,7 @@ def _run_job(job):
     except Exception as e:  # 失敗原因顯示在設定頁
         log.exception("維護工作失敗")
         db.session.rollback()
-        job = db.session.get(MaintJob, job.id) if job.id else job
+        job = (db.session.get(MaintJob, job_id) if job_id else None) or MaintJob(**info)
         msg, ok = str(e)[:1000], False
     job.status = "done" if ok else "error"
     job.message, job.finished_at = msg, datetime.now()
@@ -358,35 +371,73 @@ def tick(now=None):
 
 
 def run_worker(app, once=False):
-    from .models import MaintJob
+    from sqlalchemy import text
 
     with app.app_context():
-        log.warning("維護背景服務啟動（備份、還原、健康檢查；設定在「系統設定」頁）")
-        # 上次服務中斷時留下的「執行中」工作
-        for j in MaintJob.query.filter_by(status="running"):
-            j.status, j.message, j.finished_at = "error", "維護服務中斷，工作未完成", datetime.now()
-        db.session.commit()
-        from . import delivery
-
+        # 每個資料庫只能有一個維護服務（重複啟動會重複備份、重複寄信）：用獨立連線持有 session 層級的 advisory lock
+        lock_conn = db.engine.connect()
+        got = False
         try:
-            delivery.recover_interrupted(all_running=True)  # 上次被終止時停在「執行中」的發送 → 中止，可重試
-        except Exception:
-            log.exception("檢查中斷的發送流程失敗")
-            db.session.rollback()
-        last_hb = 0.0
-        while True:
-            if time.monotonic() - last_hb > HEARTBEAT_SECONDS:
-                sysconf.put("maint_heartbeat", datetime.now().isoformat(timespec="seconds"))
-                db.session.commit()
-                last_hb = time.monotonic()
-            try:
-                did = tick()
-            except Exception:
-                log.exception("維護背景服務錯誤")
-                db.session.rollback()
-                did = False
-            if once and not did:
+            got = lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": WORKER_LOCK_KEY}).scalar()
+            lock_conn.commit()
+            if not got:
+                log.error("另一個維護背景服務已在執行（同一個資料庫只能有一個），本程序結束")
                 return
-            db.session.remove()
-            if not did:
-                time.sleep(POLL_SECONDS)
+
+            def lock_alive():
+                """持有執行鎖的連線還在嗎？連線中斷時鎖已被 PostgreSQL 釋放，本程序必須結束（systemd 會重新啟動）。"""
+                try:
+                    lock_conn.execute(text("SELECT 1")).scalar()
+                    lock_conn.commit()
+                    return True
+                except Exception:  # noqa: BLE001
+                    log.exception("持有維護服務執行鎖的資料庫連線已中斷")
+                    return False
+
+            _run_worker(once, lock_alive)
+        finally:
+            # 明確釋放鎖再關閉。只呼叫 close() 不夠：連線回到連線池（只做 ROLLBACK），session 層級的 advisory lock
+            # 仍然存在；解鎖失敗時直接關掉實體連線（invalidate），PostgreSQL 一定會釋放
+            try:
+                if got:
+                    lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": WORKER_LOCK_KEY})
+                    lock_conn.commit()
+            except Exception:  # noqa: BLE001
+                lock_conn.invalidate()
+            lock_conn.close()
+
+
+def _run_worker(once, lock_alive=lambda: True):
+    from .models import MaintJob
+
+    log.warning("維護背景服務啟動（備份、還原、健康檢查；設定在「系統設定」頁）")
+    # 上次服務中斷時留下的「執行中」工作
+    for j in MaintJob.query.filter_by(status="running"):
+        j.status, j.message, j.finished_at = "error", "維護服務中斷，工作未完成", datetime.now()
+    db.session.commit()
+    from . import delivery
+
+    try:
+        delivery.recover_interrupted(all_running=True)  # 上次被終止時停在「執行中」的發送 → 中止，可重試
+    except Exception:
+        log.exception("檢查中斷的發送流程失敗")
+        db.session.rollback()
+    last_hb = 0.0
+    while True:
+        if not lock_alive():
+            return
+        if time.monotonic() - last_hb > HEARTBEAT_SECONDS:
+            sysconf.put("maint_heartbeat", datetime.now().isoformat(timespec="seconds"))
+            db.session.commit()
+            last_hb = time.monotonic()
+        try:
+            did = tick()
+        except Exception:
+            log.exception("維護背景服務錯誤")
+            db.session.rollback()
+            did = False
+        if once and not did:
+            return
+        db.session.remove()
+        if not did:
+            time.sleep(POLL_SECONDS)

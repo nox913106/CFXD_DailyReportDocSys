@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}版本紀錄 - CFXD{% endblock %}
+{% block title %}版本紀錄 - {{ SITE_TITLE }}{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
 {% include "_admin_nav.html" %}
@@ -47,7 +47,7 @@
     <details {{ 'open' if up_status.pending or up_status.state in ('running', 'error') }}><summary>升級記錄</summary>
       <pre class="upgrade-log" data-up-log>{{ up_status.log }}</pre></details>
   </div>
-  <p class="hint">按鈕與主機指令 <code>bootstrap.sh upgrade</code> 做的事完全相同：升級前自動備份 → 更新程式 → 安裝相依套件 → 重新啟動服務 → 健康檢查。
+  <p class="hint">按鈕與主機指令 <code>{{ up_cmd }}</code> 做的事完全相同：升級前自動備份 → 更新程式 → 安裝相依套件 → 資料庫結構升級 → 重新啟動服務 → 健康檢查。只會升級這個專案（{{ PROJECT_NAME }}），不影響主機上的其他專案。
     只有系統管理員可以升級，每次升級都記錄在稽核紀錄。</p>
 </section>
 <section class="card">
@@ -60,7 +60,7 @@
       <td><strong>{{ r.version }}</strong>{% if r.version == current %} <span class="badge approved">目前</span>{% endif %}</td>
       <td>{{ r.date }}</td>
       {% set c = commit if (r.commit.startswith('（') and r.version == current and commit) else r.commit %}
-      <td>{% if c and not c.startswith('（') %}<a href="https://github.com/nox913106/CFXD_DailyReportDocSys/commit/{{ c }}" target="_blank" rel="noopener"><code>{{ c }}</code></a>{% else %}{{ r.commit }}{% endif %}</td>
+      <td>{% if c and not c.startswith('（') %}<a href="{{ GITHUB_URL }}/commit/{{ c }}" target="_blank" rel="noopener"><code>{{ c }}</code></a>{% else %}{{ r.commit }}{% endif %}</td>
       <td><span class="vtype vtype-{{ r.type if r.type in ('X','Y','Z') else 'init' }}">{{ r.type }} {{ type_labels.get(r.type, '') }}</span></td>
       <td>{{ r.text }}</td>
     </tr>

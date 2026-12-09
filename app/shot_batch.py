@@ -219,7 +219,8 @@ def review(report):
     shas = [i.sha256 for i in staged if i.sha256]
     if shas:
         for o in (ReportImage.query.join(Report).filter(ReportImage.sha256.in_(shas), ReportImage.report_id != report.id,
-                                                       ReportImage.kind == "screenshot")):
+                                                       ReportImage.kind == "screenshot")
+                  .order_by(ReportImage.id)):  # 最早上傳的那一張
             old.setdefault(o.sha256, o)
     day = report.report_date.isoformat()
     by_prev = {}

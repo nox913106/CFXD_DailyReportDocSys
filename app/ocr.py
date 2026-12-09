@@ -167,13 +167,15 @@ def claim_next(db, ReportImage):
     ReportImage.query.filter(ReportImage.kind.in_(("screenshot", "staged")), ReportImage.ocr_status.is_(None)) \
         .update({"ocr_status": "pending"}, synchronize_session=False)
     db.session.commit()
-    cand = (ReportImage.query.filter_by(ocr_status="pending").order_by(ReportImage.id).first())
-    if cand is None:
-        return None
-    n = (ReportImage.query.filter_by(id=cand.id, ocr_status="pending")
-         .update({"ocr_status": "running", "ocr_started_at": now}, synchronize_session=False))
+    # UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING：一個陳述式完成，
+    # 其他程序正在領取的那一列直接跳過，不會等待也不會重複處理；領到後先 commit 再做耗時的辨識
+    nxt = (db.select(ReportImage.id).where(ReportImage.ocr_status == "pending").order_by(ReportImage.id)
+           .limit(1).with_for_update(skip_locked=True).scalar_subquery())
+    iid = db.session.execute(
+        db.update(ReportImage).where(ReportImage.id == nxt).values(ocr_status="running", ocr_started_at=now)
+        .returning(ReportImage.id).execution_options(synchronize_session=False)).scalar()
     db.session.commit()
-    return db.session.get(ReportImage, cand.id) if n else None
+    return db.session.get(ReportImage, iid) if iid else None
 
 
 _current = {"id": None, "since": 0.0}  # 看門狗用：目前處理中的截圖
@@ -184,19 +186,27 @@ def process_one(db, ReportImage, path_of, ocr=None):
     if img is None:
         return False
     t = time.time()
-    _current.update(id=img.id, since=t)
+    iid = img.id
+    _current.update(id=iid, since=t)
+    err = None
     try:
-        rec = read_clock(path_of(img), ocr=ocr)
-        img.ocr_result = json.dumps(rec, ensure_ascii=False)
-        img.ocr_status = "done"
-        img.ocr_error = None
+        path = path_of(img)
+        db.session.rollback()  # 只讀了這張截圖：結束交易，辨識（數秒～數十秒）期間不閒置在交易中、不擋還原等 DDL
+        rec = read_clock(path, ocr=ocr)
     except Exception as e:  # 單張失敗不影響其他截圖
-        log.exception("截圖 %s 辨識失敗", img.id)
-        img.ocr_status = "error"
-        img.ocr_error = str(e)[:500]
-        rec = {"status": "error"}
+        log.exception("截圖 %s 辨識失敗", iid)
+        err, rec = str(e)[:500], {"status": "error"}
     finally:
         _current.update(id=None, since=0.0)
+    db.session.rollback()
+    img = db.session.get(ReportImage, iid)
+    if img is None:  # 辨識期間截圖被刪除
+        return True
+    if err is None:
+        img.ocr_result = json.dumps(rec, ensure_ascii=False)
+        img.ocr_status, img.ocr_error = "done", None
+    else:
+        img.ocr_status, img.ocr_error = "error", err
     img.ocr_at = datetime.now()
     db.session.commit()
     left = ReportImage.query.filter(ReportImage.ocr_status.in_(("pending", "running"))).count()

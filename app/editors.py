@@ -95,8 +95,11 @@ def _touch(report):
 
 
 def _int(value):
+    """表單的整數欄位：0 到資料庫 Integer（int4）上限。"""
+    from .guards import INT4_MAX
+
     try:
-        return max(0, int(value))
+        return min(INT4_MAX, max(0, int(value)))
     except (TypeError, ValueError):
         return 0
 
@@ -126,7 +129,7 @@ def basic(report_id):
     choices = approvers()
     if report.approver and report.approver not in choices:
         choices.append(report.approver)
-    authors = User.query.filter(User.role != "admin").order_by(User.display_name, User.username).all()
+    authors = User.query.filter(User.role != "admin").order_by(User.display_name.asc().nulls_first(), User.username).all()
     return render_template("edit_basic.html", report=report, tab="basic", approvers=choices, authors=authors,
                            can_assign=perm.can_assign(current_user, report),
                            can_doc_no=perm.can_override_doc_no(current_user, report),
@@ -401,7 +404,7 @@ def shot_batch_assign(report_id):
         sb.remove(report, int(f["remove"]))
         msg = "已從暫存區移除 1 張。"
     elif f.get("discard") == "1":
-        for img in ReportImage.query.filter_by(report_id=report.id, kind="staged").all():
+        for img in ReportImage.query.filter_by(report_id=report.id, kind="staged").order_by(ReportImage.id).all():
             sb.remove(report, img.id)
         msg = "已清空暫存區。"
     else:

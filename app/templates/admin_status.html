@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_status.html" import row, job_rows %}
-{% block title %}系統狀態 - CFXD{% endblock %}
+{% block title %}系統狀態 - {{ SITE_TITLE }}{% endblock %}
 {% block head %}{% if refreshing and worker_alive %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
@@ -9,8 +9,8 @@
   程式升級在「<a href="{{ url_for('settings.versions') }}">版本紀錄</a>」按「升級到最新版」（升級前自動備份，完成後自動做部署檢查）。</p>
 
 {% if not worker_alive %}
-<div class="flash error">維護背景服務（dailyreport-maint）沒有回應：自動備份、自動健康檢查、還原都不會執行。
-  請在主機執行 <code>sudo systemctl restart dailyreport-maint</code>。</div>
+<div class="flash error">維護背景服務（{{ MAINT_UNIT }}）沒有回應：自動備份、自動健康檢查、還原都不會執行。
+  請在主機執行 <code>sudo systemctl restart {{ MAINT_UNIT }}</code>。</div>
 {% endif %}
 
 <section class="card">

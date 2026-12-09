@@ -1,0 +1,10 @@
+[Unit]
+Description=Rally_DailyReportSys %i: upgrade requested from the settings page
+
+[Path]
+# 網頁服務只能在自己的資料夾寫要求檔（內容不採用，只看有沒有）；升級由 root 執行，只動這個專案
+PathExists=/var/lib/rallydrs/%i/instance/upgrade_request/request.json
+Unit=rallydrs-upgrade@%i.service
+
+[Install]
+WantedBy=paths.target

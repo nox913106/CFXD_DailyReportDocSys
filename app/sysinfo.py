@@ -10,7 +10,6 @@ import platform
 import re
 import shutil
 import socket
-import sqlite3
 import ssl
 import subprocess
 import sys
@@ -21,10 +20,15 @@ from flask import current_app
 
 from . import db
 
-UNITS = ("dailyreport", "dailyreport-ocr", "dailyreport-ai", "dailyreport-maint", "dailyreport-tls.path", "nginx")
+def units():
+    """這個專案的服務、網頁升級觸發器，以及主機共用的 nginx、PostgreSQL。"""
+    from .naming import services, unit
+
+    return (*services(), unit("upgrade"), "nginx", "postgresql")
+
+
 TOOLS = (  # (名稱, 指令)
     ("nginx", ["nginx", "-v"]),
-    ("SQLite（指令）", ["sqlite3", "--version"]),
     ("OpenSSL（指令）", ["openssl", "version"]),
     ("git", ["git", "--version"]),
     ("curl", ["curl", "--version"]),
@@ -72,6 +76,7 @@ def _safe(fn):
     try:
         return fn()
     except Exception as e:  # noqa: BLE001
+        db.session.rollback()  # PostgreSQL：查詢失敗後交易要先回復，其他區塊才能繼續查詢
         return [("無法取得", f"{type(e).__name__}: {str(e)[:200]}", "")]
 
 
@@ -189,7 +194,10 @@ def operating_system():
 def runtime():
     from .backup import app_dir, display_version
 
-    rows = [("程式版本", display_version(), app_dir())]
+    from . import naming
+
+    rows = [("系統", naming.site_title(), f"專案代號 {naming.project()}，網址 {current_app.config.get('PUBLIC_URL') or '未設定'}")]
+    rows.append(("程式版本", display_version(), app_dir()))
     rows.append(("Python", f"{platform.python_implementation()} {platform.python_version()}", sys.executable))
     venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
     rows.append(("虛擬環境", sys.prefix if venv else "未使用", f"基底 {sys.base_prefix}" if venv else ""))
@@ -202,21 +210,7 @@ def runtime():
     server = os.environ.get("SERVER_SOFTWARE", "")
     rows.append(("網站程序", f"PID {os.getpid()}，帳號 {user}", server or ("gunicorn" if "gunicorn" in " ".join(sys.argv) else " ".join(sys.argv)[:80])))
     rows.append(("OpenSSL（Python）", ssl.OPENSSL_VERSION, ""))
-    rows.append(("SQLite 函式庫", sqlite3.sqlite_version, "Python 內建 sqlite3 模組連結的版本"))
-    url = db.engine.url
-    if url.get_backend_name() == "sqlite" and url.database:
-        from .backup import db_file
-
-        path = db_file()
-        conn = db.session.connection()
-        mode = conn.exec_driver_sql("PRAGMA journal_mode").scalar()
-        pages = conn.exec_driver_sql("PRAGMA page_count").scalar()
-        psize = conn.exec_driver_sql("PRAGMA page_size").scalar()
-        files = [path, path + "-wal"]
-        total = sum(os.path.getsize(f) for f in files if os.path.exists(f))
-        rows.append(("資料庫", f"SQLite，{size(total)}", f"{path}；journal {mode}；{pages} 頁 × {psize} B"))
-    else:
-        rows.append(("資料庫", url.get_backend_name(), ""))
+    rows.extend(_safe(_database_rows))
     for label, cmd in TOOLS:
         out = _run(cmd)
         line = (out or "").splitlines()[0] if out else None
@@ -226,19 +220,51 @@ def runtime():
     return rows
 
 
+def _database_rows():
+    """PostgreSQL：伺服器版本與大小、結構版本、連線數、備份還原用的用戶端工具（實際會用的那一個）。"""
+    from importlib.metadata import PackageNotFoundError, version
+
+    from .backup import pg_tool, tool_major
+    from .dbcheck import head_revision
+
+    name, nbytes, ver, vnum, user, conns = db.session.execute(db.text(
+        "SELECT current_database(), pg_database_size(current_database()), current_setting('server_version'), "
+        "current_setting('server_version_num')::int, current_user, "
+        "(SELECT count(*) FROM pg_stat_activity WHERE datname = current_database())")).one()
+    major = vnum // 10000
+    rows = [("資料庫", f"PostgreSQL {ver.split()[0]}，{size(nbytes)}", f"資料庫 {name}，帳號 {user}，目前連線 {conns} 個")]
+    cur = db.session.execute(db.text("SELECT version_num FROM alembic_version")).scalar()
+    head = head_revision()
+    rows.append(("資料庫結構版本", cur or "（未初始化）", "最新" if cur == head else f"程式需要 {head}"))
+    try:
+        drv = f"psycopg {version('psycopg')}"
+    except PackageNotFoundError:
+        drv = db.engine.dialect.driver
+    rows.append(("資料庫驅動程式", drv, db.engine.dialect.name))
+    for tool in ("pg_dump", "pg_restore", "psql"):
+        exe = pg_tool(tool, major)
+        v = tool_major(exe) if exe else None
+        note = exe or ""
+        if exe and v is not None and v != major:
+            note += f"（與資料庫 {major} 版不同）"
+        rows.append((tool, f"{v} 版" if v is not None else "未安裝或無法執行", note))
+    return rows
+
+
 # ---------------------------------------------------------------- 服務
 
 
 def services():
     rows = []
     props = "LoadState,ActiveState,SubState,UnitFileState,MainPID,ActiveEnterTimestamp,MemoryCurrent,NRestarts,ExecMainStartTimestamp"
-    for unit in UNITS:
+    names = units()
+    for unit in names:
         out = _run(["systemctl", "show", unit, "-p", props])
         if out is None:
-            return [{"unit": u, "state": "無法查詢（不是以 systemd 執行）", "ok": None} for u in UNITS]
+            return [{"unit": u, "state": "無法查詢（不是以 systemd 執行）", "ok": None} for u in names]
         p = dict(ln.split("=", 1) for ln in out.splitlines() if "=" in ln)
         if not p.get("ActiveState"):  # 有 systemctl 但不是由 systemd 管理（例如容器）
-            return [{"unit": u, "state": "無法查詢（不是以 systemd 執行）", "ok": None} for u in UNITS]
+            return [{"unit": u, "state": "無法查詢（不是以 systemd 執行）", "ok": None} for u in names]
         mem = p.get("MemoryCurrent", "")
         since = p.get("ActiveEnterTimestamp", "")
         rows.append({
@@ -258,19 +284,23 @@ def services():
 
 
 def _install_list():
-    """安裝腳本實際安裝的系統套件（讀 scripts/dailyreport.sh，和腳本保持一致）。"""
+    """安裝腳本實際安裝的系統套件（讀 scripts/rallydrs.sh，舊版為 dailyreport.sh；和腳本保持一致）。"""
     from .backup import app_dir
 
-    text = _read(os.path.join(app_dir(), "scripts", "dailyreport.sh")) or ""
-    m = re.search(r"install_packages\(\)\s*\{.*?apt-get install[^\n]*\\\n(.*?)>/dev/null", text, re.S)
-    if not m:
+    for script in ("rallydrs.sh", "dailyreport.sh"):
+        text = _read(os.path.join(app_dir(), "scripts", script)) or ""
+        m = re.search(r"install_packages\(\)\s*\{.*?apt-get install[^\n]*\\\n(.*?)>/dev/null", text, re.S)
+        if m:
+            break
+    else:
         return []
     return [w for w in m.group(1).replace("\\", " ").split() if re.match(r"^[a-z0-9][a-z0-9.+-]+$", w)]
 
 
 def system_packages():
     """(使用中的套件列表, 全部已安裝的套件數)。"""
-    wanted = _install_list() + ["systemd-timesyncd", "python3-minimal", "libsqlite3-0", "libssl3", "libssl3t64"]
+    wanted = _install_list() + ["systemd-timesyncd", "python3-minimal", "postgresql", "postgresql-client",
+                                   "postgresql-client-common", "libssl3", "libssl3t64"]
     out = _run(["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${db:Status-Abbrev}\t${binary:Summary}\n"], timeout=20)
     if out is None:
         return None, 0

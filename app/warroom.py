@@ -165,7 +165,8 @@ def _extract(reports, types, known_re):
                 ev.state = "not_launched" if res.not_launched else ("reported" if res.reported else "")
                 out[res.report_id][key] = ev
     if want_alarm:
-        for a in AlarmSummaryRow.query.filter(AlarmSummaryRow.report_id.in_(ids)).order_by(AlarmSummaryRow.order):
+        for a in (AlarmSummaryRow.query.filter(AlarmSummaryRow.report_id.in_(ids))
+                  .order_by(AlarmSummaryRow.order, AlarmSummaryRow.id)):
             if (a.false_alarm or "").upper() == "Y":
                 continue
             hit = _best_match(a, abnormal[a.report_id])
@@ -183,21 +184,21 @@ def _extract(reports, types, known_re):
                 ev.state = "not_launched" if hit[0].not_launched else ("reported" if hit[0].reported else "")
             out[a.report_id][key] = ev
     if "issue" in types:
-        for i in IssueRecord.query.filter(IssueRecord.report_id.in_(ids)):
+        for i in IssueRecord.query.filter(IssueRecord.report_id.in_(ids)).order_by(IssueRecord.id):
             if not (i.jira or i.description or i.issue_type):
                 continue
             key = ("issue", _k(i.jira) or _k(i.description)[:160])
             out[i.report_id][key] = Event(key, "issue", i.issue_type or "問題", i.description or "",
                                           _join(i.status, i.further_action), jira=i.jira or "", sources=["issue"])
     if "true_alarm" in types:
-        for t in TrueAlarmRecord.query.filter(TrueAlarmRecord.report_id.in_(ids)):
+        for t in TrueAlarmRecord.query.filter(TrueAlarmRecord.report_id.in_(ids)).order_by(TrueAlarmRecord.id):
             if (t.end_time or "").strip() or not (t.alarm_item or "").strip():
                 continue
             key = ("true_alarm", _k(t.alarm_item))
             out[t.report_id][key] = Event(key, "true_alarm", t.alarm_item, f"開始 {t.start_time}" if t.start_time else "",
                                           _join(t.status, t.follow_up), sources=["true_alarm"])
     if "onsite" in types:
-        for o in OnsiteRecord.query.filter(OnsiteRecord.report_id.in_(ids)):
+        for o in OnsiteRecord.query.filter(OnsiteRecord.report_id.in_(ids)).order_by(OnsiteRecord.id):
             if not (o.further_action or "").strip() or not (o.title or "").strip():
                 continue
             key = ("onsite", _k(o.title))

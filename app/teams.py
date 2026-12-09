@@ -57,6 +57,7 @@ FIELDS = {
     "old_status": "原狀態（狀態變更）", "action": "動作（狀態變更）", "actor": "操作者（狀態變更）",
     "comment": "意見 / 原因（狀態變更）", "summary": "各等級數量（健康檢查）",
     "abnormal": "不是正常的項目清單（健康檢查）", "storage": "各磁碟用量 GB（健康檢查）",
+    "system": "系統與專案名稱（例：Rally_DailyReportSys · CFXD SLA）",
 }
 SAMPLE = {"date": "2026-11-10", "doc_no": "CFXD-SCA-RLY-DPR-000903", "status": "待審核", "deadline": "13:00",
           "step": "寄送日報 Mail", "error": "HTTP 401：用戶端密碼已過期", "filename": "CFXD-SCA-RLY-DPR-000903_0_IFI.pdf",
@@ -66,7 +67,8 @@ SAMPLE = {"date": "2026-11-10", "doc_no": "CFXD-SCA-RLY-DPR-000903", "status": "
           "summary": "正常 30、注意 1、告警 1",
           "abnormal": "• [告警] 儲存空間 / 磁碟 /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB\n"
                       "• [注意] 系統 / 時間同步：NTP 未同步",
-          "storage": "• /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB"}
+          "storage": "• /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB",
+          "system": "Rally_DailyReportSys · CFXD SLA"}
 
 
 class TeamsError(RuntimeError):
@@ -91,7 +93,9 @@ def sample(c=None):
     """預覽／測試用的範例資料；收件人、副本用設定（表單）上實際填的信箱。"""
     from .graph import addresses
 
-    out = dict(SAMPLE)
+    from .naming import site_title
+
+    out = dict(SAMPLE, system=site_title())
     if c is not None:
         out["mail_to"] = "、".join(addresses(c.get("mail_to"))) or "（未設定）"
         out["mail_cc"] = "、".join(addresses(c.get("mail_cc"))) or "（無）"
@@ -152,8 +156,9 @@ def render(event, values, title=None, text=None):
     return _Fmt().format(title or "", **v), _Fmt().format(text or "", **v)
 
 
-def card(title, text, link=None, mentions=()):
-    """Teams Workflows 接受的訊息：Adaptive Card；mentions = [(名稱, UPN / email)] 會在卡片最後 @ 這些人。"""
+def card(title, text, link=None, mentions=(), footer=None):
+    """Teams Workflows 接受的訊息：Adaptive Card；mentions = [(名稱, UPN / email)] 會在卡片最後 @ 這些人。
+    footer：卡片最下方的小字（系統與專案名稱），多個專案的通知送到同一個頻道時分得出來。"""
     body = [{"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": True},
             {"type": "TextBlock", "text": text, "wrap": True}]
     entities = []
@@ -164,6 +169,8 @@ def card(title, text, link=None, mentions=()):
             tags.append(tag)
             entities.append({"type": "mention", "text": tag, "mentioned": {"id": upn, "name": name}})
         body.append({"type": "TextBlock", "text": " ".join(tags), "wrap": True})
+    if footer:
+        body.append({"type": "TextBlock", "text": footer, "wrap": True, "size": "Small", "isSubtle": True})
     content = {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
                "version": "1.4", "body": body, "msteams": {"width": "Full"}}
     if entities:
@@ -204,13 +211,15 @@ def notify(event, values, report=None, force=False):
         return None, ""
     url = webhook()
     now = datetime.now()
-    values = {"time": f"{now:%H:%M}", **values}
+    from .naming import site_title
+
+    values = {"time": f"{now:%H:%M}", "system": site_title(), **values}
     try:
         if not url:
             raise TeamsError("尚未設定 Teams Workflow 網址" if url == "" else "Teams 網址無法解密，請重新輸入")
         title, text = render(event, values)
         mentions = mention_list() if sysconf.get("teams_mention") and event == "reminder" else []
-        post(url, card(title, text, report_link(report), mentions))
+        post(url, card(title, text, report_link(report), mentions, footer=site_title()))
         ok, detail = True, f"已傳送「{title}」"
     except TeamsError as e:
         log.warning("Teams 通知失敗（%s）：%s", event, e)

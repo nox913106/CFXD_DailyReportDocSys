@@ -252,7 +252,7 @@ def _match_author(name):
     if not name:
         return None
     low = name.strip().casefold()
-    for u in User.query.filter(User.role != "admin"):
+    for u in User.query.filter(User.role != "admin").order_by(User.id):
         if low in {(u.display_name or "").casefold(), (u.username or "").casefold()}:
             return u
     return None

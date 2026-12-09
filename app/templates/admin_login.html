@@ -1,6 +1,6 @@
 {% extends "_landing.html" %}
 {% block body_class %}landing-page admin-landing{% endblock %}
-{% block title %}後台登入 - CFXD SLA 日報系統{% endblock %}
+{% block title %}後台登入 - {{ SITE_TITLE }}{% endblock %}
 {% block card %}
 <form method="post" class="login-card admin" action="{{ url_for('auth.admin_login', next=request.args.get('next')) if request.args.get('next') else url_for('auth.admin_login') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

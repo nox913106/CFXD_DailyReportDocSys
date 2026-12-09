@@ -32,13 +32,13 @@ def test_formula_evaluator():
 
 
 @pytest.mark.skipif(not os.path.exists(TEMPLATE), reason="沒有 CheckList 範本")
-def test_pdf_route(tmp_path, monkeypatch):
+def test_pdf_route(tmp_path, monkeypatch, pg_database):
     from PIL import Image
 
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("FLASK_DEBUG", "1")
     monkeypatch.setenv("SECRET_KEY", "t")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'p.db'}")
+    monkeypatch.setenv("DATABASE_URL", pg_database)
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "up"))
     monkeypatch.setenv("PDF_TEMPLATE_XLSX", TEMPLATE)
     from app import create_app, db, docno
@@ -92,7 +92,7 @@ def test_find_dates_and_clock_rules():
     assert classify_no_date({"ocr": {"taskbar": "", "top-right": ""}, "time": ""}) == "no_clock"
 
 
-def test_ocr_worker_and_checks(tmp_path, monkeypatch):
+def test_ocr_worker_and_checks(tmp_path, monkeypatch, pg_database):
     """背景 OCR：上傳後排隊、單一程序依序處理；日期不符列為錯誤，畫面上顯示結果。"""
     import re
 
@@ -100,7 +100,7 @@ def test_ocr_worker_and_checks(tmp_path, monkeypatch):
 
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("FLASK_DEBUG", "1")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'o.db'}")
+    monkeypatch.setenv("DATABASE_URL", pg_database)
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "up"))
     from app import create_app, db
     from app.checks import run_checks
@@ -125,7 +125,10 @@ def test_ocr_worker_and_checks(tmp_path, monkeypatch):
 
     texts = iter([["8:11 AM", "11/3/2026"], ["8:12 AM 11/2/2026"], [], ["192.168.0.1 8:13 AM"]])
 
+    in_tx = []
+
     def fake_ocr(arr):  # 每張截圖依序辨識兩個區域，第一個區域讀到時間+日期就停止
+        in_tx.append(db.session().in_transaction())  # 辨識期間不閒置在資料庫交易中
         return next(texts, [])
 
     with app.app_context():
@@ -135,6 +138,7 @@ def test_ocr_worker_and_checks(tmp_path, monkeypatch):
             pass
         imgs = ReportImage.query.order_by(ReportImage.id).all()
         assert [i.ocr_status for i in imgs] == ["done"] * 3
+        assert in_tx and not any(in_tx)
         rep = db.session.get(Report, rid)
         clocks = [i for i in run_checks(rep).issues if i.area == "截圖日期"]
         assert any(i.severity == "錯誤" and "日期與文件日期不同" in i.message and "2026-11-02" in i.b for i in clocks)

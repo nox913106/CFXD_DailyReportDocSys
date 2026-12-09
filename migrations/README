@@ -1,0 +1,5 @@
+資料庫結構（PostgreSQL）由 Alembic（Flask-Migrate）管理。
+
+- 安裝 / 升級：flask --app wsgi db upgrade && flask --app wsgi seed（rallydrs install / upgrade 會自動執行）
+- 修改 app/models.py 後產生新的遷移：flask --app wsgi db migrate -m "說明"，檢查產生的檔案後一併提交
+- 網頁與背景服務啟動時只檢查資料庫版本是否為最新（head），不會自動建立或修改資料表

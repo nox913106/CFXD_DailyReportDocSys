@@ -5,6 +5,9 @@ from flask_login import UserMixin
 
 from . import db, login_manager
 
+# 必填欄位的資料庫端預設值（原生 SQL 寫入、SQLite 轉入時用）；時間一律是不含時區的本地時間，與 datetime.now() 相同
+NOW = db.text("LOCALTIMESTAMP")
+
 
 ROLE_LABELS = {
     "admin": "系統管理員（本機緊急帳號）",
@@ -31,7 +34,7 @@ class User(UserMixin, db.Model):
     username = db.Column(db.String(128), unique=True, nullable=False)
     display_name = db.Column(db.String(256))
     email = db.Column(db.String(256))
-    is_approver = db.Column(db.Boolean, default=False, nullable=False)  # 舊欄位，與 role 同步
+    is_approver = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)  # 舊欄位，與 role 同步
     role = db.Column(db.String(16), default="first_line")
     password_hash = db.Column(db.String(256))  # 僅本機帳號（系統管理員緊急帳號）
     sys_admin = db.Column(db.Boolean, default=False)  # 指派的系統管理員權限（只對檔案 / 二線管理員有效）
@@ -128,7 +131,7 @@ class ChecklistItem(db.Model):
     location = db.Column(db.String(32), default="")
     status_type = db.Column(db.String(128), default="")
     description = db.Column(db.Text, default="")
-    active = db.Column(db.Boolean, default=True, nullable=False)  # False = 已刪除（舊日報仍保留結果）
+    active = db.Column(db.Boolean, default=True, server_default=db.true(), nullable=False)  # False = 已刪除（舊日報仍保留結果）
     updated_at = db.Column(db.DateTime)  # 「檢查項目」頁最後修改時間
 
     __table_args__ = (db.UniqueConstraint("sheet", "item_no"),)
@@ -165,7 +168,7 @@ class Report(db.Model):
     report_date = db.Column(db.Date, unique=True, nullable=False)
     doc_no = db.Column(db.String(64), nullable=False)
     contractor_doc_no = db.Column(db.String(64), nullable=False)
-    revision = db.Column(db.Integer, default=0, nullable=False)
+    revision = db.Column(db.Integer, default=0, server_default="0", nullable=False)
     issue_purpose = db.Column(db.String(64), default="IFI - Issue for Information")
     inspection_time = db.Column(db.String(16), default="10:00 AM")
 
@@ -176,7 +179,7 @@ class Report(db.Model):
     approver = db.relationship("User", foreign_keys=[approver_id])
     approver_name = db.Column(db.String(128), default="")  # 封面 Approval / Document Approved 欄
 
-    status = db.Column(db.String(16), default="draft", nullable=False, index=True)
+    status = db.Column(db.String(16), default="draft", server_default="draft", nullable=False, index=True)
     submitted_at = db.Column(db.DateTime)
     submitted_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     submitted_by = db.relationship("User", foreign_keys=[submitted_by_id])
@@ -224,9 +227,10 @@ class Report(db.Model):
         "SystemUpdateRecord", cascade="all, delete-orphan", order_by="SystemUpdateRecord.id"
     )
     true_alarms = db.relationship("TrueAlarmRecord", cascade="all, delete-orphan", order_by="TrueAlarmRecord.id")
-    alarm_rows = db.relationship("AlarmSummaryRow", cascade="all, delete-orphan", order_by="AlarmSummaryRow.order")
+    alarm_rows = db.relationship("AlarmSummaryRow", cascade="all, delete-orphan",
+                                 order_by="(AlarmSummaryRow.order, AlarmSummaryRow.id)")  # 同順序時依建立先後（PostgreSQL 不保證）
     results = db.relationship("ChecklistResult", cascade="all, delete-orphan", lazy="dynamic")
-    images = db.relationship("ReportImage", cascade="all, delete-orphan", order_by="ReportImage.order")
+    images = db.relationship("ReportImage", cascade="all, delete-orphan", order_by="(ReportImage.order, ReportImage.id)")
     review_logs = db.relationship("ReviewLog", cascade="all, delete-orphan", order_by="ReviewLog.id")
     delivery = db.relationship("Delivery", uselist=False, cascade="all, delete-orphan", back_populates="report")
     # 從過去的 CheckList Excel 匯入的已結案日報：JSON {file, sha256, author, warnings, at, by}
@@ -498,7 +502,7 @@ class CheckReport(db.Model):
     report = db.relationship("Report", backref=db.backref("check_reports", cascade="all, delete-orphan",
                                                           order_by="CheckReport.id", lazy="dynamic"))
     stage = db.Column(db.String(12), nullable=False)  # submit / approve / reject / manual / backfill
-    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now, server_default=NOW, nullable=False)
     created_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     created_by = db.relationship("User", foreign_keys=[created_by_id])
     markdown = db.Column(db.Text, nullable=False)
@@ -539,8 +543,8 @@ class AIProvider(db.Model):
     name = db.Column(db.String(128), nullable=False)
     preset = db.Column(db.String(32), nullable=False)  # ai_providers.PRESETS 的 key
     kind = db.Column(db.String(24), nullable=False)  # 呼叫協定：openai / azure_openai / anthropic / gemini / bedrock
-    enabled = db.Column(db.Boolean, default=True, nullable=False)
-    priority = db.Column(db.Integer, default=100, nullable=False)
+    enabled = db.Column(db.Boolean, default=True, server_default=db.true(), nullable=False)
+    priority = db.Column(db.Integer, default=100, server_default="100", nullable=False)
     base_url = db.Column(db.String(512), default="")
     model = db.Column(db.String(256), default="")
     deployment = db.Column(db.String(256), default="")  # Azure OpenAI
@@ -548,12 +552,12 @@ class AIProvider(db.Model):
     region = db.Column(db.String(32), default="")  # AWS Bedrock
     api_key_enc = db.Column(db.Text)  # 加密後的金鑰，畫面上只顯示末 4 碼
     api_key_hint = db.Column(db.String(8), default="")
-    external = db.Column(db.Boolean, default=True, nullable=False)  # 資料會送到公司外部
-    send_temperature = db.Column(db.Boolean, default=True, nullable=False)
+    external = db.Column(db.Boolean, default=True, server_default=db.true(), nullable=False)  # 資料會送到公司外部
+    send_temperature = db.Column(db.Boolean, default=True, server_default=db.true(), nullable=False)
     token_param = db.Column(db.String(32), default="max_tokens")  # max_tokens / max_completion_tokens / none
     extra_body = db.Column(db.Text, default="")  # 進階：併入請求內容的 JSON
     # 計費：token（按量）/ monthly（包月）/ self_hosted（自建，固定成本）
-    billing = db.Column(db.String(16), default="token", nullable=False)
+    billing = db.Column(db.String(16), default="token", server_default="token", nullable=False)
     currency = db.Column(db.String(8), default="USD")
     price_in = db.Column(db.Float, default=0.0)  # 每 100 萬 input token
     price_out = db.Column(db.Float, default=0.0)  # 每 100 萬 output token
@@ -578,8 +582,8 @@ class AIUsage(db.Model):
     provider_name = db.Column(db.String(128), default="")  # 服務刪除後仍看得到
     check_report_id = db.Column(db.Integer, db.ForeignKey("check_report.id", ondelete="SET NULL"))
     purpose = db.Column(db.String(16), default="suggest")  # suggest / test
-    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False, index=True)
-    ok = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now, server_default=NOW, nullable=False, index=True)
+    ok = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)
     model = db.Column(db.String(256), default="")
     input_tokens = db.Column(db.Integer, default=0)
     output_tokens = db.Column(db.Integer, default=0)
@@ -625,8 +629,8 @@ class Delivery(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     report_id = db.Column(db.Integer, db.ForeignKey("report.id"), unique=True, nullable=False)
     report = db.relationship("Report", back_populates="delivery")
-    state = db.Column(db.String(12), default="scheduled", nullable=False, index=True)
-    closed_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    state = db.Column(db.String(12), default="scheduled", server_default="scheduled", nullable=False, index=True)
+    closed_at = db.Column(db.DateTime, default=datetime.now, server_default=NOW, nullable=False)
     closed_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     closed_by = db.relationship("User", foreign_keys=[closed_by_id])
     run_after = db.Column(db.DateTime, nullable=False)
@@ -675,9 +679,9 @@ class TeamsMessage(db.Model):
     event = db.Column(db.String(24), nullable=False)
     values = db.Column(db.Text, default="{}")
     report_id = db.Column(db.Integer)  # 不設外鍵：日報刪除後通知仍要送出
-    created_at = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now, server_default=NOW, nullable=False)
     sent_at = db.Column(db.DateTime, index=True)
-    attempts = db.Column(db.Integer, default=0, nullable=False)
+    attempts = db.Column(db.Integer, default=0, server_default="0", nullable=False)
     result = db.Column(db.String(512))
 
 

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}歡迎 - CFXD{% endblock %}
+{% block title %}歡迎 - {{ SITE_TITLE }}{% endblock %}
 {% block content %}
 <section class="card welcome">
-  <h2>歡迎使用 CFXD SLA 日報系統，{{ current_user.name }}</h2>
+  <h2>歡迎使用 {{ SITE_TITLE }}，{{ current_user.name }}</h2>
   <p>您已用 AD 帳號 <code>{{ current_user.username }}</code> 登入，但<strong>帳號尚未開通權限</strong>，
     目前只能看到這個頁面，系統的內容與操作都無法使用。</p>
   <h3>請聯絡系統管理員設定權限</h3>
@@ -12,7 +12,7 @@
   <table class="list">
     <tr><th>系統管理員</th><th>Email</th></tr>
     {% for a in admins %}
-    <tr><td>{{ a.name }}</td><td>{% if a.email %}<a href="mailto:{{ a.email }}?subject={{ ('CFXD 日報系統權限申請：' ~ current_user.username)|urlencode }}">{{ a.email }}</a>{% endif %}</td></tr>
+    <tr><td>{{ a.name }}</td><td>{% if a.email %}<a href="mailto:{{ a.email }}?subject={{ (SITE_TITLE ~ ' 權限申請：' ~ current_user.username)|urlencode }}">{{ a.email }}</a>{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% else %}

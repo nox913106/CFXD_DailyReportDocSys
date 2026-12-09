@@ -2,7 +2,7 @@
 
 - 系統設定頁「健康檢查」：run(system=True)，含服務、版本、HTTPS 憑證、磁碟等系統項目（以服務帳號執行）
 - 維護背景服務依設定的間隔自動執行 run(system=True)
-- scripts/dailyreport.sh doctor（升級後驗證）：`flask doctor-json` 輸出 run()，系統項目由腳本以 root 檢查
+- rallydrs --project <專案> doctor（升級後驗證）：`flask doctor-json` 輸出 run()，系統項目由腳本以 root 檢查
 
 每一項：group, name, status（ok / warn / fail）, detail, fix（照著做就能修好的指令或步驟）。
 """
@@ -15,10 +15,9 @@ from datetime import datetime, timedelta
 from flask import current_app
 from sqlalchemy import text
 
-from . import db
+from . import db, naming
 
 DEFAULT_SECRET = ("dev-only-change-me", "請改成一段很長的隨機字串")
-DIR = os.environ.get("DR_DIR", "/opt/dailyreport")
 
 
 # 健康檢查等級：正常 → 事件 → 注意 → 告警 → 危險；失敗 = 功能無法運作
@@ -31,6 +30,44 @@ GB = 1024 ** 3
 
 def _item(out, group, name, status, detail="", fix=""):
     out.append({"group": group, "name": name, "status": status, "detail": detail, "fix": fix})
+
+
+def pg_dump_version(major=None):
+    """備份實際會用的 pg_dump 的主版本（例如 16；見 backup.pg_tool）；沒有安裝時為 None。"""
+    from .backup import pg_tool, tool_major
+
+    exe = pg_tool("pg_dump", major)
+    return tool_major(exe) if exe else None
+
+
+def _db_items(out, g):
+    """PostgreSQL：連線、資料庫結構版本、大小、備份工具版本。查詢失敗時丟出例外（由呼叫端列為連線失敗）。"""
+    from .dbcheck import head_revision
+
+    row = db.session.execute(text("SELECT current_database(), pg_database_size(current_database()), "
+                                  "current_setting('server_version_num')::int, current_setting('server_version')")).one()
+    name, size, vnum, vtext = row
+    _item(out, g, "連線", "ok", f"PostgreSQL {vtext.split()[0]}，資料庫 {name}（{size / 1e6:.1f} MB）")
+    cur = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+    head = head_revision()
+    _item(out, g, "結構版本", "ok" if cur == head else "fail", cur or "（未初始化）",
+          "" if cur == head else "以 root 執行 rallydrs --project <專案> upgrade（會執行 flask db upgrade 與 flask seed）")
+    major = vnum // 10000
+    from .backup import pg_tool, tool_major
+
+    tools = {n: (lambda exe: (exe, tool_major(exe) if exe else None))(pg_tool(n, major))
+             for n in ("pg_dump", "pg_restore", "psql")}
+    missing = [n for n, (exe, v) in tools.items() if v is None]
+    other = [f"{n} {v}" for n, (exe, v) in tools.items() if v is not None and v != major]
+    fix = f"安裝與資料庫相同版本的用戶端：apt install postgresql-client-{major}"
+    if missing:
+        _item(out, g, "備份工具", "fail", f"找不到 {'、'.join(missing)}，無法備份或還原資料庫", fix)
+    elif other:
+        older = any(v < major for _, v in tools.values())
+        _item(out, g, "備份工具", "fail" if older else "warn",
+              f"{'、'.join(other)} 與資料庫 PostgreSQL {major} 版不同" + ("，無法備份或還原" if older else ""), fix)
+    else:
+        _item(out, g, "備份工具", "ok", f"pg_dump / pg_restore / psql {major}（{os.path.dirname(tools['pg_dump'][0])}）")
 
 
 def abnormal_items(items):
@@ -112,12 +149,12 @@ def run(system=False):
     sk = cfg.get("SECRET_KEY") or ""
     if sk in DEFAULT_SECRET or len(sk) < 32:
         _item(out, g, "SECRET_KEY", "fail", "使用預設值或太短",
-              f"在 {DIR}/.env 設定 SECRET_KEY=$(openssl rand -hex 32)，再執行 sudo bash {DIR}/scripts/dailyreport.sh restart")
+              f"在 {naming.env_file()} 設定 SECRET_KEY=$(openssl rand -hex 32)（每個專案不同），再執行 {naming.host_cmd('restart')}")
     else:
         _item(out, g, "SECRET_KEY", "ok", f"{len(sk)} 字元")
     mode = cfg.get("AUTH_MODE")
     if mode != "ldap":
-        _item(out, g, "驗證模式", "fail", f"AUTH_MODE={mode}（任何帳號都能登入）", f"在 {DIR}/.env 設定 AUTH_MODE=ldap")
+        _item(out, g, "驗證模式", "fail", f"AUTH_MODE={mode}（任何帳號都能登入）", f"在 {naming.env_file()} 設定 AUTH_MODE=ldap")
     else:
         _item(out, g, "驗證模式", "ok", "AD（LDAP）")
     lc = sysconf.ldap_config()
@@ -131,19 +168,19 @@ def run(system=False):
         _item(out, g, "Cookie", "ok", "只經 HTTPS 傳送")
     else:
         _item(out, g, "Cookie", "warn", "COOKIE_SECURE 未開啟（以 HTTP 部署時正常）",
-              f"使用 HTTPS 時在 {DIR}/.env 設定 COOKIE_SECURE=1")
+              f"使用 HTTPS 時在 {naming.env_file()} 設定 COOKIE_SECURE=1")
+
+    if os.environ.get("BEHIND_PROXY") == "1":
+        if (os.environ.get("DR_PROXY_TOKEN") or "").strip():
+            _item(out, g, "代理權杖", "ok", "只接受經由 nginx 的請求")
+        else:
+            _item(out, g, "代理權杖", "warn", "沒有設定 DR_PROXY_TOKEN：主機上的其他帳號可以直接連到網頁服務的連接埠，"
+                  "繞過 nginx 的登入限速並偽造來源 IP", f"以 root 執行 {naming.host_cmd('install')}（產生權杖並更新 nginx）")
 
     # ---------------------------------------------------------------- 資料庫
     g = "資料庫"
     try:
-        ok = db.session.execute(text("PRAGMA integrity_check")).scalar()
-        mode_j = db.session.execute(text("PRAGMA journal_mode")).scalar()
-        path = db.engine.url.database or ""
-        size = os.path.getsize(path) / 1e6 if path and os.path.exists(path) else 0
-        _item(out, g, "完整性", "ok" if ok == "ok" else "fail", f"{ok}（{path}，{size:.1f} MB）",
-              "" if ok == "ok" else "系統設定 → 備份還原：選擇損壞前的備份還原")
-        _item(out, g, "WAL 模式", "ok" if mode_j == "wal" else "warn", mode_j,
-              "" if mode_j == "wal" else "重新啟動服務後會自動切換")
+        _db_items(out, g)
         n_reports = Report.query.count()
         n_users = User.query.count()
         admins = [u for u in User.query.all() if u.is_admin]
@@ -151,14 +188,15 @@ def run(system=False):
         _item(out, g, "資料", "ok", f"日報 {n_reports} 份、帳號 {n_users} 個")
         if not admins:
             _item(out, g, "系統管理員", "fail", "沒有任何系統管理員",
-                  f"sudo -u dailyreport {DIR}/.venv/bin/flask --app wsgi create-admin --username sysadmin")
+                  naming.host_cmd("flask create-admin --username sysadmin"))
         else:
             assigned = len(admins) - len(local)
             _item(out, g, "系統管理員", "ok" if assigned else "warn",
                   f"本機緊急帳號 {len(local)} 個、指派 {assigned} 個",
                   "" if assigned else "AD 帳號登入一次後，在「系統設定 → 帳號管理」指派檔案管理員或二線管理員為系統管理員")
     except Exception as e:  # 資料庫打不開時其他檢查也沒有意義
-        _item(out, g, "連線", "fail", str(e)[:200], f"檢查 {DIR}/.env 的 DATABASE_URL 與檔案權限")
+        db.session.rollback()
+        _item(out, g, "連線", "fail", str(e)[:200], "檢查 app.env 的 DATABASE_URL 與 PostgreSQL 服務（systemctl status postgresql）")
         return out
 
     # ---------------------------------------------------------------- PDF
@@ -182,6 +220,7 @@ def run(system=False):
                 else:
                     _item(out, g, "範本與檢查項目", "ok", "一致")
         except Exception as e:  # noqa: BLE001
+            db.session.rollback()  # PostgreSQL：查詢失敗後交易要先回復，後面的檢查才能繼續
             _item(out, g, "範本與檢查項目", "warn", f"無法比對：{str(e)[:160]}")
     else:
         _item(out, g, "CheckList 範本", "fail", "尚未上傳，無法產生 PDF",
@@ -258,7 +297,7 @@ def run(system=False):
         detail += f"、尚未排入 {never} 張（服務會自動排入）"
     detail += "；服務心跳 " + (f"{int(hb_age)} 秒前" if hb_age is not None else "沒有（服務沒有在執行，或是舊版）")
     _item(out, g, "截圖 OCR 佇列", status, detail,
-          "" if status == "ok" else "sudo systemctl restart dailyreport-ocr；sudo journalctl -u dailyreport-ocr -n 50"
+          "" if status == "ok" else f"sudo systemctl restart {naming.unit('ocr')}；sudo journalctl -u {naming.unit('ocr')} -n 50"
                                     "（每張辨識完成都會記一行：結果、秒數、佇列剩幾張）")
     failed = ReportImage.query.filter_by(ocr_status="error").count()
     if failed:
@@ -276,13 +315,13 @@ def run(system=False):
     if md_dir:
         writable = os.path.isdir(md_dir) and os.access(md_dir, os.W_OK)
         _item(out, g, "檢查結果.md 匯出", "ok" if writable else "warn", md_dir,
-              "" if writable else f"系統設定 → AI 建議：改成可寫入的位置，或 sudo mkdir -p {md_dir} && sudo chown dailyreport:www-data {md_dir}")
+              "" if writable else f"系統設定 → AI 建議：改成可寫入的位置，或 sudo mkdir -p {md_dir} && sudo chown {naming.os_user()}:{naming.os_user()} {md_dir}")
 
     # ---------------------------------------------------------------- 儲存空間（80% 事件、85% 注意、90% 告警、95% 危險）
     _storage_checks(out)
     up = cfg.get("UPLOAD_DIR")
     if up and os.path.isdir(up) and not os.access(up, os.W_OK):
-        _item(out, "儲存空間", "截圖資料夾", "fail", f"{up} 無法寫入", f"sudo chown -R dailyreport:www-data {up}")
+        _item(out, "儲存空間", "截圖資料夾", "fail", f"{up} 無法寫入", f"sudo chown -R {naming.os_user()}:{naming.os_user()} {up}")
 
     _backup_checks(out)
     if system:
@@ -310,12 +349,16 @@ def _backup_checks(out):
     if not span:
         span = {"daily": "約一天", "weekly": "約一週", "monthly": "約一個月"}.get(sysconf.get("backup_full_freq") or "daily", "約一天")
     _item(out, g, "資料遺失範圍", "ok", f"主機損壞時最多可能遺失{span}的資料（依最近一次備份）")
+    skipped = backup.skipped_backups()
+    if skipped:
+        _item(out, g, "其他專案的備份", "event", f"備份位置中有 {len(skipped)} 份其他專案的備份，已略過（不列出、不還原、不自動刪除）",
+              "確認備份位置設定正確；每個專案要有自己的備份位置")
     last = backup.last_backup()
     if last:
         age = (datetime.now() - last["time"]).total_seconds() / 3600
         _item(out, g, "最近一次", "ok" if age <= 48 else "warn",
               f"{last['name']}（{age:.0f} 小時前，{last['size'] / 1e6:.1f} MB，共 {len(backup.list_backups())} 份）",
-              "" if age <= 48 else "系統設定 → 備份還原 → 立即備份；並確認維護背景服務 dailyreport-maint 執行中")
+              "" if age <= 48 else f"系統設定 → 備份還原 → 立即備份；並確認維護背景服務 {naming.unit('maint')} 執行中")
     else:
         _item(out, g, "最近一次", "warn", "還沒有備份", "系統設定 → 備份還原 → 立即備份")
     from .models import MaintJob
@@ -334,11 +377,13 @@ def _run(cmd, timeout=10):
         return None, ""
 
 
-SERVICES = ("dailyreport", "dailyreport-ocr", "dailyreport-ai", "dailyreport-maint", "nginx")
+def services():
+    """這個專案的服務（rallydrs-web@<專案> 等）與主機共用的 nginx、PostgreSQL。"""
+    return (*naming.services(), "nginx", "postgresql")
 
 
 def _system_checks(out):
-    """以服務帳號（非 root）可以做到的系統檢查；scripts/dailyreport.sh doctor 以 root 做更完整的版本。"""
+    """以服務帳號（非 root）可以做到的系統檢查；rallydrs --project <專案> doctor 以 root 做更完整的版本。"""
     from . import backup, maint
 
     g = "系統"
@@ -365,32 +410,37 @@ def _system_checks(out):
             _item(out, g, "程式版本", "ok", f"{backup.display_version()}，最新")
         else:
             _item(out, g, "程式版本", "warn", f"{backup.display_version()}，GitHub 上有新版 {latest[:7]}",
-                  "系統設定 → 版本紀錄：按「升級到最新版」" if upgrade.available() else f"在主機執行：{upgrade.UPGRADE_CMD}")
+                  "系統設定 → 版本紀錄：按「升級到最新版」" if upgrade.available() else f"在主機執行：{upgrade.upgrade_cmd()}")
 
     g = "服務"
     rc, _ = _run(["systemctl", "--version"])
     if rc is None:
         _item(out, g, "systemd", "warn", "無法查詢服務狀態（不是以 systemd 執行）")
     else:
-        for s in SERVICES:
+        for s in services():
             _, state = _run(["systemctl", "is-active", s])
             _item(out, g, s, "ok" if state == "active" else "fail", "執行中" if state == "active" else (state or "未知"),
                   "" if state == "active" else f"sudo systemctl restart {s}；sudo journalctl -u {s} -n 50")
     if not maint.worker_alive():
         _item(out, g, "維護背景服務", "fail", "超過 3 分鐘沒有回應：自動備份與自動健康檢查不會執行",
-              "sudo systemctl restart dailyreport-maint；sudo journalctl -u dailyreport-maint -n 50")
+              f"sudo systemctl restart {naming.unit('maint')}；sudo journalctl -u {naming.unit('maint')} -n 50")
 
     g = "HTTPS"
     from .tls import current_cert
 
-    cert = current_cert()
+    # 憑證是主機層設定（所有專案共用），只能由主機管理員以 rallydrs host-tls 更換
+    fix = "請主機管理員執行 sudo rallydrs host-tls --cert <憑證檔> --key <私鑰檔>（主機層，所有專案共用）"
+    cert = current_cert()  # 以這個專案的主機名稱（PUBLIC_URL）做 SNI，與使用者看到的是同一張
     if cert is None:
-        _item(out, g, "憑證", "warn", "本機 443 埠沒有 HTTPS（密碼會以明文傳送）", "系統設定 → HTTPS 憑證")
+        _item(out, g, "憑證", "warn", "本機 443 埠沒有 HTTPS（密碼會以明文傳送）", fix)
     else:
         days = cert["days_left"]
         _item(out, g, "憑證", "ok" if days > 30 else ("warn" if days > 0 else "fail"),
               f"{'自簽，' if cert['self_signed'] else ''}{cert['subject']}，剩 {days} 天到期（{cert['not_after']:%Y-%m-%d}）",
-              "" if days > 30 else "系統設定 → HTTPS 憑證：上傳新的憑證")
+              "" if days > 30 else fix)
+        if cert.get("covers") is False:
+            _item(out, g, "憑證名稱", "warn", f"憑證不包含 {cert['server_name']}（瀏覽器會顯示名稱不符）",
+                  "請主機管理員換成涵蓋 *.drs.rallytech.com.tw 的憑證：sudo rallydrs host-tls --cert <憑證檔> --key <私鑰檔>")
 
 
 def _ldap_reach(out, g, urls):

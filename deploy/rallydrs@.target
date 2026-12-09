@@ -1,0 +1,8 @@
+[Unit]
+Description=Rally_DailyReportSys %i (web, OCR, AI and maintenance services)
+# 一個專案的全部服務：systemctl restart rallydrs@<專案>.target 會一起重新啟動（各服務 PartOf 這個 target）
+Wants=rallydrs-web@%i.service rallydrs-ocr@%i.service rallydrs-ai@%i.service rallydrs-maint@%i.service
+After=network.target postgresql.service
+
+[Install]
+WantedBy=multi-user.target

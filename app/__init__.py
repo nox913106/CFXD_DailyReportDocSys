@@ -1,29 +1,38 @@
 import os
-import sqlite3
+import re
+import sys
 
 from dotenv import load_dotenv
 from flask import Flask, Request, request
-from sqlalchemy import event
-from sqlalchemy.engine import Engine
 from flask_login import LoginManager
+from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect
+from sqlalchemy import MetaData
+from werkzeug.routing import IntegerConverter
 
-db = SQLAlchemy()
+# 約束與索引的命名規則：Alembic 產生的名稱固定，日後的遷移才能用名稱修改或刪除
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+db = SQLAlchemy(metadata=MetaData(naming_convention=NAMING_CONVENTION))
+migrate = Migrate()
 csrf = CSRFProtect()
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
 login_manager.login_message = "請先登入。"
 
-
-@event.listens_for(Engine, "connect")
-def _sqlite_pragmas(dbapi_conn, _record):
-    # WAL：網頁讀取（檢查、告警歷程）不會被 OCR 背景服務的寫入擋住；busy_timeout：同時寫入時等待而不是直接失敗
-    if isinstance(dbapi_conn, sqlite3.Connection):
-        cur = dbapi_conn.cursor()
-        cur.execute("PRAGMA journal_mode=WAL")
-        cur.execute("PRAGMA busy_timeout=10000")
-        cur.close()
+PROJECT_RE = re.compile(r"^[a-z][a-z0-9]{1,15}$")
+MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrations")
+# 這些指令要在資料庫結構還不是最新版時執行（建立 / 升級資料表、寫入主檔、從 SQLite 轉入、
+# 升級失敗後從備份救援、升級前備份、主機指令讀取備份位置、健檢列出「結構版本」），不檢查 Alembic 版本。
+# backup / config-get 只用到每個版本都有的資料表（report、audit_log、alembic_version、app_setting）
+PRE_HEAD_COMMANDS = ("db", "seed", "migrate-from-sqlite", "restore-backup", "backup", "config-get", "doctor-json")
 
 
 class _Request(Request):
@@ -36,18 +45,99 @@ class _Request(Request):
         try:
             return sysconf.max_upload_bytes()
         except Exception:  # 資料庫還沒建立等情況
+            db.session.rollback()  # PostgreSQL：失敗的查詢之後交易必須先回復才能再用
             return super().max_content_length
 
 
-def create_app():
-    load_dotenv()
-    app = Flask(__name__, instance_relative_config=True)
+def _cli_command():
+    """以 flask 指令執行時的子指令名稱（例如 flask --app wsgi db upgrade → "db"）；不是 flask 指令時為 None。"""
+    argv0 = (sys.argv[0] if sys.argv else "") or ""
+    if os.path.basename(argv0) != "flask" and not argv0.replace("\\", "/").endswith("flask/__main__.py"):
+        return None
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--app", "-A", "--env-file", "-e"):
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        return a
+    return None
+
+
+def _process_role():
+    """連線名稱（application_name）用的程序角色：web / ocr / ai / maint / pdf / cli。"""
+    if os.environ.get("DR_ROLE"):
+        return re.sub(r"[^a-z0-9_-]", "", os.environ["DR_ROLE"].lower())[:16] or "web"
+    cmd = _cli_command()
+    if cmd:
+        return {"ocr-worker": "ocr", "ai-worker": "ai", "maint-worker": "maint"}.get(cmd, "cli")
+    if sys.argv and (sys.argv[0].endswith("render_proc.py") or "app.pdf.render_proc" in sys.argv[:2]):
+        return "pdf"
+    return "web"
+
+
+def _engine_options(url, project):
+    if not url.startswith("postgresql"):
+        return {}
+    return {
+        "pool_pre_ping": True,
+        "pool_size": 5,
+        "max_overflow": 5,
+        "connect_args": {
+            "application_name": f"rallydrs-{project}-{_process_role()}",
+            "options": "-c lock_timeout=15s -c statement_timeout=0",
+        },
+    }
+
+
+def create_app(config=None):
+    """config：測試用的設定覆寫（例如 {"TESTING": True}），在任何檢查之前套用。"""
+    config = dict(config or {})
+    if os.environ.get("DR_NO_DOTENV") != "1":  # 測試設定 DR_NO_DOTENV=1，不讀開發者的 .env
+        load_dotenv()
+    debug = os.environ.get("FLASK_DEBUG") == "1"
+    testing = bool(config.get("TESTING"))
+
+    # 專案代號（每個專案一個獨立的系統實例）：正式環境由 systemd 單元設定 DR_PROJECT
+    project = (os.environ.get("DR_PROJECT") or "").strip()
+    if not project:
+        if not (debug or testing):
+            raise RuntimeError("沒有設定 DR_PROJECT（專案代號，例如 cfxd）：請用 rallydrs 指令安裝或在 app.env 設定後重新啟動")
+        project = "dev"
+    if not PROJECT_RE.match(project):
+        raise RuntimeError(f"DR_PROJECT={project!r} 格式不正確：需 2～16 個字元，小寫英文字母開頭，只能用小寫英數字")
+
+    # 資料目錄：正式環境是 /var/lib/rallydrs/<專案>/instance；開發模式未設定時用程式目錄下的 instance/
+    instance_dir = (os.environ.get("DR_INSTANCE_DIR") or "").strip()
+    if instance_dir:
+        instance_dir = os.path.abspath(instance_dir)
+    elif not (debug or testing):
+        raise RuntimeError("沒有設定 DR_INSTANCE_DIR（資料目錄）：請在 app.env 設定後重新啟動")
+    app = Flask(__name__, instance_relative_config=True, instance_path=instance_dir or None)
     app.request_class = _Request
     os.makedirs(app.instance_path, exist_ok=True)
 
+    url = os.environ.get("DATABASE_URL", "")
+    if url.startswith("sqlite"):
+        raise RuntimeError("v5 起不再支援 SQLite 資料庫：DATABASE_URL 必須是 PostgreSQL"
+                           "（postgresql+psycopg:///rallydrs_<專案>?host=/var/run/postgresql）。"
+                           "舊資料請用 rallydrs migrate-legacy 轉換")
+    if not url.startswith("postgresql"):
+        raise RuntimeError("沒有設定 DATABASE_URL 或格式不正確：必須是 PostgreSQL"
+                           "（postgresql+psycopg:///rallydrs_<專案>?host=/var/run/postgresql）")
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]  # 一律使用 psycopg 3
+
     app.config.update(
+        DR_PROJECT=project,
+        DR_PROJECT_NAME=os.environ.get("DR_PROJECT_NAME", ""),
         SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
-        SQLALCHEMY_DATABASE_URI=os.environ.get("DATABASE_URL", "sqlite:///dailyreport.db"),
+        SQLALCHEMY_DATABASE_URI=url,
+        SQLALCHEMY_ENGINE_OPTIONS=_engine_options(url, project),
         AUTH_MODE=os.environ.get("AUTH_MODE", "ldap"),
         LDAP_URL=os.environ.get("LDAP_URL", ""),
         AD_DOMAIN=os.environ.get("AD_DOMAIN", ""),
@@ -63,34 +153,60 @@ def create_app():
         CHECK_MD_DIR=os.environ.get("CHECK_MD_DIR", os.path.join(app.instance_path, "check_reports")),
         # 備份位置的預設值；實際位置在「系統設定 → 備份還原」設定
         BACKUP_DIR=os.environ.get("DR_BACKUP_DIR", ""),
-        SESSION_COOKIE_HTTPONLY=True,
-        # 部署在 HTTPS（nginx）後方時，cookie 只經 HTTPS 傳送
-        PUBLIC_URL=os.environ.get("PUBLIC_URL", ""),  # 通知中的日報連結，例如 https://report.corp.local
-        SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE") == "1",
-        REMEMBER_COOKIE_SECURE=os.environ.get("COOKIE_SECURE") == "1",
-        SESSION_COOKIE_SAMESITE="Lax",
+        PUBLIC_URL=os.environ.get("PUBLIC_URL", ""),  # 通知中的日報連結，例如 https://cfxd.drs.rallytech.com.tw
     )
+    # Cookie：每個專案在自己的子網域（<專案>.drs.rallytech.com.tw），cookie 名稱含專案代號、不設 Domain。
+    # 部署在 HTTPS（nginx）後方時只經 HTTPS 傳送，並用 __Host- 前綴：瀏覽器保證 Secure、Path=/、沒有 Domain，
+    # 其他專案的子網域無法設定或覆寫這個 cookie
+    secure = os.environ.get("COOKIE_SECURE") == "1"
+    from .naming import cookie_name
+
+    app.config.update(
+        SESSION_COOKIE_NAME=cookie_name(secure, project),
+        REMEMBER_COOKIE_NAME=cookie_name(secure, project) + "_remember",
+        SESSION_COOKIE_SECURE=secure,
+        REMEMBER_COOKIE_SECURE=secure,
+        SESSION_COOKIE_HTTPONLY=True,
+        REMEMBER_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        REMEMBER_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_DOMAIN=None,
+        REMEMBER_COOKIE_DOMAIN=None,
+        SESSION_COOKIE_PATH="/",
+        REMEMBER_COOKIE_PATH="/",
+    )
+    app.config.update(config)
     os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
     if os.environ.get("BEHIND_PROXY") == "1":
         # nginx 反向代理：信任一層 X-Forwarded-For / X-Forwarded-Proto（取得真實 IP 與 https）
         from werkzeug.middleware.proxy_fix import ProxyFix
 
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    token = (os.environ.get("DR_PROXY_TOKEN") or "").strip()
+    if token:
+        # 最外層：沒有 nginx 代理權杖的請求在信任任何 X-Forwarded-* 之前就拒絕
+        app.wsgi_app = _require_proxy_token(app.wsgi_app, token)
 
     # SECRET_KEY 簽署 session cookie：用預設值或太短，任何人都能偽造登入狀態，正式環境拒絕啟動
-    debug = app.debug or os.environ.get("FLASK_DEBUG") == "1"
+    debug = app.debug or debug
     sk = app.config["SECRET_KEY"] or ""
     if not debug and (sk in ("dev-only-change-me", "請改成一段很長的隨機字串") or len(sk) < 16):
         raise RuntimeError("SECRET_KEY 使用預設值或太短：在 .env 設定 SECRET_KEY=$(openssl rand -hex 32) 後重新啟動")
 
     # dev 模式會讓任何帳號登入，正式環境必須用 ldap
-    if app.config["AUTH_MODE"] == "dev" and not app.debug and os.environ.get("FLASK_DEBUG") != "1":
+    if app.config["AUTH_MODE"] == "dev" and not debug:
         raise RuntimeError("AUTH_MODE=dev 只能在開發模式 (FLASK_DEBUG=1) 下使用")
 
     db.init_app(app)
+    migrate.init_app(app, db, directory=MIGRATIONS_DIR, compare_type=True, render_as_batch=False)
+    from . import guards
+
+    guards.install(db)  # 寫入前截斷過長字串、移除 NUL 字元
+    from . import security
+
+    security.install_origin_check(app)  # 跨站（含其他專案子網域）送來的 POST 等請求一律 403，在 CSRF 檢查之前
     csrf.init_app(app)
     login_manager.init_app(app)
-    from . import security
 
     security.install()  # 角色 / 密碼變更時撤銷工作階段
     _security_headers(app)
@@ -106,11 +222,13 @@ def create_app():
         nxt = request.full_path.rstrip("?") if request.method == "GET" else None
         return redirect(url_for(target, next=nxt) if nxt else url_for(target))
 
+    # 網址中的整數（<int:id>）限制在 PostgreSQL integer 範圍內：超出範圍的 id 是 404，不會送進資料庫變成 500
+    app.url_map.converters["int"] = _Int4Converter
+
     from . import models
     from .auth import bp as auth_bp
     from .editors import bp as editors_bp
     from .images import bp as images_bp
-    from .seed import seed_master_data
     from .views import bp as main_bp
 
     app.register_blueprint(auth_bp)
@@ -180,6 +298,15 @@ def create_app():
 
     app.jinja_env.globals["LEVEL_LABELS"] = LEVEL_LABELS
     app.jinja_env.globals["COPYRIGHT_YEAR"] = 2026
+    from . import naming
+
+    # 系統名稱 Rally_DailyReportSys，旁邊顯示專案名稱（DR_PROJECT_NAME）
+    app.jinja_env.globals.update(SYSTEM_NAME=naming.SYSTEM_NAME, GITHUB_URL=naming.GITHUB_URL)
+
+    @app.context_processor
+    def _names():
+        return {"PROJECT_NAME": naming.project_name(), "SITE_TITLE": naming.site_title(),
+                "MAINT_UNIT": naming.unit("maint")}
     from .approval import can_delete_official
 
     app.jinja_env.globals["can_delete_official"] = can_delete_official
@@ -210,17 +337,19 @@ def create_app():
         try:
             last = sysconf.get("health_last") or {}
         except Exception:
+            db.session.rollback()
             return {}
         severe = [i for i in last.get("items", []) if i.get("status") in ("alert", "danger", "fail")]
         return {"health_alert": {"at": last.get("at", ""), "items": severe} if severe else None}
     app.jinja_env.tests["ocr_is"] = lambda img, code, day: ocr.status_for(img, day)[0] == code
 
-    with app.app_context():
-        db.create_all()
-        _add_missing_columns()
-        _migrate_roles()
-        seed_master_data()
-        _backfill_not_launched()
+    # 不在啟動時建立資料表或寫入資料：結構由 Alembic 管理（flask db upgrade），主檔由 flask seed 寫入。
+    # 這裡只確認資料庫結構是最新版，否則拒絕啟動（db / seed / migrate-from-sqlite 指令除外）
+    if not app.config.get("DR_SKIP_DB_CHECK") and _cli_command() not in PRE_HEAD_COMMANDS:
+        from .dbcheck import verify_head
+
+        with app.app_context():
+            verify_head()
 
     from flask_wtf.csrf import CSRFError
 
@@ -236,6 +365,19 @@ def create_app():
             return jsonify(ok=False, error="csrf", detail=e.description), 400
         return render_template("csrf_expired.html", reason=e.description), 400
 
+    from sqlalchemy.exc import DataError
+
+    @app.errorhandler(DataError)
+    def _data_error(e):
+        """PostgreSQL 拒絕的值（例如表單送來超出 integer 範圍的 id）：回復交易，回 400 而不是 500。"""
+        from flask import jsonify
+
+        db.session.rollback()
+        app.logger.warning("資料庫拒絕輸入的值（%s %s）：%s", request.method, request.path, str(e.orig)[:200])
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify(ok=False, error="bad_value"), 400
+        return "輸入的值超出範圍或格式不正確，請回上一頁確認後再送出。", 400, {"Content-Type": "text/plain; charset=utf-8"}
+
     @app.get("/csrf-token")
     def csrf_token_refresh():
         """自動儲存遇到 token 過期時取得新的 token（需要登入；未登入時回 401，不轉到登入頁）。"""
@@ -249,14 +391,16 @@ def create_app():
 
     @app.get("/healthz")
     def healthz():
-        """部署檢查用：不需登入，只回報資料庫是否可用，不含任何資料。"""
+        """部署檢查用：不需登入，只回報資料庫是否可用與專案代號，不含任何資料（nginx 只允許本機連線）。"""
         from sqlalchemy import text
 
+        project = app.config["DR_PROJECT"]  # 主機指令確認連到的是這個專案（不是別的專案的連接埠）
         try:
             db.session.execute(text("SELECT 1"))
-            return {"status": "ok"}
+            return {"status": "ok", "project": project}
         except Exception:
-            return {"status": "error"}, 503
+            db.session.rollback()
+            return {"status": "error", "project": project}, 503
 
     from .cli import register_cli
 
@@ -265,50 +409,37 @@ def create_app():
     return app
 
 
-def _add_missing_columns():
-    """create_all 不會替既有資料表加欄位；版本更新新增的可空欄位在此補上。"""
-    from sqlalchemy import inspect, text
+class _Int4Converter(IntegerConverter):
+    """<int:...>：上限是 PostgreSQL integer（int4）的最大值，超出時不符合路由（404）。"""
 
-    insp = inspect(db.engine)
-    for table in db.metadata.sorted_tables:
-        if not insp.has_table(table.name):
-            continue
-        existing = {c["name"] for c in insp.get_columns(table.name)}
-        for col in table.columns:
-            if col.name not in existing and col.nullable:
-                ddl = col.type.compile(dialect=db.engine.dialect)
-                with db.engine.begin() as conn:
-                    conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}'))
+    def __init__(self, map, *args, **kwargs):  # noqa: A002  與 werkzeug 相同的參數名稱
+        kwargs.setdefault("max", 2 ** 31 - 1)
+        super().__init__(map, *args, **kwargs)
 
 
-def _backfill_not_launched():
-    """v4.48.2 以前匯入的 Excel 日報沒有設定「未上線」：備註寫 Not officially launched、而且從來沒有人設定過
-    （None）的項目補成未上線。已經有人在填寫頁存過（True / False）的不動。只做一次。"""
-    from . import sysconf
-    from .models import ChecklistResult, note_says_not_launched
-
-    if sysconf.get("migr_not_launched_v1"):
-        return
-    n = 0
-    for res in ChecklistResult.query.filter(ChecklistResult.not_launched.is_(None),
-                                            ChecklistResult.note.ilike("%launch%")):
-        if note_says_not_launched(res.note):
-            res.not_launched = True
-            n += 1
-    sysconf.put("migr_not_launched_v1", n or -1)
-    db.session.commit()
+PROXY_TOKEN_HEADER = "X-Rallydrs-Proxy"
 
 
-def _migrate_roles():
-    """舊版只有 is_approver：轉成角色（審核者 -> 檔案管理員，其餘 -> 一線使用者）。"""
-    from .models import User
+def _require_proxy_token(wsgi_app, token):
+    """只接受經由 nginx 送來的請求（DR_PROXY_TOKEN，安裝腳本產生，只有 root 與本專案帳號讀得到）。
 
-    changed = False
-    for u in User.query.filter((User.role.is_(None)) | (User.role == "")):
-        u.set_role("file_manager" if u.is_approver else "first_line")
-        changed = True
-    if changed:
-        db.session.commit()
+    gunicorn 聽在 127.0.0.1:<連接埠>，同一台主機的任何帳號（包括其他專案的服務帳號）都連得到；
+    直接連線可以繞過 nginx 的登入限速與 /healthz 限制，並偽造 X-Forwarded-For / Host / Proto。
+    nginx 每個請求都帶上這個專案的權杖（proxy_set_header 覆蓋使用者送來的同名標頭），沒有或不符一律 403。
+    權杖檢查後從請求中移除，應用程式看不到。"""
+    import hmac
+
+    want = token.encode()
+    key = "HTTP_" + PROXY_TOKEN_HEADER.upper().replace("-", "_")
+
+    def wrapped(environ, start_response):
+        got = environ.pop(key, "")
+        if not hmac.compare_digest(got.encode("latin-1", "replace"), want):
+            start_response("403 Forbidden", [("Content-Type", "text/plain; charset=utf-8"), ("Cache-Control", "no-store")])
+            return ["只接受經由 nginx 的連線。\n".encode()]
+        return wsgi_app(environ, start_response)
+
+    return wrapped
 
 
 CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "

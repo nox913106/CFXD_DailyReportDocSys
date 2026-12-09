@@ -1,9 +1,12 @@
 #!/bin/bash
 #
-# CFXD 日報系統：主機穩定性驗證。暫時性工具，不是系統正式功能（不列入版號）。
+# Rally_DailyReportSys：主機穩定性驗證。暫時性工具，不是系統正式功能（不列入版號）。
 #
-# 每分鐘記錄本系統的 5 個服務（dailyreport、-ocr、-ai、-maint、nginx）與主機資源，
-# 網頁 http://主機IP:19999 即時查看（只允許內網），資料保留 31 天。
+# 每分鐘記錄主機上所有服務與主機資源，網頁 http://主機IP:19999 即時查看（只允許內網），資料保留 31 天。
+#   v5 多專案主機（/etc/rallydrs/<專案>/install.conf）：每個專案的 rallydrs-web/-ocr/-ai/-maint@<專案>、nginx、postgresql；
+#     網站檢查經過 nginx：https://<專案>.drs.rallytech.com.tw/healthz（連 127.0.0.1:443，憑證不驗證）。
+#     專案每次取樣時重新偵測，新增專案不必重裝。
+#   v4 舊版主機（/opt/dailyreport）：dailyreport、-ocr、-ai、-maint、nginx；網站檢查 http://127.0.0.1:<port>/healthz。
 #
 #   安裝 / 更新：curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/stab-monitor.sh | sudo bash
 #   狀態：      curl -fsSL .../stab-monitor.sh | sudo bash -s -- status
@@ -83,7 +86,7 @@ cmd_install() {
   write_monitor
   cat >$UNIT <<EOF
 [Unit]
-Description=CFXD 日報系統主機穩定性驗證（暫時性）
+Description=Rally_DailyReportSys 主機穩定性驗證（暫時性）
 After=network.target
 
 [Service]
@@ -146,17 +149,22 @@ cmd_uninstall() {
 write_monitor() {
 cat >$LIB/monitor.py <<'PYEOF'
 #!/usr/bin/env python3
-"""CFXD 日報系統：主機穩定性驗證（暫時性工具）。
+"""Rally_DailyReportSys：主機穩定性驗證（暫時性工具）。
 
-每分鐘記錄一次本系統的服務與主機狀態，並提供一個網頁（預設 :19999，只允許內網）。
+每分鐘記錄一次主機上所有專案的服務與主機狀態，並提供一個網頁（預設 :19999，只允許內網）。
+v5 多專案主機每次取樣重新偵測 /etc/rallydrs/*/install.conf；沒有專案時視為 v4 舊版主機（/opt/dailyreport）。
 只用 Python 標準函式庫。資料：/var/lib/stab-monitor/samples.jsonl，保留 31 天。
 """
 import calendar
+import glob
+import http.client
 import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -166,18 +174,40 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-SERVICES = ["dailyreport", "dailyreport-ocr", "dailyreport-ai", "dailyreport-maint", "nginx"]
+LEGACY_SERVICES = ["dailyreport", "dailyreport-ocr", "dailyreport-ai", "dailyreport-maint", "nginx"]
 APP_PORT = int(os.environ.get("STAB_APP_PORT", "8000"))
 WEB_PORT = int(os.environ.get("STAB_WEB_PORT", "19999"))
 DATA_DIR = os.environ.get("STAB_DATA", "/var/lib/stab-monitor")
-APP_DIR = os.environ.get("STAB_APP_DIR", "/opt/dailyreport")
+RALLYDRS_ETC = os.environ.get("STAB_RALLYDRS_ETC", "/etc/rallydrs")
+APP_DIR = os.environ.get("STAB_APP_DIR") or ("/var/lib/rallydrs" if os.path.isdir("/var/lib/rallydrs") else "/opt/dailyreport")
 KEEP_DAYS = 31
 INTERVAL = 60
 FILE = os.path.join(DATA_DIR, "samples.jsonl")
 ENV = dict(os.environ, LC_ALL="C")
 
-samples = []  # [t, code, rt, {svc: [up, restarts, mem_mb, cpu_pct]}, [cpu, iow, mem, swp, load, disk]]
+samples = []  # [t, code, rt, {svc: [up, restarts, mem_mb, cpu_pct]}, [cpu, iow, mem, swp, load, disk], {網站: [code, rt]}]
 lock = threading.Lock()
+
+
+def discover():
+    """(服務清單, 網站清單)。網站 = [(名稱, 主機名稱)]；主機名稱為 None 時是 v4 的 http://127.0.0.1:APP_PORT。"""
+    projs = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(RALLYDRS_ETC, "*", "install.conf")))
+    if not projs:
+        return list(LEGACY_SERVICES), [("dailyreport", None)]
+    domain = "drs.rallytech.com.tw"
+    try:
+        with open(os.path.join(RALLYDRS_ETC, "host.conf"), encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"\s*DOMAIN=['\"]?([a-z0-9.-]+)", line)
+                if m:
+                    domain = m.group(1)
+    except OSError:
+        pass
+    svcs = [f"rallydrs-{k}@{p}" for p in projs for k in ("web", "ocr", "ai", "maint")] + ["nginx", "postgresql"]
+    return svcs, [(p, f"{p}.{domain}") for p in projs]
+
+
+SERVICES, TARGETS = discover()
 
 
 def now_local():
@@ -243,12 +273,31 @@ def service_stats(mono):
     return res
 
 
-def healthz():
+_TLS = ssl.create_default_context()
+_TLS.check_hostname = False
+_TLS.verify_mode = ssl.CERT_NONE  # 自簽憑證也要能檢查；這裡只看服務有沒有回應
+
+
+def probe(host):
+    """一個網站的 /healthz：回傳 (HTTP 狀態碼，0 = 沒有回應, 秒數)。"""
     t0 = time.monotonic()
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{APP_PORT}/healthz", timeout=5) as r:
-            r.read()
-            code = r.status
+        if host is None:
+            with urllib.request.urlopen(f"http://127.0.0.1:{APP_PORT}/healthz", timeout=5) as r:
+                r.read()
+                code = r.status
+        else:
+            # 經過 nginx：連本機 443，SNI 與 Host 用專案網址（等同 curl --resolve <主機>:443:127.0.0.1）
+            conn = http.client.HTTPSConnection(host, 443, timeout=5, context=_TLS)
+            conn._create_connection = lambda addr, timeout=None, source_address=None, **kw: \
+                socket.create_connection(("127.0.0.1", 443), timeout, source_address)
+            try:
+                conn.request("GET", "/healthz")
+                r = conn.getresponse()
+                r.read()
+                code = r.status
+            finally:
+                conn.close()
     except urllib.error.HTTPError as e:
         code = e.code
     except Exception:
@@ -257,9 +306,14 @@ def healthz():
 
 
 def sample():
+    global SERVICES, TARGETS
+    SERVICES, TARGETS = discover()  # 新增 / 移除專案不必重裝
     mono = time.monotonic()
-    code, rt = healthz()
-    return [now_local(), code, rt, service_stats(mono), host_stats()]
+    per = {name: list(probe(host)) for name, host in TARGETS}
+    codes = [v[0] for v in per.values()]
+    code = 200 if codes and all(c == 200 for c in codes) else next((c for c in codes if c != 200), 0)
+    rts = [v[1] for v in per.values() if v[1] is not None]
+    return [now_local(), code, max(rts) if rts else None, service_stats(mono), host_stats(), per]
 
 
 def load():
@@ -345,7 +399,7 @@ def journal(since):
         return _jcache["data"]
     s = fmt(since)
     errs = []
-    for line in run(["journalctl", "-u", "dailyreport*", "-p", "err", "--since", s, "-q", "-o", "json"]).splitlines()[-300:]:
+    for line in run(["journalctl", "-u", "dailyreport*", "-u", "rallydrs*", "-p", "err", "--since", s, "-q", "-o", "json"]).splitlines()[-300:]:
         try:
             j = json.loads(line)
         except ValueError:
@@ -382,6 +436,13 @@ def build(range_s):
                   "inc": incidents(ts, [x[0] == 0 for x in v])[-100:],
                   "mem_first": mem[0] if mem else None, "mem_last": mem[-1] if mem else None,
                   "mem_max": max(mem) if mem else None}
+    health = {}
+    for name, _host in TARGETS:
+        v = [r[5][name] for r in rows if len(r) > 5 and name in r[5]]
+        prt = [x[1] for x in v if x[1] is not None]
+        health[name] = {"avail": round(100 * sum(1 for x in v if x[0] == 200) / len(v), 3) if v else None,
+                        "rt_max": max(prt) if prt else None,
+                        "now": rows[-1][5].get(name, [None])[0] if len(rows[-1]) > 5 else rows[-1][1]}
     fails = incidents(ts, [not o for o in ok])
     for f in fails:
         f.append(sorted({str(r[1]) for r in rows if f[0] <= r[0] <= f[1]}))
@@ -444,12 +505,13 @@ def build(range_s):
     m.update(first=fmt(ts[0]), last=fmt(ts[-1]), n=len(rows), avail=round(100 * sum(ok) / len(ok), 3),
              fail_min=len(ok) - sum(ok), rt_avg=round(sum(rts) / len(rts), 3) if rts else None,
              rt_max=max(rts) if rts else None, step=step,
-             now=[rows[-1][1], {s: rows[-1][3].get(s, [None])[0] for s in SERVICES}, rows[-1][4]])
+             now=[rows[-1][1], {s: rows[-1][3].get(s, [None])[0] for s in SERVICES}, rows[-1][4]], health=health)
     return {"meta": m, "series": series, "svc": svc, "fails": fails[-200:], "daily": daily, "journal": journal(ts[0])}
 
 
 def meta(rows):
     return {"host": os.uname().nodename, "cores": os.cpu_count(), "services": SERVICES, "app_port": APP_PORT,
+            "targets": [[n, h or f"127.0.0.1:{APP_PORT}"] for n, h in TARGETS],
             "boot": run(["uptime", "-s"]).strip(), "started": fmt(samples[0][0]) if samples else None,
             "made": fmt(now_local()), "keep": KEEP_DAYS}
 
@@ -589,7 +651,8 @@ const fmt = (t) => { const d = new Date(t * 1000); return `${d.getUTCFullYear()}
 const num = (v, dp = 1) => v == null ? "—" : (+v).toLocaleString("zh-TW", {maximumFractionDigits: dp});
 const bad = (c, v) => c ? `<span class="bad-t">${v}</span>` : v;
 const COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5"];
-const short = (s) => s === "dailyreport" ? "web" : s.replace("dailyreport-", "");
+// rallydrs-web@cfxd → cfxd web；v4 的 dailyreport-ocr → ocr
+const short = (s) => s === "dailyreport" ? "web" : s.replace("dailyreport-", "").replace(/^rallydrs-([a-z]+)@(.+)$/, "$2 $1");
 const table = (head, rows, nc = []) => rows.length ? `<table><thead><tr>${head.map((h, i) => `<th class="${nc.includes(i) ? "n" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${nc.includes(i) ? "n" : ""}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>` : `<p class="hint">沒有</p>`;
 let range = 86400, D = null;
 try { range = +(localStorage.getItem("stab-range") ?? 86400); } catch (e) {}
@@ -616,7 +679,7 @@ function lineChart(id, get) {
     o.series.forEach((se, si) => {
       let d = "", pen = false;
       se.v.forEach((v, i) => { if (v == null || (i && t[i] - t[i - 1] > D.meta.step * 3)) pen = false; if (v == null) return; d += (pen ? "L" : "M") + x(t[i]).toFixed(1) + "," + y(v).toFixed(1); pen = true; });
-      s += `<path d="${d}" fill="none" stroke="var(${se.c})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      s += `<path d="${d}" fill="none" stroke="var(${se.c})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${se.dash ? ' stroke-dasharray="6 4"' : ""}/>`;
     });
     s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/><g class="dots"></g><rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="transparent"/></svg>`;
     el.innerHTML = s + (o.series.length > 1 ? `<div class="legend">${o.series.map((se) => `<span><i style="background:var(${se.c})"></i>${esc(se.name)}</span>`).join("")}</div>` : "");
@@ -638,7 +701,8 @@ function lineChart(id, get) {
   }
   charts.push(draw);
 }
-const svcSeries = (key) => D.meta.services.map((s, i) => ({name: short(s), v: D.series.svc[s][key], c: COLORS[i]}));
+// 服務比顏色多時（多個專案）：顏色循環，第二輪起改用虛線
+const svcSeries = (key) => D.meta.services.map((s, i) => ({name: short(s), v: D.series.svc[s][key], c: COLORS[i % COLORS.length], dash: i >= COLORS.length}));
 lineChart("c-rt", () => ({label: "網站回應時間", unit: " 秒", dp: 3, marks: D.series.bad, series: [{name: "回應時間", v: D.series.rt, c: "--s1"}]}));
 lineChart("c-smem", () => ({label: "服務記憶體", unit: " MB", dp: 0, series: svcSeries("mem")}));
 lineChart("c-scpu", () => ({label: "服務 CPU", unit: "%", series: svcSeries("cpu")}));
@@ -673,7 +737,11 @@ function render() {
     ? `<div class="verdict bad"><span class="ic" aria-hidden="true">⚠</span><div>這段期間有異常<small>${esc(prob.join("；"))}。往下看時間軸與錯誤訊息。</small></div></div>`
     : `<div class="verdict ok"><span class="ic" aria-hidden="true">✓</span><div>這段期間運作穩定<small>網站一直正常回應（可用率 ${M.avail}%），服務沒有停止或重啟，沒有記憶體不足。</small></div></div>`;
   const [code, nowUp] = M.now;
-  $("svcs").innerHTML = `<div class="sv"><b>網站 /healthz</b><span class="tag ${code === 200 ? "ok" : "bad"}">${code === 200 ? "正常回應" : code ? "回應 " + code : "沒有回應"}</span><span>可用率 ${M.avail}% · 最慢 ${num(M.rt_max, 2)} 秒</span></div>` +
+  const H = M.health || {}, tg = (M.targets || []).filter((x) => H[x[0]]);
+  const hcard = (title, c, av, rt) => `<div class="sv"><b>${esc(title)}</b><span class="tag ${c === 200 ? "ok" : "bad"}">${c === 200 ? "正常回應" : c ? "回應 " + c : "沒有回應"}</span><span>可用率 ${av ?? "—"}% · 最慢 ${num(rt, 2)} 秒</span></div>`;
+  $("svcs").innerHTML = (tg.length > 1 || (tg.length && tg[0][0] !== "dailyreport")
+    ? tg.map(([n, h]) => hcard(`${n} /healthz`, H[n].now, H[n].avail, H[n].rt_max)).join("")
+    : hcard("網站 /healthz", code, M.avail, M.rt_max)) +
     svcs.map((s) => `<div class="sv"><b>${s}</b><span class="tag ${nowUp[s] ? "ok" : "bad"}">${nowUp[s] ? "運作中" : "停止"}</span><span>重啟 ${SV[s].restarts} 次 · 記憶體 ${num(SV[s].mem_last, 0)} MB</span></div>`).join("");
   charts.forEach((f) => f());
   $("daily").innerHTML = table(["日期", "網站可用率", "最慢回應", "重啟", "停止分鐘", "CPU 平均 / 最高", "I/O 等待最高", "記憶體最高", "Swap 最高", "磁碟"],

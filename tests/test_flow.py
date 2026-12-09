@@ -8,25 +8,13 @@ import io
 import re
 from datetime import date
 
+import psycopg
 import pytest
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
-@pytest.fixture
-def app(tmp_path, monkeypatch):
-    monkeypatch.setenv("AUTH_MODE", "dev")
-    monkeypatch.setenv("FLASK_DEBUG", "1")
-    monkeypatch.setenv("SECRET_KEY", "test")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
-    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
-    monkeypatch.setenv("CHECK_MD_DIR", str(tmp_path / "check_reports"))
-    monkeypatch.setenv("DR_BACKUP_DIR", str(tmp_path / "backups"))
-    from app import create_app
-
-    app = create_app()
-    app.config["TESTING"] = True
-    return app
+# app fixture（每個測試一個獨立的 PostgreSQL 資料庫）在 conftest.py
 
 
 def token(html):
@@ -661,26 +649,212 @@ def test_create_admin_rename_from(app):
     assert res.exit_code != 0 and "不能改名" in res.output
 
 
-def test_add_missing_columns(tmp_path, monkeypatch):
-    """舊版資料庫（沒有代簽欄位）啟動時自動補欄位。"""
-    import sqlite3
+def test_alembic_head_and_upgrade_from_empty(empty_database, tmp_path, monkeypatch):
+    """v5：資料表由 Alembic 建立。空的資料庫啟動會被拒絕；flask db upgrade + flask seed 之後才能啟動，
+    而且結果與模型定義一致（沒有遺漏的遷移）。"""
+    from alembic.autogenerate import compare_metadata
+    from alembic.runtime.migration import MigrationContext
 
-    db_path = tmp_path / "old.db"
-    con = sqlite3.connect(db_path)
-    con.execute('CREATE TABLE report (id INTEGER PRIMARY KEY, report_date DATE NOT NULL UNIQUE, doc_no VARCHAR(64) NOT NULL, '
-                'contractor_doc_no VARCHAR(64) NOT NULL, revision INTEGER NOT NULL, author_id INTEGER NOT NULL, '
-                'status VARCHAR(16) NOT NULL)')
-    con.commit()
-    con.close()
+    from app import create_app, db
+    from app.dbcheck import SchemaNotCurrent, head_revision
+
+    name, url = empty_database
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("FLASK_DEBUG", "1")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
-    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "up"))
+    monkeypatch.setenv("DATABASE_URL", url)
+    with pytest.raises(SchemaNotCurrent, match="flask --app wsgi db upgrade"):
+        create_app()
+    app = create_app({"DR_SKIP_DB_CHECK": True})
+    runner = app.test_cli_runner()
+    res = runner.invoke(args=["seed"])
+    assert res.exit_code != 0 and "尚未初始化" in res.output
+    res = runner.invoke(args=["db", "upgrade"])
+    assert res.exit_code == 0, res.output
+    res = runner.invoke(args=["seed"])
+    assert res.exit_code == 0 and "檢查項目" in res.output, res.output
+    res = runner.invoke(args=["seed"])  # 可重複執行
+    assert res.exit_code == 0 and "不需要變更" in res.output, res.output
+    app = create_app()  # 已是最新版本：可以啟動
+    with app.app_context():
+        from app import sysconf
+        from app.models import ChecklistItem
+
+        assert ChecklistItem.query.count() == 685 and len(sysconf.get("install_id")) == 32
+        with db.engine.connect() as conn:
+            mc = MigrationContext.configure(conn, opts={"compare_type": True})
+            assert mc.get_current_revision() == head_revision()
+            diff = [d for d in compare_metadata(mc, db.metadata) if d[0] != "remove_table" or d[1].name != "alembic_version"]
+        assert diff == [], diff
+        # 排序與正式環境相同（C collation）
+        assert db.session.execute(db.text("SELECT datcollate FROM pg_database WHERE datname = current_database()")).scalar() == "C"
+
+
+def test_refuses_sqlite_and_bad_project(tmp_path, monkeypatch, pg_database):
     from app import create_app
 
-    create_app()
-    cols = {r[1] for r in sqlite3.connect(db_path).execute("PRAGMA table_info(report)")}
-    assert {"approver_id", "reviewed_on_behalf_of_id", "approver_name"} <= cols
+    monkeypatch.setenv("AUTH_MODE", "dev")
+    monkeypatch.setenv("FLASK_DEBUG", "1")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'old.db'}")
+    with pytest.raises(RuntimeError, match="不再支援 SQLite"):
+        create_app()
+    monkeypatch.setenv("DATABASE_URL", pg_database)
+    monkeypatch.setenv("DR_PROJECT", "CFXD")
+    with pytest.raises(RuntimeError, match="DR_PROJECT"):
+        create_app()
+    # 開發模式沒有設定專案代號時用 dev；正式環境（非開發模式）一定要設定
+    monkeypatch.delenv("DR_PROJECT")
+    app = create_app()
+    assert app.config["DR_PROJECT"] == "dev"
+    assert app.config["SQLALCHEMY_ENGINE_OPTIONS"]["connect_args"]["application_name"].startswith("rallydrs-dev-")
+    assert app.instance_path == str(tmp_path / "instance")
+    monkeypatch.delenv("FLASK_DEBUG")
+    monkeypatch.setenv("AUTH_MODE", "ldap")
+    monkeypatch.setenv("SECRET_KEY", "x" * 32)
+    with pytest.raises(RuntimeError, match="DR_PROJECT"):
+        create_app()
+    monkeypatch.setenv("DR_PROJECT", "cfxd")
+    monkeypatch.delenv("DR_INSTANCE_DIR")
+    with pytest.raises(RuntimeError, match="DR_INSTANCE_DIR"):
+        create_app()
+
+
+def test_before_flush_guard_truncates_and_strips_nul(app, caplog):
+    """PostgreSQL 不接受超過 VARCHAR(n) 的字串與 NUL 字元：寫入前截斷 / 移除並記錄警告，不會 500。"""
+    import logging
+
+    from app import db
+    from app.models import AIProvider, AuditLog, IssueRecord, Report, User
+
+    with app.app_context(), caplog.at_level(logging.WARNING, logger="app.guards"):
+        u = User(username="u" * 300, display_name="名\x00字")
+        db.session.add(u)
+        db.session.commit()
+        assert len(u.username) == 128 and u.display_name == "名字"
+        assert "user.username" in caplog.text
+        a = AuditLog(action="x" * 40, target="t", detail="a\x00b" * 3)
+        p = AIProvider(name="p", preset="ollama", kind="openai", monthly_token_quota=10 ** 12)
+        db.session.add_all([a, p])
+        db.session.commit()
+        assert a.action == "x" * 24 and a.detail == "ababab" and p.monthly_token_quota == 2 ** 31 - 1
+        # 修改既有資料也一樣
+        u.email = "e" * 1000
+        db.session.commit()
+        db.session.expire_all()
+        assert len(db.session.get(User, u.id).email) == 256
+        r = Report(report_date=__import__("datetime").date(2026, 1, 1), doc_no="D", contractor_doc_no="C",
+                   author_id=u.id)
+        db.session.add(r)
+        db.session.flush()
+        db.session.add(IssueRecord(report_id=r.id, jira="J" * 500, description="長" * 10000))
+        db.session.commit()
+        rec = IssueRecord.query.one()
+        assert len(rec.jira) == 128 and len(rec.description) == 10000  # Text 不限長度
+
+
+def test_sysconf_put_is_upsert_under_concurrency(app):
+    """sysconf.put 是 INSERT … ON CONFLICT DO UPDATE：多個程序同時第一次寫入同一個 key 也不會主鍵衝突。"""
+    import threading
+
+    from app import db, sysconf
+
+    errors, barrier = [], threading.Barrier(8)
+
+    def worker(i):
+        try:
+            with app.app_context():
+                barrier.wait()
+                sysconf.put("race_key", i)
+                db.session.commit()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    with app.app_context():
+        assert sysconf.get("race_key") in range(8)
+        # 同一個 session 已載入的設定，put 之後讀到新值
+        sysconf.put("race_key", "a")
+        assert sysconf.get("race_key") == "a"
+        sysconf.put("race_key", "b")
+        assert sysconf.get("race_key") == "b"
+        db.session.rollback()
+        assert sysconf.get("race_key") in range(8)
+
+
+def test_queue_claims_and_maint_singleton(app, caplog):
+    """PostgreSQL 佇列：OCR / AI 以 FOR UPDATE SKIP LOCKED 領取（別的程序鎖住的那一筆直接跳過）；
+    同時排入維護工作只會有一個；同一個資料庫只能有一個維護背景服務。"""
+    import datetime as dt
+    import logging
+    import threading
+
+    from sqlalchemy import text
+
+    from app import db, docno, maint, ocr
+    from app.models import MaintJob, Report, ReportImage, User
+
+    with app.app_context():
+        u = User(username="q1", display_name="Q", role="first_line")
+        db.session.add(u)
+        db.session.flush()
+        d = dt.date(2026, 7, 2)
+        r = Report(report_date=d, doc_no=docno.doc_no(d), contractor_doc_no=docno.contractor_doc_no(d), author_id=u.id)
+        db.session.add(r)
+        db.session.flush()
+        imgs = [ReportImage(report_id=r.id, kind="screenshot", filename=f"{i}.png", ocr_status="pending") for i in range(2)]
+        db.session.add_all(imgs)
+        db.session.commit()
+        first, second = imgs[0].id, imgs[1].id
+        # 另一個程序正在領取第一張（列鎖住）：這裡直接拿第二張，不會等待
+        other = db.engine.connect()
+        other.execute(text("SELECT id FROM report_image WHERE id = :i FOR UPDATE"), {"i": first})
+        got = ocr.claim_next(db, ReportImage)
+        assert got.id == second and got.ocr_status == "running"
+        other.rollback()
+        other.close()
+        assert ocr.claim_next(db, ReportImage).id == first
+        assert ocr.claim_next(db, ReportImage) is None
+
+    # 同時按很多次「立即備份」：只會排入一個工作
+    barrier, made = threading.Barrier(6), []
+
+    def enqueue():
+        with app.app_context():
+            barrier.wait()
+            made.append(maint.enqueue("backup"))
+
+    threads = [threading.Thread(target=enqueue) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(1 for j in made if j is not None) == 1
+    with app.app_context():
+        assert MaintJob.query.count() == 1
+        # 已有一個維護服務持有鎖：第二個啟動後立即結束，不處理任何工作
+        holder = db.engine.connect()
+        assert holder.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": maint.WORKER_LOCK_KEY}).scalar()
+        with caplog.at_level(logging.ERROR, logger="dailyreport.maint"):
+            maint.run_worker(app, once=True)
+        assert "另一個維護背景服務已在執行" in caplog.text
+        assert MaintJob.query.one().status == "pending"
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": maint.WORKER_LOCK_KEY})
+        holder.commit()
+        holder.close()
+        MaintJob.query.delete()
+        db.session.commit()
+        # 服務結束時一定釋放執行鎖（連線回到連線池時 PostgreSQL 不會自動釋放 session 層級的 advisory lock）
+        held = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND objid = :k")
+        for _ in range(2):
+            caplog.clear()
+            with caplog.at_level(logging.ERROR, logger="dailyreport.maint"):
+                maint.run_worker(app, once=True)
+            assert "另一個維護背景服務已在執行" not in caplog.text
+            assert db.session.execute(held, {"k": maint.WORKER_LOCK_KEY}).scalar() == 0
 
 
 def test_managers_can_submit_but_not_approve_own_submission(app):
@@ -909,10 +1083,18 @@ def test_check_report_and_ai(app, tmp_path):
         assert ai.claim_next(db) is None  # 等截圖辨識
         img.ocr_status = "error"
         db.session.commit()
+        snap_id = snap.id
 
         seen = {}
 
+        url = db.engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
+
         def fake(p, key, system, user, opts):
+            # 呼叫 AI 服務的期間不持有交易：其他人可以立即更新同一筆檢查結果（不會等到 lock_timeout）
+            assert not db.session().in_transaction()
+            with psycopg.connect(url, autocommit=True) as other:
+                other.execute("SET lock_timeout = '1s'")
+                other.execute("UPDATE check_report SET ai_error = NULL WHERE id = %s", (snap_id,))
             if p.name == "Local":
                 raise RuntimeError("connection refused")
             seen["user"] = user
@@ -1144,14 +1326,17 @@ def test_healthz_and_doctor(app):
     import json
 
     r = app.test_client().get("/healthz")
-    assert r.status_code == 200 and r.get_json() == {"status": "ok"}
+    # v5：回報專案代號，主機指令用來確認連到的是這個專案（不是別的專案的連接埠）
+    assert r.status_code == 200 and r.get_json() == {"status": "ok", "project": "test"}
     app.config["PDF_TEMPLATE_XLSX"] = "/nonexistent/checklist.xlsx"
     res = app.test_cli_runner().invoke(args=["doctor-json"])
     assert res.exit_code == 0, res.output
     items = {(x["group"], x["name"]): x for x in json.loads(res.output.strip().splitlines()[-1])}
     assert items[("設定", "SECRET_KEY")]["status"] == "fail"  # 測試用 SECRET_KEY 太短
     assert items[("PDF 輸出", "CheckList 範本")]["status"] == "fail" and "PDF 與上傳" in items[("PDF 輸出", "CheckList 範本")]["fix"]
-    assert items[("資料庫", "完整性")]["status"] == "ok"
+    # v5：SQLite 的完整性 / WAL 檢查改為 PostgreSQL 的連線與 Alembic 結構版本
+    assert items[("資料庫", "連線")]["status"] == "ok" and "PostgreSQL" in items[("資料庫", "連線")]["detail"]
+    assert items[("資料庫", "結構版本")]["status"] == "ok"
     assert all(x["status"] in ("ok", "warn", "fail") for x in items.values())
 
 
@@ -1333,7 +1518,8 @@ def test_admin_ldap_and_local_accounts(app):
 
 
 def test_admin_backup_restore_and_health(app, tmp_path):
-    """備份 / 還原由維護背景服務執行，格式與 dailyreport.sh 相同；健康檢查結果顯示在設定頁、失敗時頁首提醒。"""
+    """備份 / 還原由維護背景服務執行（v5：資料庫為 pg_dump -Fc 的 database.dump）；健康檢查結果顯示在設定頁、失敗時頁首提醒。"""
+    import json
     import os
     import subprocess
 
@@ -1364,9 +1550,20 @@ def test_admin_backup_restore_and_health(app, tmp_path):
         assert len(items) == 1 and items[0]["meta"]["trigger"] == "manual" and items[0]["meta"]["reports"] == 1
         name = items[0]["name"]
         path = backup.path_of(name)
-        # dailyreport.sh restore 用 sha256sum -c 驗證：格式必須相容
+        # 主機的 rallydrs restore 用 sha256sum -c 驗證：格式必須相容
         assert subprocess.run(["sha256sum", "-c", "--quiet", "SHA256SUMS"], cwd=path).returncode == 0
-        assert {"dailyreport.db", "files", "VERSION", "meta.json", "SHA256SUMS"} <= set(os.listdir(path))
+        assert {"database.dump", "files", "VERSION", "meta.json", "SHA256SUMS"} <= set(os.listdir(path))
+        assert "dailyreport.db" not in os.listdir(path)
+        m = items[0]["meta"]
+        from app.dbcheck import head_revision
+
+        assert m["project"] == "test" and m["install_id"] == sysconf.get("install_id") and len(m["install_id"]) == 32
+        assert m["db_format"] == "pg_dump" and m["alembic_rev"] == head_revision() and m["pg_version"].startswith("16")
+        assert items[0]["db_name"] == "database.dump" and not items[0]["legacy"]
+        with open(os.path.join(path, "database.dump"), "rb") as fh:
+            assert fh.read(5) == b"PGDMP"
+        # 備份位置記錄為本專案的
+        assert json.load(open(os.path.join(sysconf.backup_dir(), ".rallydrs-project")))["project"] == "test"
         assert os.path.isfile(os.path.join(path, "files", "fonts", "a.ttf"))
         assert not os.path.exists(os.path.join(path, "files", "pdf_cache"))
         assert "./files/fonts/a.ttf" in open(os.path.join(path, "SHA256SUMS")).read()
@@ -1375,11 +1572,15 @@ def test_admin_backup_restore_and_health(app, tmp_path):
     assert name in html and "資料庫" in html
     # 下載備份要本人帳密（GET 不能下載）
     ok = {"auth_username": "sysadmin", "auth_password": "a-very-long-pass"}
-    assert b.c.get(f"/admin/settings/backup/{name}/dailyreport.db").status_code == 405
-    assert "帳號或密碼錯誤，未下載備份" in b.post(f"/admin/settings/backup/{name}/dailyreport.db",
+    assert f"/admin/settings/backup/{name}/database.dump" in html and f"{name}/dailyreport.db" not in html
+    assert b.c.get(f"/admin/settings/backup/{name}/database.dump").status_code == 405
+    assert "帳號或密碼錯誤，未下載備份" in b.post(f"/admin/settings/backup/{name}/database.dump",
                                          {"auth_username": "sysadmin", "auth_password": "wrong"})
-    r = b.c.post(f"/admin/settings/backup/{name}/dailyreport.db", data=dict(ok, csrf_token=b.tok))
-    assert r.status_code == 200 and r.data[:15] == b"SQLite format 3"
+    r = b.c.post(f"/admin/settings/backup/{name}/database.dump", data=dict(ok, csrf_token=b.tok))
+    assert r.status_code == 200 and r.data[:5] == b"PGDMP"
+    assert f"rallydrs-test-{name}-database.dump" in r.headers["Content-Disposition"]
+    # v5 備份沒有 dailyreport.db
+    assert b.c.post(f"/admin/settings/backup/{name}/dailyreport.db", data=dict(ok, csrf_token=b.tok)).status_code == 404
     import io
     import tarfile
 
@@ -1393,7 +1594,7 @@ def test_admin_backup_restore_and_health(app, tmp_path):
         from app.models import AuditLog
 
         assert AuditLog.query.filter_by(action="backup_dl_auth_fail").count() == 1
-        assert AuditLog.query.filter(AuditLog.detail.like("下載 dailyreport.db（AD 身分確認通過%")).count() == 1
+        assert AuditLog.query.filter(AuditLog.detail.like("下載 database.dump（AD 身分確認通過%")).count() == 1
 
     # 備份之後的變更，還原後消失；還原前會自動備份
     b.post(f"/reports/{rid}/delete", {"reason": "x"})
@@ -1446,14 +1647,14 @@ def test_admin_backup_restore_and_health(app, tmp_path):
     assert r.status_code == 200 and r.mimetype == "application/zip"
     with zipfile.ZipFile(io.BytesIO(r.data)) as z:
         zn = set(z.namelist())
-        assert {f"{name}/dailyreport.db", f"{name}/instance.tar.gz", f"{pre_name}/dailyreport.db",
+        assert {f"{name}/database.dump", f"{name}/instance.tar.gz", f"{pre_name}/database.dump",
                 f"{pre_name}/instance.tar.gz"} <= zn
-        assert z.read(f"{name}/dailyreport.db")[:15] == b"SQLite format 3"
+        assert z.read(f"{name}/database.dump")[:5] == b"PGDMP"
         with tarfile.open(fileobj=io.BytesIO(z.read(f"{name}/instance.tar.gz"))) as t:
             assert "instance/fonts/a.ttf" in t.getnames()
     r = b.c.post("/admin/settings/backup-bulk/download", data=dict(ok, csrf_token=b.tok, what="db", **two))
     with zipfile.ZipFile(io.BytesIO(r.data)) as z:
-        assert sorted(z.namelist()) == sorted([f"{name}/dailyreport.db", f"{pre_name}/dailyreport.db"])
+        assert sorted(z.namelist()) == sorted([f"{name}/database.dump", f"{pre_name}/database.dump"])
     with app.app_context():
         assert AuditLog.query.filter(AuditLog.detail.like("批次下載%")).count() == 4
     html = b.get("/admin/settings/backup")
@@ -1470,7 +1671,7 @@ def test_admin_backup_restore_and_health(app, tmp_path):
 
     # 損壞的備份不能還原
     with app.app_context():
-        with open(os.path.join(backup.path_of(name), "dailyreport.db"), "ab") as fh:
+        with open(os.path.join(backup.path_of(name), "database.dump"), "ab") as fh:
             fh.write(b"x")
     assert "檢查碼不符" in b.post(f"/admin/settings/backup/{name}/restore", ok)
 
@@ -1497,18 +1698,12 @@ def test_admin_backup_restore_and_health(app, tmp_path):
     assert "已儲存健康檢查設定" in b.post("/admin/settings/health/config", {"health_enabled": "1", "health_interval_hours": "12"})
 
 
-def test_admin_pdf_upload_and_tls(app, tmp_path):
-    """範本與字型從設定頁上傳（會檢查內容）；上傳上限可調；HTTPS 憑證檢查配對後交給主機套用。"""
-    import datetime as dt
+def test_admin_pdf_upload(app, tmp_path):
+    """範本與字型從設定頁上傳（會檢查內容）；上傳上限可調。"""
     import io
-    import json
     import os
 
     import openpyxl
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import NameOID
 
     app.instance_path = str(tmp_path / "instance")
     app.config["PDF_TEMPLATE_XLSX"] = str(tmp_path / "instance" / "templates" / "checklist.xlsx")
@@ -1558,32 +1753,7 @@ def test_admin_pdf_upload_and_tls(app, tmp_path):
     assert r.status_code == 413
     b.post("/admin/settings/pdf/upload", {"max_upload_mb": "20"})
 
-    # HTTPS 憑證
-    def make(cn, days=365):
-        key = ec.generate_private_key(ec.SECP256R1())
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
-        now = dt.datetime.now(dt.timezone.utc)
-        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-                .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(days=1))
-                .not_valid_after(now + dt.timedelta(days=days))
-                .add_extension(x509.SubjectAlternativeName([x509.DNSName(cn)]), critical=False).sign(key, hashes.SHA256()))
-        return (cert.public_bytes(serialization.Encoding.PEM),
-                key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-
-    c1, k1 = make("report.corp.local")
-    c2, k2 = make("other")
-    assert "不配對" in b.post("/admin/settings/tls/upload", {"cert_pem": c1.decode(), "key_pem": k2.decode()})
-    assert "不是 PEM" in b.post("/admin/settings/tls/upload", {"cert_pem": "x", "key_pem": k1.decode()})
-    html = b.post("/admin/settings/tls/upload", {"cert_pem": c1.decode(), "key_pem": k1.decode()})
-    assert "憑證檢查通過（report.corp.local" in html and "正在套用" in html
-    d = os.path.join(app.instance_path, "tls_request")
-    assert json.load(open(os.path.join(d, "request.json")))["action"] == "custom"
-    assert oct(os.stat(os.path.join(d, "key.pem")).st_mode & 0o777) == "0o600"
-    # 主機的 apply-tls 完成後寫回 result.json
-    os.remove(os.path.join(d, "request.json"))
-    with open(os.path.join(d, "result.json"), "w") as fh:
-        json.dump({"ok": True, "at": "2026-11-03 10:00", "message": "已套用 report.corp.local"}, fh)
-    assert "已套用 report.corp.local" in b.get("/admin/settings/tls")
+    # HTTPS 憑證：v5 起是主機層設定（rallydrs host-tls），專案的設定頁只能檢視，見 test_tls_tab_is_read_only
 
 
 def test_doc_no_override(app):
@@ -2852,7 +3022,8 @@ def test_checklist_flags_and_warroom_states(app):
 def test_not_launched_from_excel_note(app):
     """Excel 沒有「未上線」勾選欄：備註寫 Not officially launched 就是未上線（匯入時設定）；
     舊版匯入的資料啟動時補一次，只補從來沒設定過的，有人存過的勾選不動。"""
-    from app import _backfill_not_launched, db, sysconf
+    from app import db, sysconf
+    from app.seed import backfill_not_launched as _backfill_not_launched
     from app.models import ChecklistItem, ChecklistResult, Report, note_says_not_launched
 
     for t in ("Not officially launched", "Down, Not officially launched", "not  official launched", "NOT OFFICIALLY LAUNCH"):
@@ -3086,7 +3257,7 @@ def test_full_and_incremental_backups(app, tmp_path):
 
 
 def test_upgrade_button(app, tmp_path, monkeypatch):
-    """版本紀錄頁的「升級到最新版」：只寫要求檔（由主機 root 的 dailyreport-upgrade 執行），顯示新版內容與進度；
+    """版本紀錄頁的「升級到最新版」：只寫要求檔（由主機 root 的 rallydrs-upgrade@<專案> 執行），顯示新版內容與進度；
     主機還沒有升級服務時改顯示主機指令；升級中不能重複按；記錄在稽核。"""
     import json
     import os
@@ -3102,7 +3273,9 @@ def test_upgrade_button(app, tmp_path, monkeypatch):
 
     monkeypatch.setattr(upgrade, "available", lambda: False)
     html = b.get("/admin/settings/versions")
-    assert "v99.0.0" in html and "新架構" in html and "bootstrap.sh" in html and "升級到最新版</button>" not in html
+    # v5：主機指令是 rallydrs --project <專案> upgrade（只升級這個專案）
+    assert "v99.0.0" in html and "新架構" in html and "升級到最新版</button>" not in html
+    assert "sudo rallydrs --project test upgrade" in html and "bootstrap.sh" not in html
     assert "尚未安裝升級服務" in b.post("/admin/settings/upgrade")
 
     monkeypatch.setattr(upgrade, "available", lambda: True)

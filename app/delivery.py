@@ -1,4 +1,4 @@
-"""結案與發送流程（維護背景服務 dailyreport-maint 執行）。
+"""結案與發送流程（維護背景服務 rallydrs-maint@<專案> 執行）。
 
 結案（二線以上）→ 鎖檔 1 分鐘（檔案管理員可在這段時間取消結案）→
   1. 產生正式 PDF（只產生一次，存檔並計算 MD5 / SHA-256，之後下載、上傳都用這個檔案）
@@ -83,7 +83,13 @@ def retry(report, user):
 
 STALE_MINUTES = 30  # 單一步驟執行超過這個時間視為中斷（正常產生 PDF 約 20–60 秒）
 INTERRUPTED = ("背景服務在執行這一步時中斷（最常見是記憶體不足被系統終止，或服務重新啟動），沒有完成。"
-               "請確認主機記憶體與 sudo journalctl -u dailyreport-maint，再按「重試」。")
+               "請確認主機記憶體與 sudo journalctl -u {unit}，再按「重試」。")
+
+
+def _interrupted():
+    from .naming import unit
+
+    return INTERRUPTED.format(unit=unit("maint"))
 
 
 def recover_interrupted(now=None, all_running=False):
@@ -102,11 +108,11 @@ def recover_interrupted(now=None, all_running=False):
         if not all_running and started and now - started < timedelta(minutes=STALE_MINUTES):
             continue
         key = key or next((k for k, _ in DELIVERY_STEPS if steps[k]["status"] not in ("done", "skipped")), "pdf")
-        d.set_step(key, "error", INTERRUPTED)
+        d.set_step(key, "error", _interrupted())
         d.state = "error"
         db.session.commit()
         log.warning("發送流程中斷（%s，%s），已改為中止，可以重試", d.report.doc_no, dict(DELIVERY_STEPS)[key])
-        _notify(d, "delivery_failed", step=dict(DELIVERY_STEPS)[key], error=INTERRUPTED)
+        _notify(d, "delivery_failed", step=dict(DELIVERY_STEPS)[key], error=_interrupted())
         n += 1
     return n
 

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ report.doc_no }} 原始圖檔 - CFXD{% endblock %}
+{% block title %}{{ report.doc_no }} 原始圖檔 - {{ SITE_TITLE }}{% endblock %}
 {% block content %}
 <div class="report-head">
   <div><a href="{{ back }}">← 返回</a> <span class="badge {{ report.status }}">{{ report.status_label }}</span></div>

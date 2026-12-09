@@ -1,0 +1,33 @@
+[Unit]
+Description=Rally_DailyReportSys %i web (gunicorn)
+PartOf=rallydrs@%i.target
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=rallydrs_%i
+Group=rallydrs_%i
+WorkingDirectory=/opt/rallydrs/%i
+EnvironmentFile=/etc/rallydrs/%i/app.env
+Environment=DR_PROJECT=%i DR_ROLE=web
+# 連接埠與 worker 數由安裝腳本寫在 app.env（DR_PORT、DR_WEB_WORKERS）。
+# PDF 產生約需 20 秒（全系統一次一份，其他人排隊），逾時放寬到 180 秒；worker 處理 300 個請求後換新，釋放累積的記憶體
+ExecStart=/opt/rallydrs/%i/.venv/bin/gunicorn --workers ${DR_WEB_WORKERS} --timeout 180 --max-requests 300 --max-requests-jitter 60 --bind 127.0.0.1:${DR_PORT} wsgi:app
+Restart=on-failure
+RestartSec=5
+Nice=0
+# 記憶體 / CPU 上限：預設值在這裡，各專案在 /etc/rallydrs/<專案>/install.conf 調整（重跑 install 寫入 drop-in）
+MemoryMax=1G
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=rallydrs@%i.target

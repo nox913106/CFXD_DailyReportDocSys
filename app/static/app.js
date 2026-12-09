@@ -689,7 +689,7 @@
       var run = st.items.filter(function (i) { return i.state === "running"; })[0];
       pdfBox.querySelector("[data-pdf-current]").textContent = run
         ? "正在產生：" + run.date + "（" + run.doc_no + "）" + (run.elapsed != null ? "，已 " + run.elapsed + " 秒" : "")
-        : (pending ? "等待維護服務處理…（若一直沒有開始，請確認 dailyreport-maint 服務正在執行）" : "");
+        : (pending ? "等待維護服務處理…（若一直沒有開始，請確認這個專案的維護背景服務 rallydrs-maint 正在執行）" : "");
       var ul = pdfBox.querySelector("[data-pdf-errors]"); ul.innerHTML = "";
       st.items.filter(function (i) { return i.state === "error"; }).forEach(function (i) {
         var li = document.createElement("li"), a = document.createElement("a");

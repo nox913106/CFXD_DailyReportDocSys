@@ -133,12 +133,10 @@ def get_setting(key):
 
 
 def set_setting(key, value, user=None):
-    from .models import AppSetting
+    """與 sysconf.put 相同的 upsert（兩位管理員同時儲存、或重複送出都不會主鍵衝突）。"""
+    from . import sysconf
 
-    row = db.session.get(AppSetting, key) or AppSetting(key=key)
-    row.value = json.dumps(value, ensure_ascii=False)
-    row.updated_by_id = user.id if user else None
-    db.session.add(row)
+    sysconf.put(key, value, user)
 
 
 def settings():
@@ -151,6 +149,9 @@ def settings():
 def _fernet():
     from cryptography.fernet import Fernet
 
+    # 警告：絕對不要更改 "cfxd-ai-key:" 這個字串（即使系統已改名 Rally_DailyReportSys、或是其他專案）。
+    # 它和 SECRET_KEY 一起導出加密金鑰，改了之後資料庫裡已加密的 AI 金鑰、Graph 用戶端密碼、Teams 網址全部無法解密。
+    # 各專案的 SECRET_KEY 不同，所以即使這個字串相同，專案之間也解不開彼此的密鑰。
     key = hashlib.sha256(("cfxd-ai-key:" + current_app.config["SECRET_KEY"]).encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
@@ -365,6 +366,19 @@ CALLERS = {"openai": call_openai, "azure_openai": call_azure, "anthropic": call_
            "bedrock": call_bedrock}
 
 
+def end_transaction():
+    """讀取完成後結束目前的交易（commit）：接下來連線到 AI 服務（最久 ai_timeout 秒）的期間不持有任何列鎖、
+    不會閒置在交易中（擋住還原、結構升級等 DDL，或讓其他人更新同一筆資料等到 lock_timeout）。
+    已載入的物件不過期，呼叫服務時讀取它們的欄位不會再開新的交易。"""
+    sess = db.session()
+    old = sess.expire_on_commit
+    sess.expire_on_commit = False
+    try:
+        sess.commit()
+    finally:
+        sess.expire_on_commit = old
+
+
 def call(provider, system, user, opts=None, purpose="suggest", check_report_id=None, caller=None):
     """呼叫一個服務並記錄用量；失敗時記錄後拋出 RuntimeError。"""
     import re
@@ -381,7 +395,9 @@ def call(provider, system, user, opts=None, purpose="suggest", check_report_id=N
         key = decrypt_key(provider)
         if key is None:
             raise RuntimeError("金鑰無法解密，請重新輸入")
-        reply = (caller or CALLERS[provider.kind])(provider, key, system, user, opts)
+        fn = caller or CALLERS[provider.kind]
+        end_transaction()
+        reply = fn(provider, key, system, user, opts)
         reply.text = re.sub(r"<think>.*?</think>", "", reply.text or "", flags=re.S).strip()  # 推理模型的思考過程
         if not reply.text:
             raise RuntimeError("服務沒有回傳內容")

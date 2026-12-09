@@ -1,0 +1,32 @@
+[Unit]
+Description=Rally_DailyReportSys %i screenshot date OCR worker
+PartOf=rallydrs@%i.target
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=rallydrs_%i
+Group=rallydrs_%i
+WorkingDirectory=/opt/rallydrs/%i
+EnvironmentFile=/etc/rallydrs/%i/app.env
+Environment=DR_PROJECT=%i DR_ROLE=ocr
+# 單一程序依序辨識排隊中的截圖（OCR 引擎約 1 GB 記憶體，不放在網頁 worker 裡）
+ExecStart=/opt/rallydrs/%i/.venv/bin/flask --app wsgi ocr-worker
+Restart=always
+RestartSec=10
+Nice=10
+# 記憶體 / CPU 上限：預設值在這裡，各專案在 /etc/rallydrs/<專案>/install.conf 調整（重跑 install 寫入 drop-in）
+MemoryMax=1536M
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=rallydrs@%i.target

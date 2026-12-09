@@ -14,7 +14,7 @@ from flask import current_app
 
 from . import db
 
-DEFAULT_BACKUP_DIR = "/var/backups/dailyreport"
+DEFAULT_BACKUP_DIR = "/var/backups/rallydrs/{project}"  # 每個專案自己的備份位置（見 default_backup_dir）
 UPLOAD_CEILING_MB = 200  # nginx client_max_body_size；設定頁的上傳上限不能超過
 
 DEFAULTS = {
@@ -44,7 +44,7 @@ DEFAULTS = {
     "backup_enabled": True,
     "backup_time": "02:30",
     "backup_keep": 14,
-    "backup_dir": "",  # 空白 = DEFAULT_BACKUP_DIR
+    "backup_dir": "",  # 空白 = default_backup_dir()
     "backup_include_env": True,
     # 完整備份：頻率 daily / weekly / monthly，時間是 backup_time，保留 backup_keep 份
     "backup_full_freq": "daily",
@@ -158,12 +158,21 @@ def source(key):
 
 
 def put(key, value, user=None):
+    """寫入一項設定：INSERT … ON CONFLICT DO UPDATE（多個程序同時寫同一個 key 也不會主鍵衝突）。
+    與其他變更在同一個交易中，由呼叫端 commit。"""
+    from datetime import datetime
+
+    from sqlalchemy.dialects.postgresql import insert
+
     from .models import AppSetting
 
-    row = _row(key) or AppSetting(key=key)
-    row.value = json.dumps(value, ensure_ascii=False)
-    row.updated_by_id = user.id if user else None
-    db.session.add(row)
+    data = {"value": json.dumps(value, ensure_ascii=False), "updated_by_id": user.id if user else None,
+            "updated_at": datetime.now()}
+    stmt = insert(AppSetting).values(key=key, **data)
+    db.session.execute(stmt.on_conflict_do_update(index_elements=[AppSetting.key], set_=data))
+    row = db.session.identity_map.get(db.session.identity_key(AppSetting, key))
+    if row is not None:  # 同一個 session 已載入的物件跟著更新，之後的 get() 讀到新值
+        db.session.expire(row)
 
 
 def many(keys):
@@ -207,8 +216,14 @@ def ldap_configured(c=None):
                 and "example" not in c["ldap_url"] and "example" not in c["ad_domain"])
 
 
+def default_backup_dir():
+    """沒有在設定頁指定時的備份位置：DR_BACKUP_DIR，否則 /var/backups/rallydrs/<專案代號>。"""
+    return current_app.config.get("BACKUP_DIR") or DEFAULT_BACKUP_DIR.format(
+        project=current_app.config.get("DR_PROJECT") or "dev")
+
+
 def backup_dir():
-    return get("backup_dir") or current_app.config.get("BACKUP_DIR") or DEFAULT_BACKUP_DIR
+    return get("backup_dir") or default_backup_dir()
 
 
 def max_upload_bytes():

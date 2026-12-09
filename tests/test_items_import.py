@@ -14,7 +14,7 @@ from html import unescape
 
 import openpyxl
 
-from test_flow import Browser, app, report_id_from, set_role  # noqa: F401  app 是 fixture
+from test_flow import Browser, report_id_from, set_role  # app fixture 在 conftest.py
 
 from app.checklist_template import CHECK_COLS
 

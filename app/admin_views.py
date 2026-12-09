@@ -1,4 +1,4 @@
-"""系統設定的其他分頁：系統狀態與健康檢查、AD 驗證、本機緊急帳號、備份還原、PDF 與上傳、HTTPS 憑證。
+"""系統設定的其他分頁：系統狀態與健康檢查、AD 驗證、本機緊急帳號、備份還原、PDF 與上傳、HTTPS 憑證（唯讀）。
 
 權限檢查在 settings_views 的 before_request（只有系統管理員）。所有變更寫入稽核紀錄。
 """
@@ -343,6 +343,7 @@ def backup():
     busy = any(j.status in ("pending", "running") for j in jobs)
     root = sysconf.backup_dir()
     return render_template("admin_backup.html", tab="backup", items=bk.list_backups(), jobs=jobs, busy=busy,
+                           skipped=bk.skipped_backups(), project=current_app.config.get("DR_PROJECT"),
                            root=root, dir_error=bk.check_dir(root), next_run=maint.next_backup(),
                            next_incr=maint.next_incr(), incr_mode=maint.incr_mode(), incr_hours=maint.incr_hours(),
                            hours_choices=INCR_HOURS, weekdays=maint.WEEKDAYS, schedule=maint.schedule_text(),
@@ -350,7 +351,7 @@ def backup():
                            b=sysconf.many(("backup_enabled", "backup_time", "backup_keep", "backup_dir",
                                            "backup_full_freq", "backup_full_weekday", "backup_full_monthday",
                                            "backup_incr_time", "backup_incr_keep", "backup_include_env")),
-                           default_dir=current_app.config.get("BACKUP_DIR") or sysconf.DEFAULT_BACKUP_DIR,
+                           default_dir=sysconf.default_backup_dir(),
                            **_job_ctx())
 
 
@@ -533,13 +534,14 @@ def backup_download(name, fname):
     how = _confirmed("下載備份", "backup_dl_auth_fail")
     if how is None:
         return redirect(url_for("settings.backup"))
-    if fname == "dailyreport.db":
+    prefix = f"rallydrs-{current_app.config.get('DR_PROJECT')}-{name}"
+    if fname in (bk.DUMP, bk.LEGACY_DB):  # 資料庫：v5 是 database.dump（pg_dump），v4 舊備份是 dailyreport.db
         path = os.path.join(folder, fname)
         if not os.path.isfile(path):
             abort(404)
         _audit("backup", name, f"下載 {fname}{how}")
         db.session.commit()
-        return send_file(path, as_attachment=True, download_name=f"dailyreport-{name}-{fname}")
+        return send_file(path, as_attachment=True, download_name=f"{prefix}-{fname}", mimetype="application/octet-stream")
     with tempfile.TemporaryDirectory() as work:
         path = _files_targz(folder, work)
         if path is None:
@@ -550,12 +552,13 @@ def backup_download(name, fname):
     tmp.seek(0)
     _audit("backup", name, f"下載 {fname}{how}")
     db.session.commit()
-    return send_file(tmp, as_attachment=True, download_name=f"dailyreport-{name}-{fname}", mimetype="application/gzip")
+    return send_file(tmp, as_attachment=True, download_name=f"{prefix}-{fname}", mimetype="application/gzip")
 
 
 @bp.route("/backup-bulk/download", methods=["POST"])
 def backup_bulk_download():
-    """複選下載：一個 ZIP，每份備份一個資料夾（dailyreport.db；選「資料庫與檔案」時另含 instance.tar.gz）。"""
+    """複選下載：一個 ZIP，每份備份一個資料夾（database.dump，v4 舊備份為 dailyreport.db；
+    選「資料庫與檔案」時另含 instance.tar.gz）。"""
     import tempfile
     import zipfile
 
@@ -573,10 +576,12 @@ def backup_bulk_download():
         for n in names:
             folder = bk.path_of(n)
             got = []
-            dbf = os.path.join(folder, "dailyreport.db")
+            dbn = bk.db_name(folder)
+            dbf = os.path.join(folder, dbn)
             if os.path.isfile(dbf):
-                zf.write(dbf, f"{n}/dailyreport.db", compress_type=zipfile.ZIP_DEFLATED)
-                got.append("dailyreport.db")
+                # pg_dump -Fc 已壓縮，不再壓一次；SQLite 舊備份壓縮
+                zf.write(dbf, f"{n}/{dbn}", compress_type=zipfile.ZIP_STORED if dbn == bk.DUMP else zipfile.ZIP_DEFLATED)
+                got.append(dbn)
             if with_files:
                 tgz = _files_targz(folder, work)
                 if tgz:
@@ -588,7 +593,8 @@ def backup_bulk_download():
     tmp.seek(0)
     db.session.commit()
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    return send_file(tmp, as_attachment=True, download_name=f"dailyreport-backups-{stamp}.zip", mimetype="application/zip")
+    return send_file(tmp, as_attachment=True, download_name=f"rallydrs-{current_app.config.get('DR_PROJECT')}-backups-{stamp}.zip",
+                     mimetype="application/zip")
 
 
 # ---------------------------------------------------------------- PDF 與上傳
@@ -735,36 +741,8 @@ def pdf_upload_limit():
 
 @bp.route("/tls", methods=["GET"])
 def tls():
-    return render_template("admin_tls.html", tab="tls", cert=tlsmod.current_cert(), st=tlsmod.state())
-
-
-@bp.route("/tls/upload", methods=["POST"])
-def tls_upload():
-    cf, kf = request.files.get("cert"), request.files.get("key")
-    cert = (cf.read(512 * 1024) if cf and cf.filename else b"") or request.form.get("cert_pem", "").encode()
-    key = (kf.read(64 * 1024) if kf and kf.filename else b"") or request.form.get("key_pem", "").encode()
-    if not cert.strip() or not key.strip():
-        flash("請提供憑證與私鑰。", "error")
-        return redirect(url_for("settings.tls"))
-    info, err = tlsmod.validate(cert, key)
-    if err:
-        flash(err, "error")
-        return redirect(url_for("settings.tls"))
-    tlsmod.submit(cert, key, current_user)
-    _audit("sys_settings", "HTTPS 憑證", f"上傳 {info['subject']}（到期 {info['not_after']:%Y-%m-%d}，簽發者 {info['issuer']}）")
-    db.session.commit()
-    flash(f"憑證檢查通過（{info['subject']}，到期 {info['not_after']:%Y-%m-%d}），正在套用到 nginx，約 10 秒後重新整理。",
-          "success")
-    return redirect(url_for("settings.tls"))
-
-
-@bp.route("/tls/self-signed", methods=["POST"])
-def tls_self_signed():
-    tlsmod.submit(None, None, current_user)
-    _audit("sys_settings", "HTTPS 憑證", "改回自簽憑證")
-    db.session.commit()
-    flash("正在改回自簽憑證，約 10 秒後重新整理。", "success")
-    return redirect(url_for("settings.tls"))
+    """唯讀：顯示這個專案網址實際使用的憑證。憑證是主機層設定（所有專案共用），只能在主機以 rallydrs host-tls 更換。"""
+    return render_template("admin_tls.html", tab="tls", **tlsmod.page_context())
 
 
 # ---------------------------------------------------------------- 給帳號管理頁用
@@ -1003,7 +981,10 @@ def delivery_test_teams():
     title, text = teams.render(ev, teams.sample(c), c[teams.key(ev, "title")], c[teams.key(ev, "text")])
     mentions = teams.mention_list() if c["teams_mention"] and ev == "reminder" else []
     try:
-        teams.post(url, teams.card("[測試] " + title, text, "https://report.corp.local/reports/1", mentions))
+        from .naming import site_title
+
+        teams.post(url, teams.card("[測試] " + title, text, "https://report.corp.local/reports/1", mentions,
+                                   footer=site_title()))
         steps = [(True, "Teams 測試訊息", f"已傳送「{title}」" + (f"，@ {len(mentions)} 位二線管理員" if mentions else ""))]
     except teams.TeamsError as e:
         steps = [(False, "Teams 測試訊息", str(e))]

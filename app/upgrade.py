@@ -1,10 +1,11 @@
 """系統設定頁「升級到最新版」按鈕。
 
-網頁服務沒有 root 權限，不能自己升級。按下按鈕只會在 instance/upgrade_request/ 寫一個要求檔；
-主機上以 root 執行的 dailyreport-upgrade.path 看到要求檔，就執行與主機指令
-`bootstrap.sh upgrade` 相同的升級（升級前備份 → 更新程式 → 相依套件 → 重新啟動服務 → 健康檢查）。
-要求檔的內容不會被採用（只看有沒有），升級來源固定是安裝時設定的 GitHub 分支。
-進度與記錄由 root 寫在網頁服務不能寫入的資料夾（預設 /var/lib/dailyreport-upgrade），網頁只讀取。
+網頁服務沒有 root 權限，不能自己升級。按下按鈕只會在 <資料目錄>/upgrade_request/request.json 寫一個要求檔；
+主機上以 root 執行的 rallydrs-upgrade@<專案>.path 看到要求檔，就執行與主機指令
+`rallydrs --project <專案> upgrade` 相同的升級（升級前備份 → 更新程式 → 相依套件 → 資料庫結構升級 → 重新啟動服務 → 健康檢查），
+只動這個專案。要求檔的內容不會被採用（只看有沒有），升級來源固定是安裝時設定的 GitHub 分支。
+進度與記錄（status.json、upgrade.log）由 root 寫在網頁服務不能寫入的資料夾 UPGRADE_STATE_DIR
+（安裝時設定為 /var/lib/rallydrs/<專案>/upgrade），網頁只讀取。
 """
 
 import json
@@ -17,14 +18,20 @@ from datetime import datetime
 
 from flask import current_app
 
-CHANGELOG_URL = "https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/CHANGELOG.md"
-UPGRADE_CMD = ("curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh"
-               " | sudo bash -s -- upgrade")
+from . import naming
+
+CHANGELOG_URL = f"{naming.GITHUB_RAW}/CHANGELOG.md"
 _cache = {}
 
 
+def upgrade_cmd():
+    """主機上升級這個專案的指令（還沒有升級觸發器時顯示給系統管理員）。"""
+    return naming.host_cmd("upgrade")
+
+
 def state_dir():
-    return current_app.config.get("UPGRADE_STATE_DIR") or os.environ.get("UPGRADE_STATE_DIR") or "/var/lib/dailyreport-upgrade"
+    return (current_app.config.get("UPGRADE_STATE_DIR") or os.environ.get("UPGRADE_STATE_DIR")
+            or f"/var/lib/{naming.HOST_SLUG}/{naming.project()}/upgrade")
 
 
 def request_path():
@@ -32,9 +39,9 @@ def request_path():
 
 
 def available():
-    """主機有沒有裝好升級觸發器（v4.43.0 以後的版本用主機指令升級一次才會有）。"""
+    """主機有沒有裝好這個專案的升級觸發器（rallydrs-upgrade@<專案>.path，rallydrs install 時安裝）。"""
     try:
-        r = subprocess.run(["systemctl", "is-active", "dailyreport-upgrade.path"], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["systemctl", "is-active", naming.unit("upgrade")], capture_output=True, text=True, timeout=5)
         return r.stdout.strip() == "active"
     except (OSError, subprocess.TimeoutExpired):
         return False

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ report.doc_no }} - CFXD{% endblock %}
+{% block title %}{{ report.doc_no }} - {{ SITE_TITLE }}{% endblock %}
 {% block head %}{% if report.delivery and report.delivery.state in ('scheduled', 'queued', 'running') %}<meta http-equiv="refresh" content="10">{% endif %}{% endblock %}
 
 

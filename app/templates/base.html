@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
-  <title>{% block title %}CFXD 日報系統{% endblock %}</title>
+  <title>{% block title %}{{ SITE_TITLE }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
   {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% block topbar %}<header class="topbar">
-    <a class="brand" href="{{ url_for('views.warroom') if current_user.is_authenticated and current_user.role != 'guest' else url_for('auth.login') }}">CFXD SLA 日報系統</a>
+    <a class="brand" href="{{ url_for('views.warroom') if current_user.is_authenticated and current_user.role != 'guest' else url_for('auth.login') }}">{{ SYSTEM_NAME }}{% if PROJECT_NAME %} <span class="brand-project">· {{ PROJECT_NAME }}</span>{% endif %}</a>
     {% if current_user.is_authenticated %}
     {% set nav = [] %}
     {% if current_user.role not in ('guest', 'viewer') %}{% set _ = nav.append((url_for('views.index'), '日報清單')) %}{% endif %}
@@ -52,7 +52,7 @@
     {% block content %}{% endblock %}
   </main>
   <footer class="site-footer no-print">
-    CFXD SLA 日報系統 · <span title="{{ 'commit ' ~ APP_COMMIT if APP_COMMIT else '' }}">{{ APP_VERSION }}</span> · © {{ COPYRIGHT_YEAR }} RallyTech 版權所有
+    {{ SITE_TITLE }} · <span title="{{ 'commit ' ~ APP_COMMIT if APP_COMMIT else '' }}">{{ APP_VERSION }}</span> · © {{ COPYRIGHT_YEAR }} RallyTech 版權所有
   </footer>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>

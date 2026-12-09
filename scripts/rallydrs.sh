@@ -1,0 +1,2257 @@
+#!/usr/bin/env bash
+#
+# Rally_DailyReportSys 主機管理指令（安裝在 /usr/local/sbin/rallydrs）。
+# 一台主機可以放多個專案，每個專案是完全獨立的系統（自己的帳號、資料庫、資料夾、服務、網址）：
+#   https://drs.rallytech.com.tw            入口頁（不含任何專案資料）
+#   https://<專案>.drs.rallytech.com.tw      專案（例如 cfxd、te）
+#
+# 主機層（影響所有專案，只能由主機管理員以 root 執行）：
+#   rallydrs host-setup [--ntp <伺服器,…>|none] [--domain <網域>]   系統套件、PostgreSQL、nginx 入口頁、時間同步
+#   rallydrs host-tls --cert <檔案> --key <檔案>                    套用公司 CA 簽發的憑證（*.drs.rallytech.com.tw）
+#   rallydrs host-tls --self-signed                                 改回自簽憑證
+#   rallydrs list                                                   列出這台主機上的專案
+#   rallydrs doctor                                                 檢查主機與所有專案
+#
+# 專案（--project <代號>，代號為 2～16 個小寫英數字、英文字母開頭）：
+#   rallydrs --project <p> install [選項]     安裝或重新套用設定（可重跑，不會覆蓋資料與金鑰）
+#   rallydrs --project <p> upgrade            備份 → 更新程式 → 套件 → 資料庫結構升級 → 重啟 → 健檢
+#   rallydrs --project <p> doctor             檢查部署結果，失敗項目附修正方式
+#   rallydrs --project <p> backup             立即備份（平常由系統設定頁排程）
+#   rallydrs --project <p> restore <資料夾>    停止服務後從備份還原（網頁無法開啟時用）
+#   rallydrs --project <p> template <xlsx>    放入 CheckList 範本
+#   rallydrs --project <p> restart | status
+#   rallydrs --project <p> flask <指令…>       以專案帳號執行 flask 指令（例如 flask create-admin）
+#
+# 舊版（v4，/opt/dailyreport 單一系統、SQLite）轉換：
+#   rallydrs migrate-legacy --project cfxd    最後一次備份 → 停舊服務 → 建立專案 → 搬移資料 → SQLite 轉 PostgreSQL
+#                                             → 新服務與 nginx → 健檢；中途失敗修正後可直接重跑
+#   rallydrs rollback-legacy [--yes]          退回轉換前的舊版（轉換後在新系統的變更不會帶回）
+#
+# install 選項（都可省略）：
+#   --name <顯示名稱>        專案顯示名稱（例如 "CFXD SLA"）
+#   --port <連接埠>          專案網頁服務的本機連接埠（預設從 8101 起自動分配，不與其他專案重複）
+#   --workers <數量>         gunicorn worker 數（預設依 CPU 與記憶體自動決定）
+#   --admin-user <帳號>      本機緊急帳號名稱（預設 sysadmin）
+#   --ldap-url <ldaps://…> --ad-domain <網域> --base-dn <DN> --required-group <DN>
+#   --template <CheckList.xlsx>
+#   --repo <Git 來源> --branch <分支>
+#   --skip-ocr-model         不預先下載 OCR 模型（離線安裝時用，之後再跑 install 補上）
+#   --no-prompt              不詢問本機管理員帳號與密碼（自動化安裝用）
+#   --host-setup [--ntp …] [--domain …]  先執行主機層設定（一行安裝用；主機尚未設定時會自動執行）
+# 記憶體 / CPU 上限（MEM_WEB、MEM_OCR、MEM_AI、MEM_MAINT、CPU_*）在 /etc/rallydrs/<專案>/install.conf 修改後重跑 install。
+set -euo pipefail
+umask 022
+
+# ---------------------------------------------------------------- 路徑（RALLYDRS_ROOT 只給測試用：所有主機路徑加上前綴）
+
+ROOT="${RALLYDRS_ROOT:-}"
+ETC_BASE="$ROOT/etc/rallydrs"
+OPT_BASE="$ROOT/opt/rallydrs"
+LIB_BASE="$ROOT/var/lib/rallydrs"
+BAK_BASE="$ROOT/var/backups/rallydrs"
+SYSTEMD_DIR="$ROOT/etc/systemd/system"
+NGINX_DIR="$ROOT/etc/nginx"
+PORTAL_DIR="$ROOT/var/www/rallydrs-portal"
+LOCK_DIR="$ROOT/run/lock"
+SBIN="$ROOT/usr/local/sbin/rallydrs"
+HOST_CONF="$ETC_BASE/host.conf"
+HOST_SRC="$OPT_BASE/_src"            # 主機層的程式來源（服務範本、rallydrs 指令）；專案代號不可能是 _src
+TLS_DIR="$ETC_BASE/tls"
+TLS_CERT="$TLS_DIR/cert.pem"
+TLS_KEY="$TLS_DIR/key.pem"
+TLS_SNIPPET="$NGINX_DIR/snippets/rallydrs-tls.conf"
+HOST_NGINX="$NGINX_DIR/sites-available/00-rallydrs-host.conf"
+LEGACY_DIR="${DR_LEGACY_DIR:-$ROOT/opt/dailyreport}"
+LEGACY_ETC="$ROOT/etc/dailyreport"
+LEGACY_USER=dailyreport
+LEGACY_UNITS=(dailyreport dailyreport-ocr dailyreport-ai dailyreport-maint dailyreport-tls.path dailyreport-upgrade.path)
+LEGACY_PORT=8000
+
+DEFAULT_DOMAIN="drs.rallytech.com.tw"
+DEFAULT_REPO="https://github.com/nox913106/CFXD_DailyReportDocSys.git"
+DEFAULT_NTP="time.google.com,time1.google.com,time2.google.com,time3.google.com,time4.google.com"
+PROJECT_RE='^[a-z][a-z0-9]{1,15}$'
+PORT_FIRST=8101
+PORT_LAST=8199
+UPLOAD_CEILING_MB=200   # 與 app/sysconf.py 相同；實際上限在系統設定頁設定
+KINDS=(web ocr ai maint)
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+SELF_SRC="$(cd "$(dirname "$SELF")/.." 2>/dev/null && pwd)"
+
+if [[ -t 1 ]]; then G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; B=$'\e[1m'; D=$'\e[2m'; N=$'\e[0m'; else G='' Y='' R='' B='' D='' N=''; fi
+step() { echo "${B}==> $*${N}"; }
+info() { echo "    $*"; }
+warn() { echo "${Y}[警告]${N} $*" >&2; }
+die() { echo "${R}[錯誤]${N} $*" >&2; exit 1; }
+need_root() { [[ "$(id -u)" -eq 0 ]] || die "請用 root 執行（sudo）。"; }
+
+# ---------------------------------------------------------------- 鎖：主機層一把、每個專案一把（順序固定：先主機再專案）
+
+lock_host() {
+  [[ "${RALLYDRS_HOST_LOCKED:-}" == 1 ]] && return 0
+  install -d "$LOCK_DIR"
+  exec {HOST_LOCK_FD}>"$LOCK_DIR/rallydrs-host.lock"
+  flock -w 900 "$HOST_LOCK_FD" || die "另一個主機層作業（host-setup / install / migrate-legacy）正在執行，15 分鐘內沒有結束。"
+  export RALLYDRS_HOST_LOCKED=1
+}
+
+lock_project() {
+  [[ "${RALLYDRS_PROJECT_LOCKED:-}" == "$P" ]] && return 0
+  install -d "$LOCK_DIR"
+  exec {PROJ_LOCK_FD}>"$LOCK_DIR/rallydrs-$P.lock"
+  flock -w 1800 "$PROJ_LOCK_FD" || die "專案 $P 的另一個作業（升級 / 還原 / 安裝）正在執行，30 分鐘內沒有結束。"
+  export RALLYDRS_PROJECT_LOCKED="$P"
+}
+
+# ---------------------------------------------------------------- 設定檔
+
+load_host_conf() {
+  DOMAIN="$DEFAULT_DOMAIN" TLS="" NTP="$DEFAULT_NTP" HOST_REPO="$DEFAULT_REPO" HOST_BRANCH="main"
+  # shellcheck disable=SC1090
+  [[ -f "$HOST_CONF" ]] && source "$HOST_CONF"
+  return 0
+}
+
+save_host_conf() {
+  install -d -m 755 "$ETC_BASE"
+  {
+    echo "# 由 rallydrs host-setup / host-tls 產生（主機層設定，所有專案共用）。"
+    printf 'DOMAIN=%q\nTLS=%q\nNTP=%q\nHOST_REPO=%q\nHOST_BRANCH=%q\n' "$DOMAIN" "$TLS" "$NTP" "$HOST_REPO" "$HOST_BRANCH"
+  } > "$HOST_CONF.tmp"
+  chmod 644 "$HOST_CONF.tmp"
+  mv -f "$HOST_CONF.tmp" "$HOST_CONF"
+}
+
+set_project() {
+  P="$1"
+  [[ "$P" =~ $PROJECT_RE ]] || die "專案代號 '$P' 格式不正確：2～16 個字元，小寫英文字母開頭，只能用小寫英數字（例如 cfxd、te）。"
+  P_USER="rallydrs_$P"
+  P_DB="rallydrs_$P"
+  P_CODE="$OPT_BASE/$P"
+  P_VENV="$P_CODE/.venv"
+  P_ETC="$ETC_BASE/$P"
+  P_ENV="$P_ETC/app.env"
+  P_CONF="$P_ETC/install.conf"
+  P_LIB="$LIB_BASE/$P"
+  P_INST="$P_LIB/instance"
+  P_STATE="$P_LIB/upgrade"   # 網頁「升級」的進度與記錄（root 寫入，網頁服務只能讀）
+  P_BAK="$BAK_BASE/$P"
+  P_HOSTNAME="$P.$DOMAIN"
+  P_NGINX="$NGINX_DIR/sites-available/rallydrs-$P.conf"
+  P_TARGET="rallydrs@$P.target"
+  P_UNITS=("rallydrs-web@$P" "rallydrs-ocr@$P" "rallydrs-ai@$P" "rallydrs-maint@$P")
+}
+
+load_project_conf() {
+  NAME="" PORT="" WORKERS="" ADMIN_USER="sysadmin" REPO="" BRANCH=""
+  # 以間接參照（${!k}）讀取
+  # shellcheck disable=SC2034
+  MEM_WEB="1G" MEM_OCR="1536M" MEM_AI="512M" MEM_MAINT="2G" CPU_WEB="" CPU_OCR="" CPU_AI="" CPU_MAINT=""
+  LEGACY_HOSTS="" MIGRATED_FROM=""
+  # shellcheck disable=SC1090
+  [[ -f "$P_CONF" ]] && source "$P_CONF"
+  return 0
+}
+
+save_project_conf() {
+  install -d -o root -g "$P_USER" -m 750 "$P_ETC"
+  {
+    echo "# 由 rallydrs --project $P install 產生；升級時沿用。修改後執行 rallydrs --project $P install 套用。"
+    echo "# 記憶體上限（systemd MemoryMax，例如 1G、1536M）與 CPU 上限（CPUQuota，例如 100% = 1 核；空白 = 不限制）"
+    local k
+    for k in NAME PORT WORKERS ADMIN_USER REPO BRANCH MEM_WEB MEM_OCR MEM_AI MEM_MAINT CPU_WEB CPU_OCR CPU_AI CPU_MAINT \
+             LEGACY_HOSTS MIGRATED_FROM; do
+      printf '%s=%q\n' "$k" "${!k}"
+    done
+  } > "$P_CONF.tmp"
+  chmod 600 "$P_CONF.tmp"
+  mv -f "$P_CONF.tmp" "$P_CONF"
+}
+
+project_installed() { [[ -f "$P_CONF" && -f "$P_ENV" ]]; }
+need_project() { project_installed || die "專案 $P 尚未安裝（找不到 $P_CONF）。安裝：sudo rallydrs --project $P install"; }
+
+projects() {  # 這台主機上已安裝的專案代號
+  local f p
+  for f in "$ETC_BASE"/*/install.conf; do
+    [[ -f "$f" ]] || continue
+    p="$(basename "$(dirname "$f")")"
+    [[ "$p" =~ $PROJECT_RE ]] && echo "$p"
+  done
+  return 0
+}
+
+conf_value() {  # conf_value 檔案 鍵：讀另一個 install.conf 的一個值（在子程序讀取，不影響目前專案的變數）
+  [[ -f "$1" ]] || return 0
+  # shellcheck disable=SC1090
+  ( source "$1" >/dev/null 2>&1; printf '%s' "${!2:-}" )
+}
+
+# app.env 與 systemd EnvironmentFile 相同的解析方式（CLI 以服務帳號執行 flask 時用，和服務看到的值一致）
+read_envfile() {  # read_envfile 檔案 → 陣列 ENVV（KEY=VALUE）
+  ENVV=()
+  [[ -f "$1" ]] || return 0
+  mapfile -d '' -t ENVV < <(python3 - "$1" <<'PY'
+import re, sys
+out = sys.stdout.buffer
+data = open(sys.argv[1], "rb").read().decode("utf-8", "surrogateescape")
+for raw in data.splitlines():
+    line = raw.strip()
+    if not line or line[0] in "#;" or "=" not in line:
+        continue
+    k, v = line.split("=", 1)
+    k, v = k.strip(), v.strip()
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
+        continue
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        q, v = v[0], v[1:-1]
+        if q == '"':
+            v = re.sub(r"\\(.)", lambda m: "\n" if m.group(1) == "n" else m.group(1), v)
+    else:
+        v = re.sub(r"\\(.)", r"\1", v)
+    out.write((k + "=" + v).encode("utf-8", "surrogateescape") + b"\0")
+PY
+)
+}
+
+env_get() {  # env_get 檔案 鍵：解析後的值（最後一個）
+  local kv v=""
+  read_envfile "$1"
+  for kv in "${ENVV[@]}"; do [[ "$kv" == "$2="* ]] && v="${kv#*=}"; done
+  printf '%s' "$v"
+}
+
+set_env() {  # set_env 檔案 鍵 值：更新或新增一行（值原樣寫入）
+  set_env_line "$1" "$2" "$2=$3"
+}
+
+set_env_line() {  # set_env_line 檔案 鍵 整行：以整行取代該鍵（舊版 SECRET_KEY 原樣沿用時用）
+  local f="$1" k="$2" line="$3" tmp
+  tmp="$(mktemp)"
+  K="$k" L="$line" awk 'BEGIN{k=ENVIRON["K"]; l=ENVIRON["L"]; done=0}
+    $0 ~ "^[ \t]*"k"[ \t]*=" {if(!done) print l; done=1; next} {print}
+    END{if(!done) print l}' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+}
+
+# ---------------------------------------------------------------- 以專案帳號執行
+
+FLASK_EXTRA_ENV=()
+FLASK_TIMEOUT=""
+flask_p() {  # 以 rallydrs_<p> 執行 flask，環境變數與 systemd 服務相同（FLASK_TIMEOUT=秒數 可限制執行時間）
+  read_envfile "$P_ENV"
+  ${FLASK_TIMEOUT:+timeout "$FLASK_TIMEOUT"} runuser -u "$P_USER" -- env -i -C "$P_CODE" \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="$P_LIB" LANG=C.UTF-8 \
+    "${ENVV[@]}" DR_PROJECT="$P" "${FLASK_EXTRA_ENV[@]}" "$P_VENV/bin/flask" --app wsgi "$@"
+}
+
+pg_admin() {  # PostgreSQL 超級使用者（本機 postgres 帳號，peer 驗證）
+  runuser -u postgres -- env -C / psql -X -q -v ON_ERROR_STOP=1 "$@"
+}
+psql_q() { pg_admin -d "${2:-postgres}" -tAc "$1"; }
+
+# ---------------------------------------------------------------- 主機層：檢查、套件、時間
+
+preflight() {
+  step "檢查主機環境"
+  need_root
+  [[ -d /run/systemd/system || -n "$ROOT" ]] || die "需要 systemd（容器內請改用完整虛擬機，或以 systemd 為 PID 1 的容器）。"
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  case "${ID}:${VERSION_ID}" in
+    ubuntu:24.04|ubuntu:26.04|debian:13) info "作業系統：$PRETTY_NAME" ;;
+    *) if [[ "${DR_SKIP_OS_CHECK:-0}" == 1 ]]; then warn "未驗證的作業系統 $PRETTY_NAME（DR_SKIP_OS_CHECK=1）"
+       else die "支援 Ubuntu 24.04 / 26.04、Debian 13（需要 Python 3.12 以上），目前是 $PRETTY_NAME。設定 DR_SKIP_OS_CHECK=1 可強制安裝。"; fi ;;
+  esac
+  case "$(uname -m)" in x86_64|aarch64) ;; *) die "不支援的 CPU 架構 $(uname -m)（需要 x86_64 或 aarch64）。" ;; esac
+  local mem disk
+  mem=$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)
+  install -d -m 755 "$OPT_BASE"
+  disk=$(df -Pm "$OPT_BASE" | awk 'NR==2 {print $4}')
+  info "記憶體 ${mem} MB、可用磁碟 ${disk} MB"
+  (( mem >= 3800 )) || warn "記憶體少於 4 GB：每個專案的截圖 OCR 約需 1 GB，建議每個專案 2～4 GB。"
+  (( disk >= 3000 )) || die "$OPT_BASE 可用空間不足 3 GB。"
+}
+
+install_packages() {
+  step "安裝系統套件"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends \
+    python3 python3-venv python3-pip nginx postgresql postgresql-client git curl ca-certificates openssl rsync \
+    sqlite3 fontconfig fonts-crosextra-carlito fonts-liberation fonts-dejavu-core fonts-wqy-zenhei \
+    libgl1 libglib2.0-0 libgomp1 >/dev/null
+  local py
+  py=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || die "需要 Python 3.12 以上，目前是 $py。"
+  info "Python $py、nginx $(nginx -v 2>&1 | sed 's/.*\///')、$(psql --version 2>/dev/null | head -n1)"
+}
+
+# 截圖日期檢查依賴正確的系統時間：優先使用指定的時間伺服器（預設 Google），原本的伺服器保留當備援
+setup_ntp() {
+  step "時間同步"
+  if [[ "$NTP" == none ]]; then info "略過（--ntp none）"; return; fi
+  local servers s
+  IFS=', ' read -r -a servers <<< "$NTP"
+  ((${#servers[@]})) || { warn "--ntp 沒有伺服器，略過"; return; }
+  if systemctl list-unit-files chrony.service >/dev/null 2>&1 && [[ -d "$ROOT/etc/chrony" ]]; then
+    install -d "$ROOT/etc/chrony/sources.d"
+    { echo "# 由 rallydrs host-setup 產生（--ntp 可變更）"
+      for s in "${servers[@]}"; do echo "server $s iburst prefer"; done; } > "$ROOT/etc/chrony/sources.d/rallydrs.sources"
+    rm -f "$ROOT/etc/chrony/sources.d/dailyreport.sources"   # 舊版（v4）留下的同一組設定
+    grep -qE '^\s*sourcedir\s+/etc/chrony/sources\.d' "$ROOT/etc/chrony/chrony.conf" 2>/dev/null \
+      || echo "sourcedir /etc/chrony/sources.d" >> "$ROOT/etc/chrony/chrony.conf"
+    systemctl enable -q chrony 2>/dev/null || true
+    systemctl restart chrony
+    info "chrony：優先 ${servers[*]}"
+  else
+    systemctl list-unit-files systemd-timesyncd.service >/dev/null 2>&1 \
+      || apt-get install -y -qq --no-install-recommends systemd-timesyncd >/dev/null
+    install -d "$ROOT/etc/systemd/timesyncd.conf.d"
+    printf '# 由 rallydrs host-setup 產生（--ntp 可變更）\n[Time]\nNTP=%s\n' "${servers[*]}" \
+      > "$ROOT/etc/systemd/timesyncd.conf.d/rallydrs.conf"
+    rm -f "$ROOT/etc/systemd/timesyncd.conf.d/dailyreport.conf"
+    systemctl restart systemd-timesyncd
+    info "systemd-timesyncd：${servers[*]}"
+  fi
+  timedatectl set-ntp true 2>/dev/null || true
+  local _
+  for _ in $(seq 15); do
+    [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == yes ]] && { info "已同步"; return; }
+    sleep 1
+  done
+  warn "時間尚未同步（可能需要再等一下）。若一直未同步，請確認防火牆允許 UDP 123 連到 ${servers[0]}，或改用公司時間伺服器：rallydrs host-setup --ntp <伺服器>"
+}
+
+src_dir() {  # 服務範本與 rallydrs 指令的來源：自己所在的程式目錄，否則主機的 _src
+  if [[ -f "$SELF_SRC/deploy/rallydrs-web@.service" ]]; then echo "$SELF_SRC"; else echo "$HOST_SRC"; fi
+}
+
+update_host_src() {
+  [[ -f "$SELF_SRC/deploy/rallydrs-web@.service" && "$SELF_SRC" != "$HOST_SRC" ]] && return 0  # 從程式目錄執行：用它
+  step "主機層程式來源 $HOST_SRC"
+  if [[ -d "$HOST_SRC/.git" ]]; then
+    if [[ "${OPT_OFFLINE:-0}" == 1 ]]; then info "不更新（--offline）"; return 0; fi
+    git -C "$HOST_SRC" remote set-url origin "$HOST_REPO"
+    if git -C "$HOST_SRC" fetch -q origin "$HOST_BRANCH"; then
+      git -C "$HOST_SRC" checkout -q -B "$HOST_BRANCH" "origin/$HOST_BRANCH"
+      git -C "$HOST_SRC" reset -q --hard "origin/$HOST_BRANCH"
+      info "$(cat "$HOST_SRC/VERSION" 2>/dev/null || echo ?)（$(git -C "$HOST_SRC" rev-parse --short HEAD)）"
+    else
+      warn "無法連線到 $HOST_REPO，沿用目前的版本"
+    fi
+  else
+    git clone -q --branch "$HOST_BRANCH" "$HOST_REPO" "$HOST_SRC" || die "下載 $HOST_REPO 失敗（檢查網路或 https_proxy）。"
+    info "已下載 $(cat "$HOST_SRC/VERSION" 2>/dev/null || echo ?)"
+  fi
+}
+
+render_unit() {  # 服務範本換成實際路徑（正式環境路徑不變；測試時加上 RALLYDRS_ROOT）
+  if [[ -z "$ROOT" ]]; then cat "$1"; return; fi
+  sed -e "s#/opt/rallydrs/#$ROOT/opt/rallydrs/#g" -e "s#/etc/rallydrs/#$ROOT/etc/rallydrs/#g" \
+      -e "s#/var/lib/rallydrs/#$ROOT/var/lib/rallydrs/#g" -e "s#/usr/local/sbin/rallydrs#$SBIN#g" "$1"
+}
+
+install_host_units() {
+  step "systemd 服務範本與 rallydrs 指令"
+  local src f n=0
+  src="$(src_dir)"
+  [[ -f "$src/deploy/rallydrs-web@.service" ]] || die "找不到服務範本（$src/deploy）。"
+  install -d "$SYSTEMD_DIR" "$(dirname "$SBIN")"
+  for f in "$src"/deploy/rallydrs*.service "$src"/deploy/rallydrs*.path "$src"/deploy/rallydrs*.target; do
+    render_unit "$f" > "$SYSTEMD_DIR/$(basename "$f").tmp"
+    mv -f "$SYSTEMD_DIR/$(basename "$f").tmp" "$SYSTEMD_DIR/$(basename "$f")"
+    n=$((n + 1))
+  done
+  install -m 755 "$src/scripts/rallydrs.sh" "$SBIN.tmp"
+  mv -f "$SBIN.tmp" "$SBIN"
+  systemctl daemon-reload
+  info "$n 個服務範本、$SBIN（$(cat "$src/VERSION" 2>/dev/null || echo ?)）"
+}
+
+host_drift() {  # 專案程式附帶的主機層檔案與主機上安裝的不同（需要 host-setup）時列出
+  local f out=()
+  for f in "$1"/deploy/rallydrs*.service "$1"/deploy/rallydrs*.path "$1"/deploy/rallydrs*.target; do
+    [[ -f "$f" ]] || continue
+    render_unit "$f" | cmp -s - "$SYSTEMD_DIR/$(basename "$f")" || out+=("$(basename "$f")")
+  done
+  [[ -f "$1/scripts/rallydrs.sh" ]] && ! cmp -s "$1/scripts/rallydrs.sh" "$SBIN" && out+=("rallydrs 指令")
+  echo "${out[*]}"
+}
+
+setup_postgresql() {
+  step "PostgreSQL"
+  systemctl enable -q postgresql 2>/dev/null || true
+  systemctl start postgresql
+  local i
+  for i in $(seq 30); do psql_q "SELECT 1" >/dev/null 2>&1 && break; sleep 1; done
+  psql_q "SELECT 1" >/dev/null || die "PostgreSQL 沒有回應：sudo systemctl status postgresql"
+  local major dump
+  major=$(( $(psql_q "SHOW server_version_num") / 10000 ))
+  dump="$(pg_dump --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
+  if [[ "$dump" != "$major" ]]; then
+    info "安裝與資料庫相同版本的備份工具 postgresql-client-$major"
+    apt-get install -y -qq --no-install-recommends "postgresql-client-$major" >/dev/null \
+      || warn "無法安裝 postgresql-client-$major：備份（pg_dump）可能失敗"
+  fi
+  info "PostgreSQL $(psql_q "SHOW server_version" | awk '{print $1}')，備份工具 pg_dump $(pg_dump --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1)"
+}
+
+# ---------------------------------------------------------------- 主機層：HTTPS 憑證（一張憑證涵蓋 drs.rallytech.com.tw 與 *.drs.rallytech.com.tw）
+
+make_self_signed() {
+  install -d -m 750 "$TLS_DIR"
+  local san="DNS:$DOMAIN,DNS:*.$DOMAIN,DNS:localhost,IP:127.0.0.1"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$DOMAIN" -addext "subjectAltName=$san" \
+    -keyout "$TLS_KEY.new" -out "$TLS_CERT.new" >/dev/null 2>&1 || die "產生自簽憑證失敗"
+  chmod 600 "$TLS_KEY.new"; chmod 644 "$TLS_CERT.new"
+  mv -f "$TLS_KEY.new" "$TLS_KEY"; mv -f "$TLS_CERT.new" "$TLS_CERT"
+  info "已產生自簽憑證（$san，825 天）"
+}
+
+write_tls_snippet() {
+  install -d "$(dirname "$TLS_SNIPPET")"
+  {
+    echo "# 由 rallydrs host-setup / host-tls 產生（主機層，所有專案共用同一張憑證），重跑會覆蓋。"
+    echo "ssl_certificate $TLS_CERT;"
+    echo "ssl_certificate_key $TLS_KEY;"
+    echo "ssl_protocols TLSv1.2 TLSv1.3;"
+    echo "ssl_session_cache shared:rallydrs:10m;"
+    echo "ssl_session_tickets off;"
+    echo "ssl_prefer_server_ciphers off;"
+    echo "ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;"
+    # HSTS 只在使用公司 CA 簽發的憑證時送出：自簽憑證送 HSTS 會讓瀏覽器無法略過警告。
+    # 送出後若改回自簽，瀏覽器在 max-age（180 天）內會拒絕連線，host-tls --self-signed 會再提醒。
+    if [[ "$TLS" == custom ]]; then echo 'add_header Strict-Transport-Security "max-age=15552000" always;'; fi
+  } > "$TLS_SNIPPET.tmp"
+  mv -f "$TLS_SNIPPET.tmp" "$TLS_SNIPPET"
+}
+
+ensure_tls() {
+  step "HTTPS 憑證（主機層）"
+  if [[ -f "$TLS_CERT" && -f "$TLS_KEY" ]]; then
+    info "沿用 $TLS_CERT（$( [[ "$TLS" == custom ]] && echo 公司 CA || echo 自簽)）"
+  else
+    TLS=self-signed
+    make_self_signed
+    info "正式使用請換成公司 CA 簽發、涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證：sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+  fi
+  TLS="${TLS:-self-signed}"
+  write_tls_snippet
+}
+
+cert_covers() { openssl x509 -in "$1" -noout -checkhost "$2" 2>/dev/null | grep -q "does match"; }
+
+cmd_host_tls() {
+  need_root
+  local cert="" key="" mode="" force=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --cert) cert="$2"; mode=custom; shift 2 ;;
+      --key) key="$2"; shift 2 ;;
+      --self-signed) mode=self-signed; shift ;;
+      --force) force=1; shift ;;
+      *) die "不認得的選項 $1（host-tls --cert <檔案> --key <檔案> 或 host-tls --self-signed）" ;;
+    esac
+  done
+  [[ -n "$mode" ]] || die "用法：rallydrs host-tls --cert <憑證> --key <私鑰> 或 rallydrs host-tls --self-signed"
+  lock_host
+  load_host_conf
+  [[ -f "$HOST_CONF" ]] || die "主機尚未設定：先執行 sudo rallydrs host-setup"
+  step "HTTPS 憑證：$( [[ $mode == custom ]] && echo "套用 $cert" || echo 改回自簽)"
+  local old_tls="$TLS" f a b p bad=()
+  install -d -m 750 "$TLS_DIR"
+  for f in cert key; do [[ -f "$TLS_DIR/$f.pem" ]] && cp -p "$TLS_DIR/$f.pem" "$TLS_DIR/$f.pem.previous"; done
+  if [[ "$mode" == custom ]]; then
+    [[ -f "$cert" && -f "$key" && ! -L "$cert" && ! -L "$key" ]] || die "需要 --cert 與 --key 檔案（不接受符號連結）。"
+    a="$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null | openssl sha256 2>/dev/null || true)"
+    b="$(openssl pkey -in "$key" -pubout 2>/dev/null | openssl sha256 2>/dev/null || true)"
+    [[ -n "$a" && "$a" == "$b" ]] || die "憑證格式錯誤，或私鑰與憑證不配對。"
+    openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1 || die "憑證已過期。"
+    cert_covers "$cert" "$DOMAIN" || warn "憑證不包含 $DOMAIN（入口頁會出現憑證警告）"
+    while read -r p; do [[ -n "$p" ]] && ! cert_covers "$cert" "$p.$DOMAIN" && bad+=("$p.$DOMAIN"); done < <(projects)
+    if ((${#bad[@]})) && [[ $force != 1 ]]; then
+      die "憑證不包含 ${bad[*]}：這些專案會無法安全連線。請使用涵蓋 *.$DOMAIN 的憑證（或加 --force 仍要套用）。"
+    fi
+    install -m 644 "$cert" "$TLS_CERT.new"
+    install -m 600 "$key" "$TLS_KEY.new"
+    mv -f "$TLS_CERT.new" "$TLS_CERT"; mv -f "$TLS_KEY.new" "$TLS_KEY"
+    TLS=custom
+  else
+    [[ "$old_tls" == custom ]] && warn "原本使用公司 CA 憑證並送出 HSTS：瀏覽器在 180 天內可能拒絕自簽憑證的連線。"
+    TLS=self-signed
+    make_self_signed
+  fi
+  write_tls_snippet
+  if nginx_apply; then
+    save_host_conf
+    rm -f "$TLS_DIR/cert.pem.previous" "$TLS_DIR/key.pem.previous"
+    info "已套用：$(openssl x509 -in "$TLS_CERT" -noout -subject -enddate 2>/dev/null | tr '\n' ' ')"
+  else
+    for f in cert key; do [[ -f "$TLS_DIR/$f.pem.previous" ]] && mv -f "$TLS_DIR/$f.pem.previous" "$TLS_DIR/$f.pem"; done
+    TLS="$old_tls"
+    write_tls_snippet
+    nginx_apply || true
+    die "nginx 不接受這份憑證（nginx -t 失敗），已還原成原本的憑證。"
+  fi
+}
+
+# ---------------------------------------------------------------- nginx
+
+nginx_test() {
+  if [[ -n "$ROOT" ]]; then nginx -t -q -c "$NGINX_DIR/nginx.conf"; else nginx -t -q; fi
+}
+
+nginx_apply() {  # 測試整體設定後重新載入；失敗時回傳 1（呼叫端負責還原）
+  nginx_test >/dev/null 2>&1 || { nginx_test 2>&1 | sed 's/^/    /' >&2 || true; return 1; }
+  systemctl enable -q nginx 2>/dev/null || true
+  systemctl reload nginx 2>/dev/null || systemctl restart nginx
+}
+
+listen_lines() {  # listen_lines <port 與參數>：IPv4，主機有 IPv6 時加上 [::]
+  echo "    listen $1;"
+  [[ -s /proc/net/if_inet6 ]] && echo "    listen [::]:$1;"
+  return 0
+}
+
+security_headers() {
+  cat <<'EOF'
+    server_tokens off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy same-origin always;
+EOF
+}
+
+write_portal() {
+  install -d -m 755 "$PORTAL_DIR"
+  cat > "$PORTAL_DIR/index.html.tmp" <<'EOF'
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Rally_DailyReportSys</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f4f2;--card:#fcfcfb;--line:#e4e3df;--text:#0b0b0b;--muted:#52514e}
+@media (prefers-color-scheme:dark){:root{--bg:#111110;--card:#1a1a19;--line:#2e2e2c;--text:#f0efec;--muted:#c3c2b7}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);
+font:15px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft JhengHei","PingFang TC",sans-serif}
+main{max-width:520px;margin:16px;padding:28px 24px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+h1{font-size:20px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}code{font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Rally_DailyReportSys</h1>
+<p>日報系統。每個專案有自己的網址，請使用專案提供的網址登入：</p>
+<p><code>https://&lt;專案代號&gt;.drs.rallytech.com.tw/</code></p>
+<p>不知道網址請洽專案的系統管理員。</p>
+</main>
+</body>
+</html>
+EOF
+  chmod 644 "$PORTAL_DIR/index.html.tmp"
+  mv -f "$PORTAL_DIR/index.html.tmp" "$PORTAL_DIR/index.html"
+}
+
+write_host_nginx() {
+  step "nginx 入口頁與預設站台"
+  install -d "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"
+  write_portal
+  {
+    echo "# 由 rallydrs host-setup 產生（主機層），重跑會覆蓋。"
+    echo "# 依主機名稱分流（不依路徑）：$DOMAIN = 入口頁，<專案>.$DOMAIN = 各專案（rallydrs-<專案>.conf），"
+    echo "# 其他主機名稱或直接用 IP 連線一律拒絕。"
+    echo
+    echo "# HTTP：不認得的主機名稱直接斷線；本系統的主機名稱轉到 HTTPS"
+    echo "server {"
+    listen_lines "80 default_server"
+    echo "    server_name _;"
+    echo "    server_tokens off;"
+    echo "    return 444;"
+    echo "}"
+    echo
+    echo "server {"
+    listen_lines 80
+    echo "    server_name $DOMAIN *.$DOMAIN;"
+    echo "    server_tokens off;"
+    echo "    return 301 https://\$host\$request_uri;"
+    echo "}"
+    echo
+    echo "# HTTPS：TLS 交握時的主機名稱（SNI）不是本系統的一律拒絕，不送出憑證"
+    echo "server {"
+    listen_lines "443 ssl default_server"
+    echo "    server_name _;"
+    echo "    ssl_reject_handshake on;"
+    echo "    server_tokens off;"
+    echo "    return 444;"
+    echo "}"
+    echo
+    echo "# 入口頁：靜態、中性內容（不含專案名稱與任何資料）"
+    echo "server {"
+    listen_lines "443 ssl"
+    echo "    server_name $DOMAIN;"
+    echo "    include $TLS_SNIPPET;"
+    security_headers
+    echo "    add_header Content-Security-Policy \"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\" always;"
+    echo "    root $PORTAL_DIR;"
+    echo "    location = / { try_files /index.html =404; }"
+    echo "    location / { return 404; }"
+    echo "}"
+  } > "$HOST_NGINX.tmp"
+  local had=""
+  [[ -f "$HOST_NGINX" ]] && cp -p "$HOST_NGINX" "$HOST_NGINX.previous" && had=1
+  mv -f "$HOST_NGINX.tmp" "$HOST_NGINX"
+  ln -sfn "$HOST_NGINX" "$NGINX_DIR/sites-enabled/$(basename "$HOST_NGINX")"
+  # 系統預設站台也是 default_server，會衝突
+  if [[ -L "$NGINX_DIR/sites-enabled/default" ]]; then rm -f "$NGINX_DIR/sites-enabled/default"; info "停用 nginx 預設站台"; fi
+  if nginx_apply; then
+    rm -f "$HOST_NGINX.previous"
+    info "$HOST_NGINX"
+  else
+    if [[ -n "$had" ]]; then mv -f "$HOST_NGINX.previous" "$HOST_NGINX"; else rm -f "$HOST_NGINX" "$NGINX_DIR/sites-enabled/$(basename "$HOST_NGINX")"; fi
+    nginx_apply || true
+    die "nginx 設定錯誤（見上方訊息），已還原。"
+  fi
+}
+
+proxy_lines() {
+  # X-Rallydrs-Proxy：這個專案的代理權杖（app.env 的 DR_PROXY_TOKEN）。網頁服務只接受帶有正確權杖的請求，
+  # 主機上的其他帳號（其他專案的服務帳號）不能直接連到 127.0.0.1 的連接埠繞過 nginx、偽造來源 IP
+  cat <<EOF
+        proxy_pass http://127.0.0.1:$PORT;
+        proxy_set_header X-Rallydrs-Proxy "$PROXY_TOKEN";
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_read_timeout 180s;   # PDF 第一次產生約 20 秒
+        # 應用程式自己也送這三個標頭，隱藏掉避免與 server 層的 add_header 重複
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
+EOF
+}
+
+render_project_nginx() {
+  local zone="rallydrs_${P}_login" h legacy=()
+  echo "# 由 rallydrs --project $P install / upgrade 產生（只屬於專案 $P），重跑會覆蓋。"
+  # 登入頁限速（每個來源每分鐘 10 次，可突發 20 次）：擋大量猜密碼，也避免把請求灌到 AD。每個專案自己的計數區。
+  echo "limit_req_zone \$binary_remote_addr zone=$zone:10m rate=10r/m;"
+  echo
+  echo "server {"
+  listen_lines "443 ssl"
+  echo "    server_name $P_HOSTNAME;"
+  echo "    include $TLS_SNIPPET;"
+  security_headers
+  echo "    client_max_body_size ${UPLOAD_CEILING_MB}m;   # 實際上限在系統設定頁設定"
+  echo
+  echo "    # 靜態檔：程式目錄（root 擁有、所有人可讀），不是資料"
+  echo "    location /static/ {"
+  echo "        alias $P_CODE/app/static/;"
+  echo "        expires 7d;"
+  echo "    }"
+  echo
+  echo "    location ~ ^/(login|admin)/?\$ {"
+  echo "        limit_req zone=$zone burst=20 nodelay;"
+  echo "        limit_req_status 429;"
+  proxy_lines
+  echo "    }"
+  echo
+  echo "    # 部署檢查只允許本機"
+  echo "    location = /healthz {"
+  echo "        allow 127.0.0.1;"
+  echo "        allow ::1;"
+  echo "        deny all;"
+  proxy_lines
+  echo "    }"
+  echo
+  echo "    location / {"
+  proxy_lines
+  echo "    }"
+  echo "}"
+  # 舊版網址（轉換前的主機名稱）轉到新網址
+  for h in ${LEGACY_HOSTS//,/ }; do [[ -n "$h" ]] && legacy+=("$h"); done
+  if ((${#legacy[@]})); then
+    echo
+    echo "# 舊版網址轉到新網址（install.conf 的 LEGACY_HOSTS）"
+    echo "server {"
+    listen_lines 80
+    listen_lines "443 ssl"
+    echo "    server_name ${legacy[*]};"
+    echo "    include $TLS_SNIPPET;"
+    echo "    server_tokens off;"
+    echo "    return 301 https://$P_HOSTNAME\$request_uri;"
+    echo "}"
+  fi
+}
+
+write_project_nginx() {
+  step "nginx：$P_HOSTNAME → 127.0.0.1:$PORT"
+  [[ -f "$TLS_SNIPPET" ]] || die "主機層 nginx 尚未設定：先執行 sudo rallydrs host-setup"
+  PROXY_TOKEN="$(env_get "$P_ENV" DR_PROXY_TOKEN)"
+  [[ "$PROXY_TOKEN" =~ ^[0-9a-f]{32,128}$ ]] || die "$P_ENV 的 DR_PROXY_TOKEN 不正確（重跑 sudo rallydrs --project $P install 會重新產生）"
+  install -d "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"
+  # 含代理權杖：只有 root 可讀（nginx 主程序以 root 讀取設定）
+  (umask 077; render_project_nginx > "$P_NGINX.tmp")
+  local had=""
+  [[ -f "$P_NGINX" ]] && cp -p "$P_NGINX" "$P_NGINX.previous" && had=1
+  mv -f "$P_NGINX.tmp" "$P_NGINX"
+  ln -sfn "$P_NGINX" "$NGINX_DIR/sites-enabled/rallydrs-$P.conf"
+  if nginx_apply; then
+    rm -f "$P_NGINX.previous"
+    info "$P_NGINX"
+  else
+    # 只還原這個專案自己的檔案
+    if [[ -n "$had" ]]; then mv -f "$P_NGINX.previous" "$P_NGINX"; else rm -f "$P_NGINX" "$NGINX_DIR/sites-enabled/rallydrs-$P.conf"; fi
+    nginx_apply || true
+    die "nginx 不接受專案 $P 的設定（見上方訊息），已還原成原本的設定。"
+  fi
+}
+
+# ---------------------------------------------------------------- host-setup
+
+cmd_host_setup() {
+  need_root
+  local o_ntp="" o_domain="" o_repo="" o_branch=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --ntp) o_ntp="$2"; shift 2 ;;
+      --domain) o_domain="$2"; shift 2 ;;
+      --repo) o_repo="$2"; shift 2 ;;
+      --branch) o_branch="$2"; shift 2 ;;
+      --offline) OPT_OFFLINE=1; shift ;;
+      *) die "host-setup 不認得的選項 $1（--ntp、--domain、--repo、--branch、--offline）" ;;
+    esac
+  done
+  lock_host
+  load_host_conf
+  [[ -n "$o_ntp" ]] && NTP="$o_ntp"
+  [[ -n "$o_repo" ]] && HOST_REPO="$o_repo"
+  [[ -n "$o_branch" ]] && HOST_BRANCH="$o_branch"
+  if [[ -n "$o_domain" ]]; then
+    [[ "$o_domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "--domain 格式不正確"
+    [[ -z "$(projects)" || "$o_domain" == "$DOMAIN" ]] || die "已有專案時不能變更網域（每個專案的網址、Cookie 與憑證都依網域設定）。"
+    DOMAIN="$o_domain"
+  fi
+  # 舊版單一系統的 nginx 站台是 default_server，與入口頁衝突：必須先轉換
+  if [[ -e "$NGINX_DIR/sites-enabled/dailyreport" && "${RALLYDRS_FROM_MIGRATE:-}" != 1 ]]; then
+    die "這台主機有舊版日報系統（$LEGACY_DIR）。請改執行 sudo rallydrs migrate-legacy --project cfxd（會一併完成主機設定）。"
+  fi
+  local t0=$SECONDS
+  preflight
+  install_packages
+  setup_ntp
+  update_host_src
+  install_host_units
+  install -d -m 755 "$ETC_BASE" "$OPT_BASE" "$LIB_BASE" "$BAK_BASE"
+  setup_postgresql
+  ensure_tls
+  save_host_conf
+  write_host_nginx
+  echo "${G}${B}主機設定完成${N}（$(( SECONDS - t0 )) 秒）：入口頁 https://$DOMAIN/"
+  info "安裝專案：sudo rallydrs --project <代號> install --name <顯示名稱>"
+}
+
+# ---------------------------------------------------------------- 專案：帳號、程式、套件、資料夾、設定
+
+create_project_user() {
+  step "系統帳號 $P_USER"
+  getent group "$P_USER" >/dev/null || groupadd --system "$P_USER"
+  if id "$P_USER" >/dev/null 2>&1; then info "已存在"
+  else
+    useradd --system --gid "$P_USER" --home-dir "$P_LIB" --no-create-home --shell /usr/sbin/nologin \
+      --comment "Rally_DailyReportSys $P" "$P_USER"
+    info "已建立（群組 $P_USER）"
+  fi
+}
+
+fetch_code() {
+  step "程式碼 $P_CODE"
+  if [[ -d "$P_CODE/.git" ]]; then
+    info "已存在：$(cat "$P_CODE/VERSION" 2>/dev/null || echo ?)（$(git -C "$P_CODE" rev-parse --short HEAD)）；更新請用 upgrade"
+  else
+    install -d -m 755 "$OPT_BASE"
+    if ! git clone -q --branch "$BRANCH" "$REPO" "$P_CODE" 2>/dev/null; then
+      # 無法連線時從主機的程式來源複製（離線安裝），之後的升級仍從 $REPO 取得
+      [[ -d "$HOST_SRC/.git" ]] || die "下載 $REPO 失敗（檢查網路或 https_proxy）。"
+      warn "無法從 $REPO 下載，改用主機上的 $HOST_SRC"
+      rm -rf "$P_CODE"
+      git clone -q "$HOST_SRC" "$P_CODE"
+      git -C "$P_CODE" remote set-url origin "$REPO"
+    fi
+    info "$(cat "$P_CODE/VERSION" 2>/dev/null || echo ?)（$(git -C "$P_CODE" rev-parse --short HEAD)）"
+  fi
+  [[ -f "$P_CODE/wsgi.py" && -d "$P_CODE/migrations" ]] || die "$P_CODE 不是 v5 以上的程式（缺少 migrations/）。"
+}
+
+setup_code_perms() {
+  # 程式碼屬於 root（服務帳號只能讀），nginx 需要讀 static
+  chown -hR root:root "$P_CODE"
+  chmod 755 "$P_CODE"
+  find "$P_CODE" -path "$P_VENV" -prune -o ! -type l -exec chmod go+rX,go-w {} +
+}
+
+setup_venv() {
+  step "安裝 Python 套件（第一次約需數分鐘）"
+  [[ -x "$P_VENV/bin/python" ]] || python3 -m venv "$P_VENV"
+  "$P_VENV/bin/pip" install -q --disable-pip-version-check --upgrade pip 2>/dev/null || warn "pip 無法更新（離線？），沿用目前的版本"
+  # 只安裝預先編譯好的套件（wheel）：主機不需要編譯器，套件版本不支援這版 Python 時直接說明原因
+  "$P_VENV/bin/pip" install -q --disable-pip-version-check --only-binary=:all: -r "$P_CODE/requirements.txt" \
+    || die "Python 套件安裝失敗。若訊息是 \"No matching distribution\"，代表某個套件沒有支援 Python $("$P_VENV/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])') 的版本，請回報；網路問題請檢查 https_proxy / PIP_INDEX_URL 後重跑。"
+  info "$("$P_VENV/bin/python" --version)，$("$P_VENV/bin/pip" list 2>/dev/null | wc -l) 個套件"
+}
+
+ocr_models() {  # ocr_models <venv>：rapidocr 版本與模型檔數
+  "$1/bin/python" - <<'PY' 2>/dev/null || echo "- 0 -"
+import importlib.metadata as m, pathlib, rapidocr
+d = pathlib.Path(rapidocr.__file__).parent
+print(m.version("rapidocr"), len(list(d.rglob("*.onnx"))), d)
+PY
+}
+
+ensure_ocr_model() {
+  step "截圖 OCR 模型"
+  local ver n dir v sv sn sd
+  read -r ver n dir <<< "$(ocr_models "$P_VENV")"
+  if (( n >= 3 )); then info "已有 $n 個模型檔"; return; fi
+  # 同一版 rapidocr 的模型可以直接複製：其他專案或舊版安裝已下載過時不必再連線（離線主機）
+  for v in "$OPT_BASE"/*/.venv "$LEGACY_DIR/.venv"; do
+    [[ -x "$v/bin/python" && "$v" != "$P_VENV" ]] || continue
+    read -r sv sn sd <<< "$(ocr_models "$v")"
+    if [[ "$sv" == "$ver" ]] && (( sn >= 3 )); then
+      rsync -a --include='*/' --include='*.onnx' --exclude='*' "$sd/" "$dir/"
+      read -r ver n dir <<< "$(ocr_models "$P_VENV")"
+      if (( n >= 3 )); then info "從 $v 複製 $n 個模型檔（rapidocr $ver）"; return; fi
+    fi
+  done
+  if [[ "${OPT_SKIP_OCR:-0}" == 1 ]]; then warn "略過（--skip-ocr-model）"; return; fi
+  "$P_VENV/bin/python" -c "from rapidocr import RapidOCR; RapidOCR()" >/dev/null 2>&1 \
+    || die "OCR 模型下載失敗（需要連線到模型下載站）。可加 --skip-ocr-model 先完成安裝，之後再重跑 install。"
+  info "完成"
+}
+
+# 資料夾由服務帳號寫入：root 操作前先移除符號連結（應用程式不會建立），避免 root 透過連結改到資料夾外的檔案
+sanitize_instance() { [[ -d "$P_INST" && ! -L "$P_INST" ]] && find "$P_INST" -xdev -type l -delete; return 0; }
+
+as_user() {  # 以專案帳號執行：寫入服務帳號可以修改的資料夾（instance、備份位置）一律用專案帳號，root 不寫入
+  runuser -u "$P_USER" -- env -C / "$@"
+}
+
+clear_pdf_cache() {  # 以專案帳號刪除（服務執行中也安全：不會透過符號連結刪到別的地方）
+  [[ -d "$P_INST" && ! -L "$P_INST" ]] || return 0
+  as_user find "$P_INST/pdf_cache" -xdev -mindepth 1 -delete 2>/dev/null || true
+  return 0
+}
+
+# 呼叫前必須已停止這個專案的服務（stop_project_units）：root 只操作 $P_INST 本身（上層 $P_LIB 屬於 root，
+# 服務帳號無法替換），裡面的子資料夾由專案帳號建立
+setup_project_dirs() {
+  step "資料夾與權限"
+  install -d -m 755 "$ETC_BASE" "$LIB_BASE" "$BAK_BASE"
+  install -d -o root -g "$P_USER" -m 750 "$P_ETC" "$P_LIB" "$P_STATE"
+  install -d -o "$P_USER" -g "$P_USER" -m 700 "$P_INST" "$P_BAK"
+  sanitize_instance
+  chown -hR "$P_USER:$P_USER" "$P_INST"
+  chmod 700 "$P_INST"
+  local d
+  for d in uploads templates fonts check_reports pdf_cache; do as_user install -d -m 750 "$P_INST/$d"; done
+  info "資料 $P_INST、備份 $P_BAK（擁有者 $P_USER，其他帳號不能讀）"
+}
+
+auto_workers() {
+  local cpu mem w
+  cpu=$(nproc)
+  mem=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo)
+  w=$(( cpu * 2 + 1 ))
+  (( w > 5 )) && w=5
+  (( mem < 4 && w > 2 )) && w=2
+  echo "$w"
+}
+
+write_app_env() {
+  step "設定檔 $P_ENV"
+  install -d -o root -g "$P_USER" -m 750 "$P_ETC"
+  if [[ ! -f "$P_ENV" ]]; then
+    (umask 077; cat > "$P_ENV" <<EOF
+# 由 rallydrs 產生的專案 $P 基礎設施設定（systemd EnvironmentFile），平常不需要修改。
+# AD、上傳上限、備份、健康檢查、範本、Microsoft 365、Teams、AI 金鑰都在網頁「系統設定」設定（存在這個專案自己的資料庫）。
+SECRET_KEY=$(openssl rand -hex 32)
+AUTH_MODE=ldap
+EOF
+    )
+    [[ -n "${LEGACY_SECRET_LINE:-}" ]] && info "已產生" || info "已產生（含這個專案專用的隨機 SECRET_KEY）"
+  else
+    info "已存在，只更新安裝腳本管理的項目（SECRET_KEY 不變）"
+  fi
+  [[ -n "${LEGACY_SECRET_LINE:-}" ]] && set_env_line "$P_ENV" SECRET_KEY "$LEGACY_SECRET_LINE"
+  # nginx → 網頁服務的代理權杖（每個專案不同；已有就沿用）
+  [[ "$(env_get "$P_ENV" DR_PROXY_TOKEN)" =~ ^[0-9a-f]{32,128}$ ]] || set_env "$P_ENV" DR_PROXY_TOKEN "$(openssl rand -hex 32)"
+  local name="$NAME"
+  [[ "$name" == *[[:space:]]* ]] && name="\"$name\""
+  set_env "$P_ENV" DR_PROJECT "$P"
+  set_env "$P_ENV" DR_PROJECT_NAME "$name"
+  set_env "$P_ENV" DR_INSTANCE_DIR "$P_INST"
+  set_env "$P_ENV" DR_DIR "$P_CODE"
+  set_env "$P_ENV" DR_BACKUP_DIR "$P_BAK"
+  set_env "$P_ENV" UPGRADE_STATE_DIR "$P_STATE"
+  set_env "$P_ENV" DATABASE_URL "postgresql+psycopg:///$P_DB?host=/var/run/postgresql"
+  set_env "$P_ENV" PUBLIC_URL "https://$P_HOSTNAME"
+  set_env "$P_ENV" BEHIND_PROXY 1
+  set_env "$P_ENV" COOKIE_SECURE 1
+  set_env "$P_ENV" DR_NO_DOTENV 1
+  set_env "$P_ENV" DR_PORT "$PORT"
+  set_env "$P_ENV" DR_WEB_WORKERS "${WORKERS:-$(auto_workers)}"
+  chown root:"$P_USER" "$P_ENV"
+  chmod 640 "$P_ENV"
+}
+
+validate_project_conf() {
+  local k
+  [[ "$NAME" != *[\"\\\$\`\']* && ${#NAME} -le 40 ]] || die "顯示名稱不可包含引號、反斜線、\$ 或 \`，最多 40 個字元。"
+  [[ -z "$WORKERS" || "$WORKERS" =~ ^[1-9][0-9]?$ ]] || die "--workers 需為 1～99"
+  [[ -z "$PORT" || "$PORT" =~ ^[0-9]+$ ]] || die "PORT 需為數字"
+  for k in MEM_WEB MEM_OCR MEM_AI MEM_MAINT; do
+    [[ "${!k}" =~ ^([0-9]+[KMGT]?|infinity)$ ]] || die "$k='${!k}' 格式不正確（例如 1G、1536M、infinity）"
+  done
+  for k in CPU_WEB CPU_OCR CPU_AI CPU_MAINT; do
+    [[ "${!k}" =~ ^([0-9]+%)?$ ]] || die "$k='${!k}' 格式不正確（例如 100%、200%；空白 = 不限制）"
+  done
+}
+
+alloc_port() {  # 連接埠在這台主機的所有專案之間不重複（在主機鎖內執行）
+  local f p used=()
+  for f in "$ETC_BASE"/*/install.conf; do
+    [[ -f "$f" && "$f" != "$P_CONF" ]] || continue
+    p="$(conf_value "$f" PORT)"
+    [[ -n "$p" ]] && used+=("$p")
+  done
+  if [[ -n "$PORT" ]]; then
+    for p in "${used[@]}"; do [[ "$p" == "$PORT" ]] && die "連接埠 $PORT 已被其他專案使用（/etc/rallydrs/*/install.conf）。"; done
+    return 0
+  fi
+  for ((p = PORT_FIRST; p <= PORT_LAST; p++)); do
+    [[ " ${used[*]} " == *" $p "* ]] && continue
+    [[ -n "$(ss -ltnH "sport = :$p" 2>/dev/null)" ]] && continue
+    PORT=$p
+    info "分配連接埠 $PORT"
+    return 0
+  done
+  die "$PORT_FIRST～$PORT_LAST 沒有可用的連接埠。"
+}
+
+# ---------------------------------------------------------------- 專案：PostgreSQL
+
+provision_db() {
+  step "PostgreSQL：角色與資料庫 $P_DB"
+  psql_q "SELECT 1" >/dev/null 2>&1 || die "PostgreSQL 沒有回應：sudo systemctl status postgresql（或先執行 sudo rallydrs host-setup）"
+  if [[ "$(psql_q "SELECT 1 FROM pg_roles WHERE rolname = '$P_DB'")" != 1 ]]; then
+    pg_admin -c "CREATE ROLE \"$P_DB\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION"
+    info "已建立角色 $P_DB"
+  else
+    pg_admin -c "ALTER ROLE \"$P_DB\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION"
+  fi
+  if [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'")" != 1 ]]; then
+    # C 定序：排序與 v4（SQLite BINARY）相同，例如 PDF 裡截圖的順序
+    pg_admin -c "CREATE DATABASE \"$P_DB\" OWNER \"$P_DB\" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C.UTF-8'"
+    info "已建立資料庫 $P_DB（UTF8、C 定序）"
+  else
+    local coll owner
+    coll="$(psql_q "SELECT datcollate FROM pg_database WHERE datname = '$P_DB'")"
+    owner="$(psql_q "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$P_DB'")"
+    [[ "$coll" == C ]] || die "資料庫 $P_DB 的定序是 $coll，必須是 C（排序會與舊版不同）。資料庫是空的話可刪除後重跑：sudo -u postgres dropdb $P_DB"
+    [[ "$owner" == "$P_DB" ]] || pg_admin -c "ALTER DATABASE \"$P_DB\" OWNER TO \"$P_DB\""
+    info "已存在（C 定序）"
+  fi
+  # 只有這個專案的角色能連線（其他專案的帳號即使在同一台主機也不行）
+  pg_admin -c "REVOKE CONNECT, TEMPORARY ON DATABASE \"$P_DB\" FROM PUBLIC"
+  pg_admin -c "GRANT CONNECT ON DATABASE \"$P_DB\" TO \"$P_DB\""
+  ensure_pg_hba
+  local major dump
+  major=$(( $(psql_q "SHOW server_version_num") / 10000 ))
+  dump="$(pg_dump --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
+  [[ "$dump" == "$major" ]] || warn "pg_dump ${dump:-（未安裝）} 與資料庫 $major 版不同，備份可能失敗：sudo apt install postgresql-client-$major"
+}
+
+ensure_pg_hba() {
+  local hba line tmp
+  hba="${RALLYDRS_PG_HBA:-$(psql_q "SHOW hba_file")}"
+  [[ -f "$hba" ]] || die "找不到 pg_hba.conf（$hba）"
+  if grep -qE "^[[:space:]]*local[[:space:]]+${P_DB}[[:space:]]+${P_USER}[[:space:]]+peer([[:space:]]|$)" "$hba"; then
+    info "pg_hba：local $P_DB $P_USER peer（已存在）"
+    return 0
+  fi
+  line="local   $P_DB   $P_USER   peer   # rallydrs $P：只允許專案帳號以本機 socket 連線"
+  cp -p "$hba" "$hba.rallydrs-previous"
+  tmp="$(mktemp)"
+  # 放在第一條規則前面（pg_hba 依序比對，第一條符合的生效）
+  L="$line" awk 'BEGIN{l=ENVIRON["L"]; done=0}
+    !done && $0 !~ /^[ \t]*(#|$)/ {print l; done=1} {print} END{if(!done) print l}' "$hba" > "$tmp"
+  cat "$tmp" > "$hba"
+  rm -f "$tmp"
+  psql_q "SELECT pg_reload_conf()" >/dev/null
+  if [[ "$(psql_q "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL" 2>/dev/null || echo 0)" != 0 ]]; then
+    cat "$hba.rallydrs-previous" > "$hba"
+    psql_q "SELECT pg_reload_conf()" >/dev/null
+    die "pg_hba.conf 修改後有錯誤，已還原（$hba）"
+  fi
+  rm -f "$hba.rallydrs-previous"
+  info "pg_hba：$line"
+}
+
+db_migrate() {
+  step "資料庫結構升級（flask db upgrade）與基本資料（flask seed）"
+  local out
+  out="$(flask_p db upgrade 2>&1)" || { echo "$out" >&2; die "資料庫結構升級失敗（見上方訊息）。"; }
+  out="$(flask_p seed 2>&1)" || { echo "$out" >&2; die "flask seed 失敗（見上方訊息）。"; }
+  info "結構版本 $(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || echo ?)"
+}
+
+# ---------------------------------------------------------------- 專案：服務
+
+write_dropins() {
+  local k u d mem cpu
+  for k in "${KINDS[@]}"; do
+    u="rallydrs-$k@$P.service"
+    d="$SYSTEMD_DIR/$u.d"
+    mem="MEM_${k^^}"; cpu="CPU_${k^^}"
+    install -d "$d"
+    printf '# 由 rallydrs --project %s install 產生（install.conf 的 %s / %s），重跑會覆蓋。\n[Service]\nMemoryMax=%s\nCPUQuota=%s\n' \
+      "$P" "$mem" "$cpu" "${!mem}" "${!cpu}" > "$d/50-rallydrs-limits.conf"
+  done
+}
+
+units_active() { local u; for u in "${P_UNITS[@]}"; do systemctl is-active -q "$u" 2>/dev/null && return 0; done; return 1; }
+
+stop_project_units() {
+  if units_active; then step "停止專案 $P 的服務"; systemctl stop "$P_TARGET" "${P_UNITS[@]}"; fi
+  return 0
+}
+
+start_project_units() {
+  step "啟動專案 $P 的服務"
+  write_dropins
+  systemctl daemon-reload
+  systemctl enable -q "$P_TARGET" "rallydrs-upgrade@$P.path"
+  systemctl restart "$P_TARGET"
+  # 網頁按鈕觸發的升級正在執行時不要重啟它自己的觸發器
+  [[ "${DR_WEB_UPGRADE:-}" == 1 ]] || systemctl restart "rallydrs-upgrade@$P.path"
+  info "網頁 $(env_get "$P_ENV" DR_WEB_WORKERS) 個 worker、OCR、AI、維護背景服務（記憶體上限 $MEM_WEB / $MEM_OCR / $MEM_AI / $MEM_MAINT）"
+}
+
+healthz_get() {  # healthz_get 連接埠 app.env [逾時秒數]：直接連到專案的網頁服務（不經 nginx）
+  # 帶上代理權杖；權杖經 stdin 交給 curl（--config -），不會出現在程序的指令列（其他帳號用 ps 看得到指令列）
+  local tok
+  tok="$(env_get "$2" DR_PROXY_TOKEN)"
+  printf 'header = "X-Rallydrs-Proxy: %s"\n' "$tok" \
+    | curl --noproxy "*" -fsS -m "${3:-5}" --config - "http://127.0.0.1:$1/healthz" 2>/dev/null || true
+}
+
+healthz_ok() {  # healthz_ok <JSON>：status 為 ok，且有回報專案時必須是這個專案（避免連到別的專案）
+  P_CHECK="$P" python3 -c '
+import json, os, sys
+try:
+    d = json.loads(sys.stdin.read())
+except ValueError:
+    sys.exit(1)
+sys.exit(0 if d.get("status") == "ok" and d.get("project", os.environ["P_CHECK"]) == os.environ["P_CHECK"] else 1)' <<< "$1"
+}
+
+wait_healthy() {
+  step "等待服務啟動"
+  local i port body
+  port="$(env_get "$P_ENV" DR_PORT)"
+  for i in $(seq 1 90); do
+    body="$(healthz_get "$port" "$P_ENV")"
+    if [[ -n "$body" ]] && healthz_ok "$body"; then info "網頁服務已回應（${i} 秒）"; return 0; fi
+    sleep 1
+  done
+  journalctl -u "rallydrs-web@$P" -n 30 --no-pager >&2 || true
+  die "專案 $P 的網頁服務 90 秒內沒有正常回應（127.0.0.1:$port/healthz），請看上面的紀錄。"
+}
+
+# ---------------------------------------------------------------- 專案：初始管理員、AD 選項、範本
+
+init_admin() {
+  step "本機緊急帳號"
+  local pw out
+  pw="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
+  FLASK_EXTRA_ENV=(DR_ADMIN_PASSWORD="$pw")
+  out="$(flask_p create-admin --if-missing --username "$ADMIN_USER" 2>&1)" || { FLASK_EXTRA_ENV=(); die "建立本機緊急帳號失敗：$out"; }
+  FLASK_EXTRA_ENV=()
+  if [[ "$out" == *略過* ]]; then
+    info "已有本機緊急帳號，不變更密碼"
+    ADMIN_PW=""
+  else
+    (umask 077; printf '%s\n' "帳號：$ADMIN_USER" "密碼：$pw" > "$P_ETC/.admin-initial-password")
+    ADMIN_PW="$pw"
+    info "已建立 $ADMIN_USER（密碼存在 $P_ETC/.admin-initial-password，僅 root 可讀）"
+  fi
+}
+
+# 首次安裝：讓操作者把隨機密碼的緊急帳號換成自己的帳號與密碼。用 /dev/tty 讀取，`curl … | sudo bash` 也能輸入。
+tty_ok() { [[ "${OPT_NO_PROMPT:-0}" != 1 ]] && { : < /dev/tty; } 2>/dev/null; }
+
+prompt_admin() {
+  [[ -n "${ADMIN_PW:-}" ]] && tty_ok || return 0
+  step "設定專案 $P 的本機管理員帳號"
+  info "AD 尚未設定前，只能用本機帳號登入網頁；之後 AD 故障時也用它救援。"
+  info "目前已建立 ${B}$ADMIN_USER${N}（隨機密碼）。可以改成你自己的帳號與密碼。"
+  local name pw pw2 out tries=0
+  while :; do
+    read -r -p "    帳號名稱 [直接按 Enter 沿用 $ADMIN_USER 與隨機密碼]：" name < /dev/tty || return 0
+    name="$(tr '[:upper:]' '[:lower:]' <<< "${name// /}")"
+    [[ -z "$name" ]] && { info "沿用 $ADMIN_USER 與隨機密碼"; return 0; }
+    [[ "$name" =~ ^[a-z0-9][a-z0-9._-]{2,63}$ ]] && break
+    warn "帳號名稱需 3～64 個字元，只能用英數字與 . _ -（開頭必須是英數字）"
+  done
+  while (( tries++ < 5 )); do
+    read -r -s -p "    密碼（至少 12 個字元，不會顯示）：" pw < /dev/tty || return 0; echo > /dev/tty
+    if (( ${#pw} < 12 )); then warn "密碼至少需要 12 個字元"; continue; fi
+    if [[ "$pw" == *"$name"* ]]; then warn "密碼不能包含帳號名稱"; continue; fi
+    read -r -s -p "    再輸入一次：" pw2 < /dev/tty || return 0; echo > /dev/tty
+    [[ "$pw" == "$pw2" ]] || { warn "兩次輸入的密碼不一致"; continue; }
+    FLASK_EXTRA_ENV=(DR_ADMIN_PASSWORD="$pw")
+    if out="$(flask_p create-admin --username "$name" --rename-from "$ADMIN_USER" 2>&1)"; then
+      FLASK_EXTRA_ENV=()
+      ADMIN_USER="$name" ADMIN_PW="" ADMIN_CUSTOM=1
+      rm -f "$P_ETC/.admin-initial-password"
+      save_project_conf
+      info "已設定本機管理員 ${B}$name${N}（使用你剛輸入的密碼；隨機密碼已作廢）"
+      return 0
+    fi
+    FLASK_EXTRA_ENV=()
+    warn "${out##*Error: }"
+    return 0
+  done
+  warn "嘗試太多次，沿用 $ADMIN_USER 與隨機密碼"
+}
+
+apply_options() {  # install 帶入的 AD 選項寫進這個專案的資料庫（與系統設定頁同一份設定）
+  local pair key var n=0
+  for pair in ldap_url=OPT_LDAP_URL ad_domain=OPT_AD_DOMAIN ldap_base_dn=OPT_BASE_DN ldap_required_group=OPT_REQUIRED_GROUP; do
+    key="${pair%%=*}" var="${pair#*=}"
+    [[ -n "${!var:-}" ]] || continue
+    flask_p config-set "$key" "${!var}" >/dev/null
+    n=$((n + 1))
+  done
+  (( n )) && info "AD 設定已寫入系統設定（$n 項）"
+  if [[ "$(flask_p config-get ldap_url 2>/dev/null | tail -n1)" == "" ]]; then
+    warn "尚未設定 AD：AD 帳號暫時無法登入。用本機緊急帳號從 https://$P_HOSTNAME/admin 登入後，在「系統設定 → AD 驗證」設定。"
+  fi
+  return 0
+}
+
+install_template() {
+  local src="$1"
+  [[ -f "$src" ]] || die "找不到範本 $src"
+  [[ -d "$P_INST" && ! -L "$P_INST" ]] || die "找不到資料夾 $P_INST：請先執行 sudo rallydrs --project $P install"
+  # root 讀取範本、由專案帳號寫入（服務執行中也不會透過符號連結寫到資料夾外）；先寫暫存檔再改名，不會讀到一半的檔案
+  as_user install -d -m 750 "$P_INST/templates"
+  # shellcheck disable=SC2016  # $1 由 sh 展開
+  as_user sh -c 'umask 027; cat > "$1.tmp" && mv -f "$1.tmp" "$1"' _ "$P_INST/templates/checklist.xlsx" < "$src" \
+    || die "無法寫入 $P_INST/templates/checklist.xlsx"
+  clear_pdf_cache
+  info "CheckList 範本：$P_INST/templates/checklist.xlsx"
+}
+
+# ---------------------------------------------------------------- install
+
+cmd_install() {
+  need_root
+  local host_opts=() do_host=0
+  # OPT_* 由 apply_options 以間接參照讀取
+  # shellcheck disable=SC2034
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name) O_NAME="$2"; shift 2 ;;
+      --port) O_PORT="$2"; shift 2 ;;
+      --workers) O_WORKERS="$2"; shift 2 ;;
+      --admin-user) O_ADMIN="$2"; shift 2 ;;
+      --repo) O_REPO="$2"; shift 2 ;;
+      --branch) O_BRANCH="$2"; shift 2 ;;
+      --ldap-url) OPT_LDAP_URL="${OPT_LDAP_URL:+$OPT_LDAP_URL;}$2"; shift 2 ;;
+      --ad-domain) OPT_AD_DOMAIN="$2"; shift 2 ;;
+      --base-dn) OPT_BASE_DN="$2"; shift 2 ;;
+      --required-group) OPT_REQUIRED_GROUP="${OPT_REQUIRED_GROUP:+$OPT_REQUIRED_GROUP;}$2"; shift 2 ;;
+      --template) OPT_TEMPLATE="$2"; shift 2 ;;
+      --skip-ocr-model) OPT_SKIP_OCR=1; shift ;;
+      --no-prompt) OPT_NO_PROMPT=1; shift ;;
+      --host-setup) do_host=1; shift ;;
+      --ntp|--domain) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
+      --offline) host_opts+=("$1"); OPT_OFFLINE=1; shift ;;
+      --hostname|--tls|--cert|--key)
+        die "$1 已改為主機層設定：網址固定為 https://$P.<網域>/，憑證用 sudo rallydrs host-tls 設定。" ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "不認得的選項 $1（rallydrs --help 查看說明）" ;;
+    esac
+  done
+  lock_host
+  if [[ ! -f "$HOST_CONF" ]]; then
+    do_host=1
+    # 主機第一次設定：主機層的程式來源與專案用同一個 Git 來源
+    [[ -n "${O_REPO:-}" ]] && host_opts+=(--repo "$O_REPO")
+    [[ -n "${O_BRANCH:-}" ]] && host_opts+=(--branch "$O_BRANCH")
+  fi
+  if [[ $do_host == 1 ]]; then cmd_host_setup "${host_opts[@]}"; fi
+  load_host_conf
+  set_project "$P"
+  lock_project
+  if [[ -f "$P_CONF" ]]; then info "專案 $P 已安裝過：重新套用設定（資料、金鑰與密碼不變）"; fi
+  load_project_conf
+  NAME="${O_NAME:-${NAME:-$( [[ "$P" == cfxd ]] && echo "CFXD SLA" || echo "${P^^}")}}"
+  PORT="${O_PORT:-$PORT}" WORKERS="${O_WORKERS:-$WORKERS}" ADMIN_USER="${O_ADMIN:-$ADMIN_USER}"
+  REPO="${O_REPO:-${REPO:-$HOST_REPO}}" BRANCH="${O_BRANCH:-${BRANCH:-$HOST_BRANCH}}"
+  validate_project_conf
+  alloc_port
+  local t0=$SECONDS
+  create_project_user
+  fetch_code
+  setup_code_perms
+  setup_venv
+  stop_project_units
+  setup_project_dirs
+  write_app_env
+  save_project_conf
+  provision_db
+  db_migrate
+  init_admin
+  apply_options
+  [[ -n "${OPT_TEMPLATE:-}" ]] && { step "CheckList 範本"; install_template "$OPT_TEMPLATE"; }
+  ensure_ocr_model
+  write_project_nginx
+  start_project_units
+  wait_healthy
+  prompt_admin
+  echo
+  echo "${G}${B}專案 $P 安裝完成${N}（$(( SECONDS - t0 )) 秒）"
+  echo "  網址：${B}https://$P_HOSTNAME/${N}$([[ "$TLS" == self-signed ]] && echo "（自簽憑證，瀏覽器第一次會警告）")"
+  echo "  後台：${B}https://$P_HOSTNAME/admin${N}（本機緊急帳號只能從這裡登入）"
+  if [[ -n "${ADMIN_PW:-}" ]]; then
+    echo "  本機緊急帳號：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}"
+    echo "  ${D}（只顯示這一次；也存在 $P_ETC/.admin-initial-password，記下後可刪除）${N}"
+  elif [[ "${ADMIN_CUSTOM:-0}" == 1 ]]; then
+    echo "  本機管理員帳號：${B}$ADMIN_USER${N}（密碼是你剛設定的）"
+  elif [[ -f "$P_ETC/.admin-initial-password" ]]; then
+    echo "  本機緊急帳號的初始密碼：sudo cat $P_ETC/.admin-initial-password（記下後可刪除）"
+  fi
+  echo "  DNS：$P_HOSTNAME 要指到這台主機（可用 *.$DOMAIN 一筆萬用紀錄）"
+  echo "  下一步（都在這個專案的網頁「系統設定」完成，外部服務每個專案各自設定，不會共用）："
+  [[ -n "$(flask_p config-get ldap_url 2>/dev/null | tail -n1)" ]] || echo "   - AD 驗證：填入網域控制站，按「測試」確認後儲存"
+  [[ -f "$P_INST/templates/checklist.xlsx" ]] || echo "   - PDF 與上傳：上傳 CheckList 範本"
+  echo "   - 帳號管理：AD 帳號登入一次後，把檔案管理員指派為系統管理員"
+  echo "   - 通知：這個專案自己的 Microsoft 365 應用程式註冊 / 用戶端密碼與 Teams Workflow 網址"
+  echo "   - AI 建議：這個專案自己的 AI 服務金鑰（可不設定）"
+  echo "   - 備份還原：確認備份時間與位置（建議設到 NAS，每個專案用不同資料夾）"
+  [[ "$TLS" == self-signed ]] && echo "   - HTTPS 憑證（主機層）：sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+  echo
+  cmd_doctor || true
+}
+
+# ---------------------------------------------------------------- upgrade（網頁按鈕與主機指令相同）
+
+cmd_upgrade() {
+  need_root
+  need_project
+  lock_project
+  load_project_conf
+  [[ -d "$P_CODE/.git" ]] || die "$P_CODE 不是 git 安裝，無法升級。"
+  step "升級前備份"
+  cmd_backup --quiet
+  step "更新程式碼（$REPO $BRANCH）"
+  local before after vb va
+  before="$(git -C "$P_CODE" rev-parse HEAD)"
+  vb="$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")"
+  git -C "$P_CODE" remote set-url origin "$REPO"
+  git -C "$P_CODE" fetch -q origin "$BRANCH"
+  git -C "$P_CODE" merge -q --ff-only "origin/$BRANCH" 2>/dev/null \
+    || { warn "有本機修改，改為與 origin/$BRANCH 一致"; git -C "$P_CODE" reset -q --hard "origin/$BRANCH"; }
+  after="$(git -C "$P_CODE" rev-parse HEAD)"
+  va="$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")"
+  if [[ ! -f "$P_CODE/scripts/rallydrs.sh" || ! -d "$P_CODE/migrations" ]]; then
+    git -C "$P_CODE" reset -q --hard "$before"
+    die "origin/$BRANCH 不是 v5 以上的版本（沒有 scripts/rallydrs.sh），已還原到原本的版本。"
+  fi
+  info "v$vb（${before:0:7}）→ v$va（${after:0:7}）"
+  # 交給新版腳本完成後續步驟（新版可能有新的相依套件、資料庫結構或設定）；專案鎖由新程序沿用。
+  # 升級前的 commit 一併傳入：資料庫結構升級失敗時退回原本的程式
+  DR_UPGRADE_FROM="$before" exec bash "$P_CODE/scripts/rallydrs.sh" --project "$P" _post_upgrade
+}
+
+cmd_post_upgrade() {
+  need_root
+  need_project
+  lock_project
+  load_project_conf
+  [[ -f "$TLS_SNIPPET" ]] || die "主機層尚未設定：sudo rallydrs host-setup"
+  setup_code_perms
+  setup_venv
+  ensure_ocr_model
+  [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'" 2>/dev/null)" == 1 ]] \
+    || die "找不到資料庫 $P_DB：請由主機管理員執行 sudo rallydrs --project $P install"
+  stop_project_units
+  setup_project_dirs
+  write_app_env
+  local rev_before
+  rev_before="$(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || true)"
+  ( db_migrate ) || upgrade_failed "$rev_before"
+  write_project_nginx
+  start_project_units
+  clear_pdf_cache
+  wait_healthy
+  local drift
+  drift="$(host_drift "$P_CODE")"
+  [[ -n "$drift" ]] && warn "主機層的檔案有新版（$drift）：請由主機管理員執行 sudo rallydrs host-setup（影響所有專案，網頁升級不會變更）。"
+  echo "${G}${B}專案 $P 升級完成${N}：v$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")（$(git -C "$P_CODE" rev-parse --short HEAD 2>/dev/null)）"
+  cmd_doctor || true
+}
+
+upgrade_failed() {  # upgrade_failed <升級前的結構版本>：資料庫結構升級失敗
+  local rev_before="$1" from="${DR_UPGRADE_FROM:-}" rev_now
+  rev_now="$(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || true)"
+  # 結構升級在單一交易中執行，失敗時資料庫維持原本的版本：退回升級前的程式，服務以原本的版本恢復
+  if [[ -n "$from" && "$rev_now" == "$rev_before" && "$from" != "$(git -C "$P_CODE" rev-parse HEAD 2>/dev/null)" ]] \
+     && git -C "$P_CODE" cat-file -e "$from^{commit}" 2>/dev/null; then
+    warn "資料庫結構升級失敗（資料庫維持原本的版本 ${rev_before:-?}）：程式退回升級前的 ${from:0:7}"
+    git -C "$P_CODE" reset -q --hard "$from"
+    setup_code_perms
+    setup_venv
+    start_project_units
+    ( wait_healthy ) || true
+    die "升級失敗，已退回原本的版本 v$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")（${from:0:7}）並重新啟動服務。修正後再執行 sudo rallydrs --project $P upgrade。"
+  fi
+  die "資料庫結構升級失敗（見上方訊息），服務維持停止。修正後再執行 sudo rallydrs --project $P upgrade（升級前會先備份）；或用升級前的備份還原：sudo rallydrs --project $P restore <備份>"
+}
+
+# 系統設定頁「升級」按鈕（rallydrs-upgrade@<p>.path 觸發）。要求檔只看有沒有，內容不採用；
+# 狀態與記錄寫在網頁服務不能寫入的 /var/lib/rallydrs/<p>/upgrade（status.json、upgrade.log，網頁只讀）。
+cmd_web_upgrade() {
+  need_root
+  need_project
+  local req="$P_INST/upgrade_request/request.json" st="$P_STATE" vb ok
+  [[ -L "$P_INST/upgrade_request" ]] && { warn "upgrade_request 是符號連結，不處理"; return 0; }
+  [[ -e "$req" || -L "$req" ]] || return 0
+  # 先移除：升級過程重啟服務時不會再觸發一次（以專案帳號刪除：root 不在服務帳號可修改的資料夾裡寫入或刪除）
+  as_user rm -f "$req" || { warn "無法刪除 $req，不處理"; return 0; }
+  install -d -o root -g "$P_USER" -m 750 "$st"
+  vb="$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")"
+  upgrade_status() {  # upgrade_status running|done|error 訊息
+    STATE="$1" MSG="$2" FROM="$vb" TO="$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")" AT="$(date '+%Y-%m-%d %H:%M:%S')" python3 -c \
+      'import json, os; print(json.dumps({k.lower(): os.environ[k] for k in ("STATE", "MSG", "FROM", "TO", "AT")}, ensure_ascii=False))' \
+      > "$st/status.json.tmp"
+    chgrp "$P_USER" "$st/status.json.tmp"
+    chmod 640 "$st/status.json.tmp"
+    mv -f "$st/status.json.tmp" "$st/status.json"
+  }
+  install -o root -g "$P_USER" -m 640 /dev/null "$st/upgrade.log"
+  upgrade_status running "升級中"
+  ok=0
+  DR_WEB_UPGRADE=1 bash "$SELF" --project "$P" upgrade >> "$st/upgrade.log" 2>&1 && ok=1
+  if [[ $ok == 1 ]]; then upgrade_status "done" "升級完成"; else upgrade_status error "升級失敗，詳見記錄"; fi
+  systemctl restart "rallydrs-upgrade@$P.path" 2>/dev/null || true
+}
+
+cmd_restart() {
+  need_root
+  need_project
+  load_project_conf
+  systemctl restart "$P_TARGET"
+  wait_healthy
+}
+
+cmd_template() {
+  need_root
+  need_project
+  [[ $# -ge 1 ]] || die "用法：rallydrs --project $P template <CheckList.xlsx>"
+  lock_project
+  install_template "$1"
+}
+
+cmd_status() {
+  need_root
+  need_project
+  load_project_conf
+  local s body
+  echo "${B}專案 $P${N}（$NAME）https://$P_HOSTNAME/ → 127.0.0.1:$PORT"
+  for s in "$P_TARGET" "${P_UNITS[@]}" "rallydrs-upgrade@$P.path" nginx postgresql; do
+    printf '  %-28s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || true)"
+  done
+  body="$(healthz_get "$PORT" "$P_ENV")"
+  echo "  healthz：${body:-沒有回應}"
+}
+
+cmd_list() {
+  need_root
+  local p port name st hz n=0
+  load_host_conf
+  echo "${B}這台主機的專案${N}（網域 $DOMAIN，憑證 ${TLS:-未設定}）"
+  while read -r p; do
+    [[ -n "$p" ]] || continue
+    n=$((n + 1))
+    port="$(conf_value "$ETC_BASE/$p/install.conf" PORT)"
+    name="$(conf_value "$ETC_BASE/$p/install.conf" NAME)"
+    st="$(systemctl is-active "rallydrs-web@$p" 2>/dev/null || true)"
+    hz="$(healthz_get "$port" "$ETC_BASE/$p/app.env" 3 | grep -q '"ok"' && echo 正常 || echo 沒有回應)"
+    printf '  %-10s %-16s https://%-36s 127.0.0.1:%-6s 網頁 %-9s healthz %s\n' "$p" "$name" "$p.$DOMAIN/" "$port" "${st:-?}" "$hz"
+  done < <(projects)
+  (( n )) || echo "  （沒有專案）安裝：sudo rallydrs --project <代號> install"
+  return 0
+}
+
+# ---------------------------------------------------------------- backup / restore
+
+cmd_backup() {  # 與系統設定頁的「立即備份」相同（同一個位置、同一種格式），另外附上 install.conf
+  need_root
+  need_project
+  lock_project
+  local quiet=0 args=() a out name root dest
+  for a in "$@"; do case "$a" in --quiet) quiet=1 ;; --no-prune) args+=(--no-prune) ;; esac; done
+  # install.conf 由 stdin 交給 flask backup，以服務帳號寫進備份並列入 SHA256SUMS：
+  # 備份資料夾由服務帳號控制，root 不在裡面寫入任何檔案（避免被符號連結導到其他專案或系統的檔案）
+  out="$(flask_p backup "${args[@]}" --install-conf - < "$P_CONF" 2>&1)" || die "備份失敗：$out"
+  out="$(tail -n1 <<<"$out")"
+  name="${out%%$'\t'*}"
+  [[ "$name" =~ ^20[0-9]{6}-[0-9]{6}-[A-Za-z0-9]{4,12}$ ]] || die "備份失敗：$out"
+  root="$(flask_p config-get backup_dir 2>/dev/null | tail -n1 || true)"
+  dest="${root:-$P_BAK}/$name"
+  [[ $quiet == 1 ]] || { echo "${G}備份完成${N}：$dest（$(as_user du -sh "$dest" 2>/dev/null | cut -f1)）"; info "還原：系統設定 → 備份還原；網頁無法開啟時 sudo rallydrs --project $P restore $dest"; }
+}
+
+terminate_backends() {
+  psql_q "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '$P_DB' AND pid <> pg_backend_pid()" >/dev/null
+}
+
+# 網頁無法開啟時的救援還原：與系統設定頁相同的程式（flask restore-backup）——只接受這個專案、這個安裝的備份，
+# 先自動備份目前資料，資料庫在單一交易中替換後升級結構，比備份新的稽核紀錄會保留；舊版（SQLite）備份經轉換程式還原
+cmd_restore() {
+  need_root
+  need_project
+  lock_project
+  load_project_conf
+  local src="" other=() a root name
+  for a in "$@"; do
+    case "$a" in
+      --other-install) other=(--other-install) ;;
+      -*) die "不認得的選項 $a（restore <備份資料夾> [--other-install]）" ;;
+      *) src="$a" ;;
+    esac
+  done
+  root="$(flask_p config-get backup_dir 2>/dev/null | tail -n1 || true)"
+  root="${root:-$P_BAK}"
+  [[ -n "$src" ]] || die "用法：rallydrs --project $P restore <備份資料夾>（例如 $(find "$root" -mindepth 1 -maxdepth 1 -type d -name '20*' 2>/dev/null | sort | tail -n1)）。網頁可以開啟時，請改用「系統設定 → 備份還原」。"
+  if [[ -d "$src" ]]; then
+    src="$(cd "$src" && pwd)"
+    name="$(basename "$src")"
+    if [[ "$(dirname "$src")" != "$(cd "$root" 2>/dev/null && pwd)" ]]; then
+      # 備份位置以外的備份（例如從 NAS 或其他主機複製來的）：先複製到這個專案的備份位置
+      [[ "$name" =~ ^20[0-9]{6}-[0-9]{6}-[A-Za-z0-9]{4,12}$ ]] || die "$src 不是備份資料夾（名稱應為 YYYYmmdd-HHMMSS-xxxx）"
+      as_user test -e "$root/$name" && die "備份位置已有同名的 $name，請確認後再執行。"
+      step "複製備份到 $root/$name"
+      # root 讀取來源、由專案帳號寫入備份位置（備份位置由服務帳號控制，root 不在裡面寫入；硬連結保留）
+      as_user mkdir -m 700 -- "$root/$name" || die "無法建立 $root/$name（專案帳號 $P_USER 需要能寫入備份位置）"
+      tar -C "$src" -cf - . | as_user tar -C "$root/$name" --no-same-owner --no-same-permissions -xf - \
+        || die "複製備份失敗"
+    fi
+  elif [[ -d "$root/$src" ]]; then
+    name="$src"
+  else
+    die "找不到備份 $src（備份位置 $root）"
+  fi
+  step "還原 $name（先自動備份目前的資料）"
+  stop_project_units
+  if ! flask_p restore-backup "$name" "${other[@]}"; then
+    start_project_units
+    die "還原失敗（見上方訊息），已重新啟動服務。"
+  fi
+  db_migrate
+  info "設定檔 app.env 未變更"
+  start_project_units
+  wait_healthy
+  echo "${G}還原完成${N}"
+}
+
+# ---------------------------------------------------------------- doctor
+
+N_OK=0; N_EVENT=0; N_WARN=0; N_FAIL=0; LAST_GROUP=""; ABNORMAL=()
+item() {  # item 狀態（ok / event / warn / alert / danger / fail）分組 名稱 說明 [修正方式]
+  local st="$1" grp="$2" name="$3" detail="$4" fix="${5:-}" mark label=""
+  if [[ "$grp" != "$LAST_GROUP" ]]; then echo; echo "${B}$grp${N}"; LAST_GROUP="$grp"; fi
+  case "$st" in
+    ok) mark="${G}✔${N}"; N_OK=$((N_OK + 1)) ;;
+    event) mark="${D}i${N}"; label="事件"; N_EVENT=$((N_EVENT + 1)) ;;
+    warn) mark="${Y}!${N}"; label="注意"; N_WARN=$((N_WARN + 1)) ;;
+    alert) mark="${R}!!${N}"; label="告警"; N_FAIL=$((N_FAIL + 1)) ;;
+    danger) mark="${R}✘${N}"; label="危險"; N_FAIL=$((N_FAIL + 1)) ;;
+    *) mark="${R}✘${N}"; label="失敗"; N_FAIL=$((N_FAIL + 1)) ;;
+  esac
+  [[ "$st" != ok ]] && ABNORMAL+=("[$label] $grp / $name：$detail")
+  local pad=$(( 18 - $(printf '%s' "$name" | LC_ALL=C.UTF-8 wc -L) ))
+  (( pad < 1 )) && pad=1
+  printf '  %s %s%*s %s\n' "$mark" "$name" "$pad" "" "$detail"
+  [[ -n "$fix" && "$st" != ok ]] && printf '      %s→ %s%s\n' "$D" "$fix" "$N"
+  return 0
+}
+
+storage_item() {  # 與 app/doctor.py 相同的分級；單位 GB（1024³）
+  local line mount total used avail pct lv
+  line="$(df -P -B1 "$1" 2>/dev/null | awk 'NR==2 {print $6, $2, $3, $4}')" || return 0
+  read -r mount total used avail <<< "$line"
+  [[ -n "${total:-}" && "$total" -gt 0 ]] || return 0
+  pct=$(( used * 1000 / (used + avail) ))
+  if (( pct >= 950 )); then lv=danger; elif (( pct >= 900 )); then lv=alert; elif (( pct >= 850 )); then lv=warn
+  elif (( pct >= 800 )); then lv=event; else lv=ok; fi
+  item "$lv" "儲存空間" "磁碟 $mount" "$(awk -v u="$used" -v t="$total" -v a="$avail" -v p="$pct" \
+    'BEGIN {g=1024^3; printf "已用 %.1f GB / 共 %.1f GB（%.1f%%），剩餘 %.1f GB", u/g, t/g, p/10, a/g}')" \
+    "清理舊資料或擴充磁碟；備份可在「系統設定 → 備份還原」減少保留份數或改存 NAS"
+}
+
+perm_item() {  # perm_item 分組 名稱 路徑 期望權限（可多個，以 | 分隔） 期望擁有者 修正
+  local g="$1" n="$2" f="$3" want="$4" owner="$5" fix="$6" perm own
+  if [[ ! -e "$f" ]]; then item fail "$g" "$n" "$f 不存在" "$fix"; return; fi
+  perm="$(stat -c %a "$f")"; own="$(stat -c %U:%G "$f")"
+  if [[ "|$want|" == *"|$perm|"* && "$own" == "$owner" ]]; then item ok "$g" "$n" "$perm $own"
+  else item fail "$g" "$n" "$f 權限 $perm $own（應為 ${want//|/ 或 } $owner）" "$fix"; fi
+}
+
+cmd_doctor() {
+  need_root
+  if [[ -z "${P:-}" ]]; then  # 沒有指定專案：主機與所有專案
+    local p rc=0 list
+    list="$(projects)"
+    [[ -n "$list" ]] || { load_host_conf; echo "這台主機還沒有專案。安裝：sudo rallydrs --project <代號> install"; return 0; }
+    for p in $list; do ( load_host_conf; set_project "$p"; cmd_doctor ) || rc=1; echo; done
+    return $rc
+  fi
+  load_host_conf
+  set_project "$P"
+  N_OK=0; N_EVENT=0; N_WARN=0; N_FAIL=0; LAST_GROUP=""; ABNORMAL=()
+  echo "${B}Rally_DailyReportSys 健檢：專案 $P${N}  $(date '+%Y-%m-%d %H:%M:%S')  $(hostname)"
+  local g
+  if ! project_installed; then item fail "專案" "安裝" "專案 $P 尚未安裝" "sudo rallydrs --project $P install"; summary_doctor; return 1; fi
+  load_project_conf
+
+  g="系統"
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  case "${ID}:${VERSION_ID}" in
+    ubuntu:24.04|ubuntu:26.04|debian:13) item ok "$g" "作業系統" "$PRETTY_NAME" ;;
+    *) item warn "$g" "作業系統" "$PRETTY_NAME（未驗證）" ;;
+  esac
+  local mem
+  mem=$(awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo)
+  item "$( ((mem >= 1024)) && echo ok || echo warn)" "$g" "可用記憶體" "${mem} MB" "OCR 約需 1 GB，建議加記憶體或 swap"
+  if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == yes ]]; then item ok "$g" "時間同步" "NTP 已同步"
+  else item warn "$g" "時間同步" "NTP 未同步（截圖日期檢查依賴正確的系統時間）" \
+    "確認防火牆允許 UDP 123 對外（chronyc sources 查看）；或改用公司時間伺服器：sudo rallydrs host-setup --ntp <伺服器>"; fi
+
+  g="程式"
+  if [[ ! -f "$P_CODE/wsgi.py" ]]; then item fail "$g" "安裝位置" "$P_CODE 沒有程式" "sudo rallydrs --project $P install"; summary_doctor; return 1; fi
+  local rev behind=""
+  rev="v$(cat "$P_CODE/VERSION" 2>/dev/null || echo ?) $(git -C "$P_CODE" log -1 --format='%h %cd' --date=format:'%Y-%m-%d' 2>/dev/null || echo 未知)"
+  if timeout 15 git -C "$P_CODE" fetch -q origin "$BRANCH" 2>/dev/null; then
+    behind="$(git -C "$P_CODE" rev-list --count "HEAD..origin/$BRANCH" 2>/dev/null || echo 0)"
+  fi
+  if [[ -z "$behind" ]]; then item ok "$g" "版本" "$rev（無法連線檢查新版）"
+  elif [[ "$behind" == 0 ]]; then item ok "$g" "版本" "$rev（最新）"
+  else item warn "$g" "版本" "$rev，有 $behind 個新版本" "sudo rallydrs --project $P upgrade（或系統設定 → 版本紀錄 → 升級）"; fi
+  if "$P_VENV/bin/python" -c "import flask, flask_migrate, alembic, psycopg, reportlab, openpyxl, rapidocr, onnxruntime, anthropic, cryptography" 2>/dev/null; then
+    item ok "$g" "Python 套件" "$("$P_VENV/bin/python" --version)"
+  else item fail "$g" "Python 套件" "缺少套件或虛擬環境損壞" "sudo rallydrs --project $P install"; fi
+  local ver n dir
+  read -r ver n dir <<< "$(ocr_models "$P_VENV")"
+  if (( n >= 3 )); then item ok "$g" "OCR 模型" "$n 個模型檔"
+  else item fail "$g" "OCR 模型" "尚未下載（截圖第一次辨識時會失敗）" "sudo rallydrs --project $P install"; fi
+  local drift
+  drift="$(host_drift "$P_CODE")"
+  if [[ -z "$drift" ]]; then item ok "$g" "主機層檔案" "服務範本與 rallydrs 指令與這個版本一致"
+  else item warn "$g" "主機層檔案" "與這個版本不同：$drift" "sudo rallydrs host-setup（影響所有專案）"; fi
+
+  g="檔案與權限"
+  perm_item "$g" "app.env" "$P_ENV" "640|600" "root:$P_USER" "sudo chown root:$P_USER $P_ENV && sudo chmod 640 $P_ENV"
+  perm_item "$g" "install.conf" "$P_CONF" "600" "root:root" "sudo chown root:root $P_CONF && sudo chmod 600 $P_CONF"
+  perm_item "$g" "nginx 設定（含代理權杖）" "$P_NGINX" "600" "root:root" "sudo chown root:root $P_NGINX && sudo chmod 600 $P_NGINX"
+  perm_item "$g" "資料夾" "$P_INST" "700" "$P_USER:$P_USER" "sudo chown -R $P_USER:$P_USER $P_INST && sudo chmod 700 $P_INST"
+  perm_item "$g" "預設備份位置" "$P_BAK" "700" "$P_USER:$P_USER" "sudo chown -R $P_USER:$P_USER $P_BAK && sudo chmod 700 $P_BAK"
+  local wr
+  wr="$(find "$P_CODE" -path "$P_VENV" -prune -o ! -type l \( -perm -o+w -o ! -user root \) -print -quit 2>/dev/null)"
+  if [[ -z "$wr" ]]; then item ok "$g" "程式目錄" "$P_CODE（root 擁有，服務帳號不能修改）"
+  else item fail "$g" "程式目錄" "$wr 不是 root 擁有或其他人可寫入" "sudo rallydrs --project $P install"; fi
+  if [[ "$(env_get "$P_ENV" SECRET_KEY | wc -c)" -gt 32 ]]; then item ok "$g" "SECRET_KEY" "已設定（這個專案專用）"
+  else item fail "$g" "SECRET_KEY" "沒有設定或太短" "在 $P_ENV 設定 SECRET_KEY=\$(openssl rand -hex 32)，再執行 sudo rallydrs --project $P restart"; fi
+
+  g="資料庫"
+  if ! psql_q "SELECT 1" >/dev/null 2>&1; then
+    item fail "$g" "PostgreSQL" "沒有回應" "sudo systemctl restart postgresql；sudo journalctl -u postgresql -n 50"
+  else
+    local su coll pub
+    su="$(psql_q "SELECT rolsuper FROM pg_roles WHERE rolname = '$P_DB'")"
+    if [[ "$su" == f ]]; then item ok "$g" "角色" "$P_DB（不是超級使用者）"
+    elif [[ "$su" == t ]]; then item fail "$g" "角色" "$P_DB 是超級使用者" "sudo -u postgres psql -c 'ALTER ROLE $P_DB NOSUPERUSER'"
+    else item fail "$g" "角色" "$P_DB 不存在" "sudo rallydrs --project $P install"; fi
+    coll="$(psql_q "SELECT datcollate FROM pg_database WHERE datname = '$P_DB'")"
+    if [[ "$coll" == C ]]; then item ok "$g" "資料庫" "$P_DB（C 定序）"
+    elif [[ -z "$coll" ]]; then item fail "$g" "資料庫" "$P_DB 不存在" "sudo rallydrs --project $P install"
+    else item warn "$g" "資料庫" "$P_DB 定序是 $coll（應為 C，排序會與舊版不同）"; fi
+    pub="$(psql_q "SELECT has_database_privilege('public', '$P_DB', 'CONNECT')" 2>/dev/null || echo ?)"
+    if [[ "$pub" == f ]]; then item ok "$g" "連線權限" "只有 $P_DB 能連線（PUBLIC 已撤銷）"
+    else item fail "$g" "連線權限" "其他帳號也能連線到 $P_DB" "sudo -u postgres psql -c 'REVOKE CONNECT ON DATABASE $P_DB FROM PUBLIC'"; fi
+    local hba
+    hba="${RALLYDRS_PG_HBA:-$(psql_q "SHOW hba_file")}"
+    if grep -qE "^[[:space:]]*local[[:space:]]+${P_DB}[[:space:]]+${P_USER}[[:space:]]+peer" "$hba" 2>/dev/null; then item ok "$g" "pg_hba" "local $P_DB $P_USER peer"
+    else item warn "$g" "pg_hba" "沒有專案專用的 peer 規則" "sudo rallydrs --project $P install"; fi
+  fi
+
+  # 應用程式內部檢查（設定、資料庫結構版本、備份工具、PDF、背景工作）
+  local json
+  if json="$(FLASK_TIMEOUT=90 flask_p doctor-json 2>/dev/null | tail -n1)" && [[ "$json" == \[* ]]; then
+    while IFS=$'\t' read -r st grp name detail fix; do
+      item "$st" "$grp" "$name" "$detail" "$fix"
+    done < <(printf '%s' "$json" | python3 -c '
+import json, sys
+for x in json.load(sys.stdin):
+    print("\t".join(str(x[k]).replace("\t", " ").replace("\n", " ") for k in ("status", "group", "name", "detail", "fix")))')
+  else
+    item fail "應用程式" "啟動" "應用程式無法載入" "sudo rallydrs --project $P flask doctor-json 查看錯誤"
+    storage_item "$P_LIB"
+  fi
+
+  g="服務"
+  local s
+  for s in "${P_UNITS[@]}" nginx postgresql; do
+    local active errs restarts
+    active="$(systemctl is-active "$s" 2>/dev/null || true)"
+    errs="$(journalctl -u "$s" -p err --since '-1h' -q --no-pager 2>/dev/null | wc -l)"
+    restarts="$(systemctl show -p NRestarts --value "$s" 2>/dev/null || echo 0)"
+    [[ "$restarts" =~ ^[0-9]+$ ]] || restarts=0
+    if [[ "$active" != active ]]; then item fail "$g" "$s" "${active:-unknown}" "sudo systemctl restart $s；sudo journalctl -u $s -n 50"
+    elif (( errs > 0 || restarts > 3 )); then item warn "$g" "$s" "執行中；最近 1 小時錯誤 $errs 筆、重啟 $restarts 次" "sudo journalctl -u $s -p err --since -1h"
+    else item ok "$g" "$s" "執行中"; fi
+  done
+  if [[ "$(systemctl is-enabled "$P_TARGET" 2>/dev/null)" == enabled ]]; then item ok "$g" "$P_TARGET" "開機自動啟動"
+  else item warn "$g" "$P_TARGET" "開機不會自動啟動" "sudo systemctl enable $P_TARGET"; fi
+  if [[ "$(systemctl is-active "rallydrs-upgrade@$P.path" 2>/dev/null)" == active ]]; then item ok "$g" "網頁升級觸發器" "rallydrs-upgrade@$P.path 等待中"
+  else item warn "$g" "網頁升級觸發器" "未啟用：系統設定頁的「升級」按鈕不會動作" "sudo systemctl enable --now rallydrs-upgrade@$P.path"; fi
+
+  g="網路"
+  local body code hdr
+  body="$(healthz_get "$PORT" "$P_ENV")"
+  if [[ -n "$body" ]] && healthz_ok "$body"; then item ok "$g" "網頁服務" "127.0.0.1:$PORT 回應正常"
+  else item fail "$g" "網頁服務" "127.0.0.1:$PORT 沒有正常回應" "sudo journalctl -u rallydrs-web@$P -n 50"; fi
+  if nginx_test >/dev/null 2>&1; then item ok "$g" "nginx 設定" "語法正確"; else item fail "$g" "nginx 設定" "語法錯誤" "sudo nginx -t"; fi
+  local via=(--resolve "$P_HOSTNAME:443:127.0.0.1" --resolve "$P_HOSTNAME:80:127.0.0.1")
+  body="$(curl --noproxy "*" -sk -m 10 "${via[@]}" "https://$P_HOSTNAME/healthz" 2>/dev/null || true)"
+  if [[ -n "$body" ]] && healthz_ok "$body"; then item ok "$g" "經由 nginx" "https://$P_HOSTNAME/healthz 正常"
+  else item fail "$g" "經由 nginx" "https://$P_HOSTNAME/healthz 沒有正常回應" "sudo nginx -t；確認 $P_NGINX 的 proxy_pass 是 127.0.0.1:$PORT"; fi
+  code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
+  if [[ "$code" == 200 ]]; then item ok "$g" "登入頁" "https://$P_HOSTNAME/login（HTTP $code）"
+  else item fail "$g" "登入頁" "https://$P_HOSTNAME/login 回應 HTTP $code" "sudo nginx -t；sudo systemctl status nginx rallydrs-web@$P"; fi
+  code="$(curl --noproxy "*" -s -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "http://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
+  item "$([[ "$code" == 301 ]] && echo ok || echo warn)" "$g" "HTTP 轉 HTTPS" "HTTP $code" "sudo rallydrs host-setup"
+  if [[ -f "$TLS_CERT" ]]; then
+    local end days covers
+    end="$(openssl x509 -enddate -noout -in "$TLS_CERT" | cut -d= -f2)"
+    days=$(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 ))
+    cert_covers "$TLS_CERT" "$P_HOSTNAME" && covers="" || covers="，不包含 $P_HOSTNAME"
+    if [[ -n "$covers" ]]; then item fail "$g" "憑證" "$TLS_CERT$covers" "sudo rallydrs host-tls --cert <涵蓋 *.$DOMAIN 的憑證> --key <私鑰>"
+    else item "$( ((days > 30)) && echo ok || { ((days > 0)) && echo warn || echo fail; })" "$g" "憑證" \
+      "$( [[ "$TLS" == self-signed ]] && echo "自簽，" )剩 $days 天到期（主機層，所有專案共用）" "sudo rallydrs host-tls --cert <檔案> --key <檔案>"; fi
+  else item fail "$g" "憑證" "沒有主機憑證" "sudo rallydrs host-setup"; fi
+  hdr="$(curl --noproxy "*" -skI -m 10 "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null | tr -d '\r')"
+  if grep -qi '^x-content-type-options: nosniff' <<<"$hdr" && grep -qi '^x-frame-options' <<<"$hdr"; then item ok "$g" "安全標頭" "nosniff、X-Frame-Options"
+  else item warn "$g" "安全標頭" "缺少" "sudo rallydrs --project $P install"; fi
+  if [[ "$TLS" == custom ]]; then
+    if grep -qi '^strict-transport-security' <<<"$hdr"; then item ok "$g" "HSTS" "已送出（公司 CA 憑證）"
+    else item warn "$g" "HSTS" "使用公司 CA 憑證但沒有送出 HSTS" "sudo rallydrs host-setup"; fi
+  fi
+
+  summary_doctor
+}
+
+summary_doctor() {
+  echo
+  echo "${B}結果${N}：${G}正常 $N_OK${N}、事件 $N_EVENT、${Y}注意 $N_WARN${N}、${R}告警 / 危險 / 失敗 $N_FAIL${N}"
+  if (( ${#ABNORMAL[@]} )); then
+    echo "${B}不是正常的項目${N}："
+    printf '  %s\n' "${ABNORMAL[@]}"
+  fi
+  if (( N_FAIL > 0 )); then echo "依照每一項下方 → 的指令修正後，再執行一次 doctor。"; return 1; fi
+  return 0
+}
+
+# ---------------------------------------------------------------- 舊版（v4 /opt/dailyreport）轉換
+
+# 轉換狀態寫在快照資料夾的 state（KEY=VALUE，一行一步），重跑時已完成的步驟不會重做
+st_get() { [[ -f "$SNAP/state" ]] && sed -n "s/^$1=//p" "$SNAP/state" | tail -n1 || true; }
+st_set() { printf '%s=%s\n' "$1" "${2:-1}" >> "$SNAP/state"; }
+st_done() { [[ -n "$(st_get "$1")" ]]; }
+
+legacy_conf() {  # legacy_conf 鍵：舊版 /etc/dailyreport/install.conf 的值（在子程序讀取，不污染目前的變數）
+  [[ -f "$LEGACY_ETC/install.conf" ]] || return 0
+  # shellcheck disable=SC1090,SC1091
+  ( source "$LEGACY_ETC/install.conf" >/dev/null 2>&1; printf '%s' "${!1:-}" )
+}
+
+legacy_db_path() {
+  local url
+  url="$(env_get "$LEGACY_DIR/.env" DATABASE_URL)"
+  url="${url:-sqlite:///dailyreport.db}"
+  [[ "$url" == sqlite:///* ]] || die "舊版 DATABASE_URL 不是 SQLite（$url），無法自動轉換。"
+  url="${url#sqlite:///}"
+  [[ "$url" == /* ]] && echo "$url" || echo "$LEGACY_DIR/instance/$url"
+}
+
+sqlite_setting() {  # sqlite_setting 資料庫 鍵：舊版系統設定（JSON 值解開）
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || true
+import json, sqlite3, sys
+con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+row = con.execute("SELECT value FROM app_setting WHERE key = ?", (sys.argv[2],)).fetchone()
+print(json.loads(row[0]) if row and row[0] else "")
+PY
+}
+
+same_fs() { [[ "$(stat -c %d "$1")" == "$(stat -c %d "$2")" ]]; }
+
+move_tree() {  # move_tree 來源 目的：同一個檔案系統用 mv（瞬間完成、硬連結不變），否則 rsync -aH（保留硬連結，來源保留）
+  local src="$1" dst="$2"
+  install -d -m 755 "$(dirname "$dst")"
+  if [[ -d "$dst" ]] && [[ -z "$(ls -A "$dst")" ]]; then rmdir "$dst"; fi
+  if [[ ! -e "$dst" ]] && same_fs "$src" "$(dirname "$dst")"; then
+    mv "$src" "$dst"
+    echo mv
+  else
+    local need free
+    need=$(du -sk "$src" | awk '{print $1}')
+    free=$(df -Pk "$(dirname "$dst")" | awk 'NR==2 {print $4}')
+    (( free > need + need / 10 )) || die "$(dirname "$dst") 空間不足：需要 $((need / 1024)) MB，剩 $((free / 1024)) MB。"
+    rsync -aH --delete "$src/" "$dst/"
+    echo rsync
+  fi
+}
+
+legacy_snapshot() {
+  step "轉換前快照 $SNAP"
+  install -d -m 700 "$SNAP" "$SNAP/systemd" "$SNAP/nginx" "$SNAP/parked"
+  cp -a "$LEGACY_DIR/.env" "$SNAP/legacy.env"
+  [[ -d "$LEGACY_ETC" ]] && cp -a "$LEGACY_ETC" "$SNAP/etc-dailyreport"
+  local f u en=()
+  for f in "$SYSTEMD_DIR"/dailyreport*; do [[ -e "$f" ]] && cp -a "$f" "$SNAP/systemd/"; done
+  for f in "$NGINX_DIR/sites-available/dailyreport" "$NGINX_DIR/dailyreport-proxy.conf"; do [[ -e "$f" ]] && cp -a "$f" "$SNAP/nginx/"; done
+  for u in "${LEGACY_UNITS[@]}"; do [[ "$(systemctl is-enabled "$u" 2>/dev/null)" == enabled ]] && en+=("$u"); done
+  local db bset broot
+  db="$(legacy_db_path)"
+  [[ -f "$db" ]] || die "找不到舊版資料庫 $db"
+  bset="$(sqlite_setting "$db" backup_dir)"
+  broot="${bset:-$(env_get "$LEGACY_DIR/.env" DR_BACKUP_DIR)}"
+  broot="${broot:-$ROOT/var/backups/dailyreport}"
+  {
+    echo "PROJECT=$P"
+    echo "STARTED=$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "LEGACY_HEAD=$(git -C "$LEGACY_DIR" rev-parse HEAD 2>/dev/null || echo ?)"
+    echo "LEGACY_VERSION=$(cat "$LEGACY_DIR/VERSION" 2>/dev/null || echo ?)"
+    echo "LEGACY_ENABLED=${en[*]}"
+    echo "LEGACY_NGINX_ENABLED=$([[ -e "$NGINX_DIR/sites-enabled/dailyreport" ]] && echo 1 || echo 0)"
+    echo "LEGACY_DB=$db"
+    echo "LEGACY_BACKUP_SETTING=$bset"
+    echo "LEGACY_BACKUP_ROOT=$broot"
+    echo "LEGACY_INST_OWNER=$(stat -c %U:%G "$LEGACY_DIR/instance")"
+    echo "LEGACY_BACKUP_OWNER=$( [[ -d "$broot" ]] && stat -c %U:%G "$broot" || true)"
+    echo "snapshot=1"
+  } >> "$SNAP/state"
+  chmod 600 "$SNAP/state"
+  info "舊版 v$(st_get LEGACY_VERSION)（$(st_get LEGACY_HEAD | cut -c1-7)），設定、服務與 nginx 設定已複製"
+}
+
+legacy_final_backup() {
+  step "舊版最後一次備份"
+  local db
+  db="$(st_get LEGACY_DB)"
+  # 一定有的保險：SQLite 線上備份到快照資料夾（不依賴舊版程式）
+  python3 - "$db" "$SNAP/final-dailyreport.db" <<'PY' || die "舊版資料庫備份失敗（$db）"
+import sqlite3, sys
+src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+ok = dst.execute("PRAGMA quick_check").fetchone()[0]
+dst.close()
+sys.exit(0 if ok == "ok" else f"quick_check: {ok}")
+PY
+  chmod 600 "$SNAP/final-dailyreport.db"
+  info "資料庫副本：$SNAP/final-dailyreport.db（$(du -h "$SNAP/final-dailyreport.db" | cut -f1)）"
+  # 與網頁相同格式的完整備份（舊版程式還是 v4 時）：可以用舊版還原
+  if [[ "$(st_get LEGACY_VERSION)" == 4.* && -f "$LEGACY_DIR/scripts/dailyreport.sh" ]]; then
+    local out
+    if out="$(bash "$LEGACY_DIR/scripts/dailyreport.sh" backup --no-prune 2>&1)"; then
+      info "$(grep -m1 備份完成 <<<"$out" | sed 's/\x1b\[[0-9;]*m//g' || echo 舊版格式備份完成)"
+      st_set LEGACY_FINAL_BACKUP "$(grep -oE '/[^ ]+/20[0-9]{6}-[0-9]{6}-[A-Za-z0-9]+' <<<"$out" | head -n1)"
+    else
+      warn "舊版格式備份失敗（資料庫副本已保存，可繼續）：$(tail -n2 <<<"$out")"
+    fi
+  fi
+}
+
+legacy_stop() {
+  step "停止並停用舊版服務"
+  local u
+  for u in "${LEGACY_UNITS[@]}"; do systemctl disable --now -q "$u" 2>/dev/null || true; done
+  for u in "${LEGACY_UNITS[@]}"; do
+    systemctl is-active -q "$u" 2>/dev/null && die "$u 無法停止：sudo systemctl status $u"
+  done
+  info "${LEGACY_UNITS[*]}"
+}
+
+legacy_clone() {  # 全新的程式目錄：從 Git 來源下載；無法連線時從舊版目錄複製後改回原本的 Git 來源
+  step "程式碼 $P_CODE"
+  if [[ ! -d "$P_CODE/.git" ]]; then
+    install -d -m 755 "$OPT_BASE"
+    if ! git clone -q --branch "$BRANCH" "$REPO" "$P_CODE" 2>/dev/null; then
+      warn "無法從 $REPO 下載，改從 $LEGACY_DIR 複製"
+      rm -rf "$P_CODE"
+      git clone -q --no-checkout "$LEGACY_DIR" "$P_CODE"
+      git -C "$P_CODE" fetch -q "$LEGACY_DIR" "+refs/remotes/origin/*:refs/remotes/origin/*"
+      git -C "$P_CODE" checkout -q -B "$BRANCH" "origin/$BRANCH"
+    fi
+  fi
+  git -C "$P_CODE" remote set-url origin "$REPO"
+  # 轉換完成前每次執行都取得最新的程式：中途因程式問題失敗時，修正推上去後重跑就會用到修正後的版本
+  if git -C "$P_CODE" fetch -q origin "$BRANCH" 2>/dev/null; then git -C "$P_CODE" reset -q --hard "origin/$BRANCH"
+  elif st_done code; then warn "無法從 $REPO 取得最新的程式，沿用目前的版本"; fi
+  [[ -f "$P_CODE/scripts/rallydrs.sh" && -d "$P_CODE/migrations" ]] \
+    || die "$P_CODE 不是 v5 以上的程式（origin/$BRANCH 沒有 migrations/）：確認 Git 來源 $REPO。"
+  info "v$(cat "$P_CODE/VERSION" 2>/dev/null || echo ?)（$(git -C "$P_CODE" rev-parse --short HEAD)），Git 來源 $REPO"
+  st_done code || st_set code
+}
+
+legacy_move_instance() {
+  step "搬移資料 $LEGACY_DIR/instance → $P_INST"
+  local src="$LEGACY_DIR/instance" mode
+  if st_done moved_instance; then info "已搬移（$(st_get moved_instance)）"
+  else
+    [[ -d "$src" ]] || die "找不到 $src"
+    if [[ -d "$P_INST" && -n "$(ls -A "$P_INST" 2>/dev/null)" ]] && same_fs "$src" "$LIB_BASE"; then
+      die "$P_INST 已經有資料，不能覆蓋。確認後移走再重跑。"
+    fi
+    mode="$(move_tree "$src" "$P_INST")"
+    st_set moved_instance "$mode"
+    info "$( [[ $mode == mv ]] && echo "同一個檔案系統：直接搬移" || echo "不同檔案系統：rsync -aH 複製（舊位置保留）")"
+  fi
+  # 舊的網頁要求檔不能帶過去（否則新的升級觸發器一啟動就會執行）
+  rm -f "$P_INST/upgrade_request/request.json" "$P_INST/tls_request/request.json"
+  chown -hR "$P_USER:$P_USER" "$P_INST"
+  chmod 700 "$P_INST"
+}
+
+legacy_move_backups() {
+  step "備份資料夾"
+  local broot bset legacy_default="$ROOT/var/backups/dailyreport" mode
+  broot="$(st_get LEGACY_BACKUP_ROOT)"; bset="$(st_get LEGACY_BACKUP_SETTING)"
+  if st_done moved_backups; then
+    info "已處理（$(st_get moved_backups)）"
+    claim_backup_root "$( [[ "$(st_get moved_backups)" == custom ]] && echo "$broot" || echo "$P_BAK")"
+    return
+  fi
+  if [[ "$broot" == "$legacy_default" ]]; then
+    if [[ -d "$P_BAK" && -n "$(ls -A "$P_BAK" 2>/dev/null)" ]]; then die "$P_BAK 已經有檔案，不能覆蓋。確認後移走再重跑。"; fi
+    if [[ -d "$broot" ]]; then
+      mode="$(move_tree "$broot" "$P_BAK")"
+      chown -hR "$P_USER:$P_USER" "$P_BAK"
+      chmod 700 "$P_BAK"
+      info "$broot → $P_BAK（$mode，增量備份的硬連結保留）"
+    else
+      mode=none
+    fi
+    [[ -n "$bset" ]] && st_set RESET_BACKUP_SETTING 1
+  else
+    # 自訂位置（例如 NAS）：保留原位，交給專案帳號寫入
+    mode=custom
+    if [[ -d "$broot" && "$(stat -c %U "$broot")" == "$LEGACY_USER" ]]; then
+      if chown -hR "$P_USER:$P_USER" "$broot" 2>/dev/null; then st_set CUSTOM_BACKUP_CHOWN 1
+      else warn "無法變更 $broot 的擁有者（NAS 掛載？）：請讓 $P_USER 可以寫入"; fi
+    fi
+    info "沿用系統設定的備份位置 $broot"
+  fi
+  st_set moved_backups "$mode"
+  claim_backup_root "$( [[ "$mode" == custom ]] && echo "$broot" || echo "$P_BAK")"
+}
+
+# v4 的備份沒有專案資訊：服務啟動前就以專案帳號寫入備份位置的標記，舊備份才會被認定為這個專案的
+# （沒有標記的位置裡的 v4 備份，任何專案都不能認領）
+claim_backup_root() {
+  local dir="$1" owner
+  [[ -d "$dir" ]] || return 0
+  owner="$(as_user python3 -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("project") or "?")
+except FileNotFoundError:
+    pass
+except Exception:
+    print("?")' "$dir/.rallydrs-project" 2>/dev/null || true)"
+  if [[ -n "$owner" ]]; then
+    [[ "$owner" == "$P" ]] || warn "備份位置 $dir 標記為專案 $owner，不是 $P：舊備份不會列在專案 $P，請確認後修正 $dir/.rallydrs-project"
+    return 0
+  fi
+  # shellcheck disable=SC2016  # $1、$2 由 sh 展開
+  if as_user sh -c 'umask 077; printf "{\"project\": \"%s\", \"created_at\": \"%s\"}" "$2" "$(date +%Y-%m-%dT%H:%M:%S)" > "$1/.rallydrs-project.tmp" && mv -f "$1/.rallydrs-project.tmp" "$1/.rallydrs-project"' \
+       _ "$dir" "$P" 2>/dev/null; then
+    info "備份位置 $dir 標記為專案 $P"
+  else
+    warn "無法在 $dir 寫入專案標記（$P_USER 沒有寫入權限？）：讓 $P_USER 可以寫入後重跑，否則舊備份不會列在專案 $P"
+  fi
+}
+
+legacy_app_env() {
+  local line extra k kv
+  # SECRET_KEY 原樣沿用（同一行文字，systemd 解析結果相同）：登入狀態、加密的 AI 金鑰與用戶端密碼都依賴它
+  line="$(grep -E '^[[:space:]]*SECRET_KEY[[:space:]]*=' "$SNAP/legacy.env" | tail -n1 | sed -E 's/^[[:space:]]+//')"
+  [[ -n "$line" ]] || die "舊版 .env 沒有 SECRET_KEY"
+  LEGACY_SECRET_LINE="$line"
+  write_app_env
+  [[ "$(env_get "$P_ENV" SECRET_KEY)" == "$(env_get "$SNAP/legacy.env" SECRET_KEY)" ]] || die "SECRET_KEY 沿用失敗（解析結果不同）"
+  info "SECRET_KEY 已沿用（sha256 $(env_get "$P_ENV" SECRET_KEY | sha256sum | cut -c1-12)… 與舊版相同）"
+  # 其他舊版設定（例如 LDAP_CA_CERT）原樣帶到這個專案的 app.env，舊路徑改成新路徑
+  local managed=" SECRET_KEY DATABASE_URL PUBLIC_URL BEHIND_PROXY COOKIE_SECURE DR_PROJECT DR_PROJECT_NAME DR_INSTANCE_DIR DR_DIR DR_BACKUP_DIR UPGRADE_STATE_DIR DR_NO_DOTENV DR_PORT DR_WEB_WORKERS DR_PROXY_TOKEN FLASK_DEBUG "
+  read_envfile "$SNAP/legacy.env"
+  for kv in "${ENVV[@]}"; do
+    k="${kv%%=*}"
+    [[ "$managed" == *" $k "* ]] && continue
+    extra="${kv#*=}"
+    extra="${extra//"$LEGACY_DIR/instance"/$P_INST}"
+    [[ "$extra" == *[[:space:]\"\\]* ]] && { warn "舊版設定 $k 含特殊字元，未帶入，請手動檢查 $P_ENV"; continue; }
+    set_env "$P_ENV" "$k" "$extra"
+    info "沿用舊版設定 $k"
+  done
+}
+
+legacy_create_db() {
+  if st_done converted; then return; fi
+  # 還沒轉換完成：資料庫只有這次轉換寫入的內容，重新建立一個空的
+  if [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'")" == 1 ]]; then
+    st_done db_created || die "資料庫 $P_DB 已存在而且不是這次轉換建立的，已停止（不會覆蓋）。"
+    step "清除上次未完成的轉換（資料庫 $P_DB）"
+    terminate_backends
+    pg_admin -c "DROP DATABASE \"$P_DB\""
+  fi
+  provision_db
+  st_done db_created || st_set db_created
+}
+
+legacy_convert() {
+  step "SQLite → PostgreSQL（flask migrate-from-sqlite）"
+  if st_done converted; then info "已轉換"; return; fi
+  local db rel
+  db="$(st_get LEGACY_DB)"
+  if [[ "$db" == "$LEGACY_DIR/instance/"* ]]; then
+    rel="${db#"$LEGACY_DIR/instance/"}"
+    db="$P_INST/$rel"
+    st_set LEGACY_DB_REL "$rel"
+  else
+    install -o "$P_USER" -g "$P_USER" -m 600 "$db" "$P_LIB/legacy-source.db"
+    db="$P_LIB/legacy-source.db"
+  fi
+  [[ -f "$db" ]] || die "找不到要轉換的資料庫 $db"
+  local out
+  out="$(flask_p db upgrade 2>&1)" || { echo "$out" >&2; die "資料庫結構建立失敗"; }
+  flask_p migrate-from-sqlite --source "$db" || die "轉換失敗（見上方訊息）。修正後可直接重跑 migrate-legacy；或 sudo rallydrs rollback-legacy 退回舊版。"
+  st_set converted
+  rm -f "$P_LIB/legacy-source.db"
+}
+
+legacy_park_db() {  # 轉換完成後，把 SQLite 檔移出資料夾（否則每次備份都會複製一份）；退回舊版時移回
+  local rel f
+  rel="$(st_get LEGACY_DB_REL)"
+  [[ -n "$rel" ]] || return 0
+  st_done parked_db && return 0
+  for f in "$rel" "$rel-wal" "$rel-shm" "$rel-journal"; do
+    [[ -e "$P_INST/$f" ]] || continue
+    install -d -m 700 "$SNAP/parked/$(dirname "$f")"
+    mv "$P_INST/$f" "$SNAP/parked/$f"
+  done
+  st_set parked_db
+  info "舊版資料庫檔移到 $SNAP/parked/（退回舊版時移回）"
+}
+
+legacy_cert() {  # 舊版的公司 CA 憑證涵蓋新網址時沿用
+  local tls cert key
+  tls="$(legacy_conf TLS)"; cert="$(legacy_conf CERT)"; key="$(legacy_conf KEY)"
+  [[ "$tls" == custom && -f "$ROOT$cert" && -f "$ROOT$key" ]] || return 0
+  load_host_conf
+  [[ "$TLS" == custom ]] && return 0
+  if cert_covers "$ROOT$cert" "$P.$DOMAIN" && openssl x509 -in "$ROOT$cert" -noout -checkend 0 >/dev/null 2>&1; then
+    info "舊版的公司 CA 憑證涵蓋 $P.$DOMAIN，沿用"
+    cmd_host_tls --cert "$ROOT$cert" --key "$ROOT$key" --force
+  else
+    warn "舊版的憑證不包含 $P.$DOMAIN，目前改用自簽憑證：取得涵蓋 *.$DOMAIN 的憑證後執行 sudo rallydrs host-tls --cert … --key …"
+  fi
+}
+
+find_snapshot() {  # find_snapshot <專案|空白> [all]：最近一次（未退回的）轉換快照
+  local ds=() d p st i
+  for d in "$LIB_BASE"/_legacy-*; do [[ -f "$d/state" ]] && ds+=("$d"); done
+  for ((i = ${#ds[@]} - 1; i >= 0; i--)); do
+    d="${ds[$i]}"
+    p="$(sed -n 's/^PROJECT=//p' "$d/state" | tail -n1)"
+    st="$(sed -n 's/^STATUS=//p' "$d/state" | tail -n1)"
+    [[ -z "$1" || "$p" == "$1" ]] || continue
+    [[ "$st" == rolledback ]] && continue
+    echo "$d"
+    return 0
+  done
+  return 0
+}
+
+cmd_migrate_legacy() {
+  need_root
+  [[ -n "${P:-}" ]] || die "用法：rallydrs migrate-legacy --project cfxd"
+  local o_repo="" o_branch=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --repo) o_repo="$2"; shift 2 ;;
+      --branch) o_branch="$2"; shift 2 ;;
+      *) die "migrate-legacy 不認得的選項 $1（--repo、--branch）" ;;
+    esac
+  done
+  [[ -d "$LEGACY_DIR" && -f "$LEGACY_DIR/.env" ]] || die "找不到舊版安裝（$LEGACY_DIR/.env）。"
+  lock_host
+  load_host_conf
+  set_project "$P"
+  lock_project
+  SNAP="$(find_snapshot "$P")"
+  if [[ -n "$SNAP" && "$(st_get STATUS)" == "done" ]]; then
+    echo "${G}專案 $P 已經從舊版轉換完成${N}（$SNAP）。"
+    info "退回舊版：sudo rallydrs rollback-legacy"
+    cmd_doctor || true
+    return 0
+  fi
+  if [[ -f "$P_CONF" && -z "$(conf_value "$P_CONF" MIGRATED_FROM)" ]]; then
+    die "專案 $P 已經是全新安裝（$P_CONF），不能再從舊版轉換。"
+  fi
+  local t0=$SECONDS
+  echo "${B}舊版轉換：$LEGACY_DIR → 專案 $P（https://$P_HOSTNAME/）${N}"
+  if [[ -z "$SNAP" ]]; then
+    install -d -m 755 "$LIB_BASE"
+    SNAP="$LIB_BASE/_legacy-$(date +%Y%m%d-%H%M%S)"
+    legacy_snapshot
+  else
+    info "繼續上次未完成的轉換（$SNAP）"
+  fi
+  # 1. 停舊服務 → 最後一次備份（停止後不會再有寫入）
+  st_done stopped || { legacy_stop; st_set stopped; }
+  st_done final_backup || { legacy_final_backup; st_set final_backup; }
+  # 2. 主機層：套件、PostgreSQL、入口頁、憑證（先拿掉舊版的 default_server 站台）
+  if ! st_done host_setup; then
+    rm -f "$NGINX_DIR/sites-enabled/dailyreport"
+    local ntp
+    ntp="$(legacy_conf NTP)"
+    # 主機第一次設定：程式來源沿用舊版的 Git 來源（或 --repo）
+    local hargs=()
+    if [[ ! -f "$HOST_CONF" ]]; then
+      hargs+=(--repo "${o_repo:-$(git -C "$LEGACY_DIR" remote get-url origin 2>/dev/null || echo "$DEFAULT_REPO")}")
+      [[ -n "$o_branch" ]] && hargs+=(--branch "$o_branch")
+    fi
+    RALLYDRS_FROM_MIGRATE=1 cmd_host_setup ${ntp:+--ntp "$ntp"} "${hargs[@]}"
+    legacy_cert
+    st_set host_setup
+  fi
+  load_host_conf
+  set_project "$P"
+  # 3. 專案：帳號、程式、套件、資料夾
+  load_project_conf
+  NAME="${NAME:-$( [[ "$P" == cfxd ]] && echo "CFXD SLA" || echo "${P^^}")}"
+  REPO="${o_repo:-${REPO:-$(git -C "$LEGACY_DIR" remote get-url origin 2>/dev/null || echo "$HOST_REPO")}}"
+  BRANCH="${o_branch:-${BRANCH:-$HOST_BRANCH}}"
+  WORKERS="${WORKERS:-$(legacy_conf WORKERS)}"
+  local la; la="$(legacy_conf ADMIN_USER)"; [[ -n "$la" && "$ADMIN_USER" == sysadmin ]] && ADMIN_USER="$la"
+  # shellcheck disable=SC2034  # save_project_conf 以間接參照寫入
+  MIGRATED_FROM="$LEGACY_DIR"
+  local lh; lh="$(legacy_conf HOST)"
+  # 舊網址（主機名稱，不是 IP、不在新網域下）轉到新網址
+  if [[ -n "$lh" && -z "$LEGACY_HOSTS" && ! "$lh" =~ ^[0-9.]+$ && "$lh" != *:* && "$lh" != *".$DOMAIN" && "$lh" != "$DOMAIN" ]]; then
+    LEGACY_HOSTS="$lh"
+  fi
+  validate_project_conf
+  alloc_port
+  create_project_user
+  stop_project_units   # 上次未完成的轉換可能已啟動新服務：root 操作資料夾前先停止
+  legacy_clone
+  setup_code_perms
+  setup_venv
+  ensure_ocr_model
+  setup_project_dirs_nodata
+  # 4. 資料：instance 與備份搬移（硬連結保留）
+  legacy_move_instance
+  legacy_move_backups
+  setup_project_dirs
+  legacy_app_env
+  save_project_conf
+  # 5. 資料庫：建立 → 結構 → 轉換 → 基本資料
+  legacy_create_db
+  legacy_convert
+  legacy_park_db
+  db_migrate
+  init_admin   # 舊版已有本機緊急帳號時不變更
+  if [[ "$(st_get RESET_BACKUP_SETTING)" == 1 ]] && ! st_done backup_setting_reset; then
+    flask_p config-set backup_dir "" >/dev/null && st_set backup_setting_reset && info "備份位置改為預設 $P_BAK"
+  fi
+  # 6. nginx、服務、健檢
+  write_project_nginx
+  start_project_units
+  wait_healthy
+  st_set STATUS "done"
+  st_set FINISHED "$(date '+%Y-%m-%d %H:%M:%S')"
+  echo
+  echo "${G}${B}轉換完成${N}（$(( SECONDS - t0 )) 秒）"
+  echo "  新網址：${B}https://$P_HOSTNAME/${N}$([[ -n "$LEGACY_HOSTS" ]] && echo "（舊網址 $LEGACY_HOSTS 自動轉過來）")"
+  echo "  DNS：$P_HOSTNAME 要指到這台主機"
+  [[ -n "${ADMIN_PW:-}" ]] && echo "  舊版沒有本機緊急帳號，已建立：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}（也存在 $P_ETC/.admin-initial-password）"
+  echo "  轉換前快照：$SNAP（舊版設定、服務、資料庫副本）"
+  echo "  舊版程式 $LEGACY_DIR 保留未動；確認新系統正常一段時間後可刪除（刪除後無法退回）。"
+  echo "  有問題要退回舊版：sudo rallydrs rollback-legacy（轉換後在新系統的變更不會帶回）"
+  echo
+  cmd_doctor || true
+}
+
+setup_project_dirs_nodata() {  # 搬移資料前：只建立上層資料夾（instance 與備份由搬移產生）
+  install -d -m 755 "$ETC_BASE" "$LIB_BASE" "$BAK_BASE"
+  install -d -o root -g "$P_USER" -m 750 "$P_ETC" "$P_LIB" "$P_STATE"
+}
+
+move_back() {  # move_back 新位置 舊位置 方式：退回時搬回（rsync 方式的舊位置原本就還在）
+  local cur="$1" old="$2" mode="$3"
+  case "$mode" in
+    mv)
+      if [[ -d "$cur" && ! -e "$old" ]]; then mv "$cur" "$old"; info "$cur → $old"
+      elif [[ -d "$old" ]]; then info "$old 已在原位"
+      else warn "找不到 $cur，略過"; fi ;;
+    rsync) info "$old 原本就保留（rsync 複製）；新位置 $cur 未刪除" ;;
+  esac
+}
+
+cmd_rollback_legacy() {
+  need_root
+  lock_host
+  load_host_conf
+  SNAP="$(find_snapshot "${P:-}")"
+  [[ -n "$SNAP" ]] || die "找不到轉換快照（$LIB_BASE/_legacy-*），沒有可以退回的轉換。"
+  set_project "$(st_get PROJECT)"
+  local p others=()
+  while read -r p; do [[ -n "$p" && "$p" != "$P" ]] && others+=("$p"); done < <(projects)
+  ((${#others[@]})) && die "這台主機已有其他專案（${others[*]}），無法退回單一系統的舊版。"
+  lock_project
+  echo "${B}退回舊版：專案 $P → $LEGACY_DIR${N}（快照 $SNAP）"
+  warn "轉換後在新系統（PostgreSQL）的變更不會帶回舊版；新資料庫改名保留。"
+  if [[ "${OPT_YES:-0}" != 1 ]]; then
+    if { : < /dev/tty; } 2>/dev/null; then
+      local ans
+      read -r -p "    確定退回？輸入 yes 繼續：" ans < /dev/tty || ans=""
+      [[ "$ans" == yes ]] || die "已取消"
+    else
+      die "非互動執行請加 --yes"
+    fi
+  fi
+  step "停止並停用新服務"
+  systemctl disable --now -q "$P_TARGET" "rallydrs-upgrade@$P.path" 2>/dev/null || true
+  systemctl stop "${P_UNITS[@]}" 2>/dev/null || true
+  if st_done db_created && [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'" 2>/dev/null)" == 1 ]]; then
+    local keep
+    keep="${P_DB}_rb_$(date +%Y%m%d%H%M%S)"
+    terminate_backends
+    pg_admin -c "ALTER DATABASE \"$P_DB\" RENAME TO \"$keep\""
+    info "新資料庫改名為 $keep（保留，不再使用時 sudo -u postgres dropdb $keep）"
+  fi
+  step "nginx"
+  if [[ -e "$P_NGINX" ]]; then mv -f "$P_NGINX" "$SNAP/nginx/rallydrs-$P.conf.rolledback"; fi
+  rm -f "$NGINX_DIR/sites-enabled/rallydrs-$P.conf" "$NGINX_DIR/sites-enabled/$(basename "$HOST_NGINX")"
+  [[ "$(st_get LEGACY_NGINX_ENABLED)" == 1 && -f "$NGINX_DIR/sites-available/dailyreport" ]] \
+    && ln -sfn "$NGINX_DIR/sites-available/dailyreport" "$NGINX_DIR/sites-enabled/dailyreport"
+  step "資料搬回"
+  local rel f
+  rel="$(st_get LEGACY_DB_REL)"
+  if st_done parked_db && [[ -n "$rel" ]]; then
+    for f in "$rel" "$rel-wal" "$rel-shm" "$rel-journal"; do
+      [[ -e "$SNAP/parked/$f" ]] || continue
+      if [[ "$(st_get moved_instance)" == mv ]]; then
+        if [[ -d "$P_INST" ]]; then mv "$SNAP/parked/$f" "$P_INST/$f"; else mv "$SNAP/parked/$f" "$LEGACY_DIR/instance/$f"; fi
+      fi
+    done
+  fi
+  st_done moved_instance && move_back "$P_INST" "$LEGACY_DIR/instance" "$(st_get moved_instance)"
+  [[ -d "$LEGACY_DIR/instance" ]] && chown -hR "$(st_get LEGACY_INST_OWNER)" "$LEGACY_DIR/instance"
+  local broot bowner
+  broot="$(st_get LEGACY_BACKUP_ROOT)"; bowner="$(st_get LEGACY_BACKUP_OWNER)"
+  case "$(st_get moved_backups)" in
+    mv|rsync) move_back "$P_BAK" "$broot" "$(st_get moved_backups)"
+              [[ -d "$broot" && -n "$bowner" ]] && chown -hR "$bowner" "$broot" ;;
+  esac
+  if [[ "$(st_get CUSTOM_BACKUP_CHOWN)" == 1 && -d "$broot" && -n "$bowner" ]]; then chown -hR "$bowner" "$broot" || true; fi
+  step "啟動舊版服務"
+  systemctl daemon-reload
+  local u en
+  en="$(st_get LEGACY_ENABLED)"
+  for u in $en; do systemctl enable -q "$u" 2>/dev/null || true; done
+  for u in $en; do systemctl start "$u" 2>/dev/null || warn "$u 無法啟動"; done
+  if nginx_apply; then info "nginx 已改回舊版站台"; else warn "nginx 設定有錯誤：sudo nginx -t"; fi
+  local i ok=0
+  for i in $(seq 1 60); do
+    curl --noproxy "*" -fsS -m 3 "http://127.0.0.1:$LEGACY_PORT/healthz" 2>/dev/null | grep -q '"ok"' && { ok=1; break; }
+    sleep 1
+  done
+  st_set STATUS rolledback
+  st_set ROLLED_BACK "$(date '+%Y-%m-%d %H:%M:%S')"
+  if [[ $ok == 1 ]]; then echo "${G}${B}已退回舊版${N}：$LEGACY_DIR（127.0.0.1:$LEGACY_PORT 回應正常）"
+  else warn "舊版網頁服務 60 秒內沒有回應：sudo journalctl -u dailyreport -n 50"; fi
+  info "新系統的程式 $P_CODE 與設定 $P_ETC 保留；要再轉換時重跑 sudo rallydrs migrate-legacy --project $P"
+}
+
+# ---------------------------------------------------------------- main
+
+usage() { sed -n '2,/^set -euo pipefail/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+main() {
+  local cmd="" args=() proj=""
+  while (($#)); do
+    case "$1" in
+      --project|-p) [[ $# -ge 2 ]] || die "--project 需要專案代號"; proj="$2"; shift 2; continue ;;
+      --project=*) proj="${1#*=}"; shift; continue ;;
+      --yes|-y) if [[ -n "$cmd" ]]; then OPT_YES=1; shift; continue; fi ;;
+    esac
+    if [[ -z "$cmd" ]]; then
+      cmd="$1"; shift
+      if [[ "$cmd" == flask ]]; then args=("$@"); break; fi
+      continue
+    fi
+    args+=("$1"); shift
+  done
+  P=""
+  case "$cmd" in
+    ""|-h|--help|help) usage; return 0 ;;
+    host-setup) cmd_host_setup "${args[@]}"; return ;;
+    host-tls) cmd_host_tls "${args[@]}"; return ;;
+    list) cmd_list; return ;;
+    rollback-legacy) [[ -n "$proj" ]] && P="$proj"; cmd_rollback_legacy; return ;;
+    doctor|check) need_root; [[ -n "$proj" ]] && { load_host_conf; set_project "$proj"; }; cmd_doctor; return ;;
+    migrate-legacy) [[ -n "$proj" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--repo <Git 來源>] [--branch <分支>]"; P="$proj"; cmd_migrate_legacy "${args[@]}"; return ;;
+  esac
+  [[ -n "$proj" ]] || die "指令 $cmd 需要 --project <專案代號>（這台主機的專案：$(projects | tr '\n' ' ')）"
+  load_host_conf
+  set_project "$proj"
+  case "$cmd" in
+    install) cmd_install "${args[@]}" ;;
+    upgrade) cmd_upgrade "${args[@]}" ;;
+    _post_upgrade) cmd_post_upgrade ;;
+    web-upgrade) cmd_web_upgrade ;;
+    backup) cmd_backup "${args[@]}" ;;
+    restore) cmd_restore "${args[@]}" ;;
+    template) cmd_template "${args[@]}" ;;
+    restart) cmd_restart ;;
+    status) cmd_status ;;
+    flask) need_root; need_project; flask_p "${args[@]}" ;;
+    *) die "不認得的指令 $cmd（rallydrs --help 查看說明）" ;;
+  esac
+}
+
+main "$@"
+exit $?

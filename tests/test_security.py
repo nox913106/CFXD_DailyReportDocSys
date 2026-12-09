@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from test_flow import Browser, app  # noqa: F401  （共用 fixture）
+from test_flow import Browser  # app fixture 在 conftest.py
 
 PW = "a-very-long-pass"
 
@@ -99,11 +99,13 @@ def test_logout_revokes_session(app):  # noqa: F811
     b = Browser(app)
     b.login("alice")
     assert b.c.get("/").status_code == 200
-    stolen = b.c.get_cookie("session").value
+    name = app.config["SESSION_COOKIE_NAME"]  # v5：rallydrs_<專案>（HTTPS 時 __Host-rallydrs_<專案>）
+    assert name == "rallydrs_test"
+    stolen = b.c.get_cookie(name).value
     assert b.c.get("/logout").status_code == 405
     assert b.logout().status_code == 302
     c = app.test_client()
-    c.set_cookie("session", stolen)
+    c.set_cookie(name, stolen)
     r = c.get("/")
     assert r.status_code == 302 and "/login" in r.headers["Location"]
 
@@ -193,11 +195,11 @@ def test_templates_have_no_inline_handlers():
             assert "csp_nonce()" in m.group(1), p
 
 
-def test_refuses_default_secret_key(tmp_path, monkeypatch):
+def test_refuses_default_secret_key(tmp_path, monkeypatch, pg_database):
     monkeypatch.delenv("FLASK_DEBUG", raising=False)
     monkeypatch.setenv("AUTH_MODE", "ldap")
     monkeypatch.setenv("SECRET_KEY", "dev-only-change-me")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'x.db'}")
+    monkeypatch.setenv("DATABASE_URL", pg_database)
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "u"))
     from app import create_app
 

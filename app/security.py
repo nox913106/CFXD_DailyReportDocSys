@@ -266,3 +266,57 @@ def install():
 
     if not event.contains(Session, "before_flush", _on_flush):
         event.listen(Session, "before_flush", _on_flush)
+
+
+# ---------------------------------------------------------------- 來源檢查（跨站請求）
+
+UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+SAME_SITE_FETCH = ("same-origin", "none")
+
+
+def _origin_of(scheme, host):
+    """scheme://host，去掉預設埠（https 的 :443、http 的 :80），與瀏覽器送的 Origin 格式相同。"""
+    scheme = (scheme or "").lower()
+    host = (host or "").lower()
+    default = {"https": ":443", "http": ":80"}.get(scheme)
+    if default and host.endswith(default):
+        host = host[: -len(default)]
+    return f"{scheme}://{host}"
+
+
+def cross_origin_reason():
+    """會改變資料的請求（POST / PUT / PATCH / DELETE）必須來自本站自己的網址：
+    - 有 Origin 標頭時必須等於這個請求的 scheme://host（nginx 後方由 ProxyFix 取得 https 與主機名稱）；
+    - 沒有 Origin 時，Sec-Fetch-Site 必須沒有或是 same-origin / none（網址列、書籤）。
+    同一台主機的其他專案（不同子網域）屬於 same-site 但不是 same-origin，一律擋下。
+    Flask-WTF 的 CSRF token 照常檢查，這是多一層防護。回傳拒絕原因；可以通過時回傳 None。"""
+    if request.method not in UNSAFE_METHODS:
+        return None
+    origin = request.headers.get("Origin")
+    if origin is not None:
+        parts = urlsplit(origin.strip())
+        if origin.strip().lower() == "null" or not parts.scheme or not parts.netloc:
+            return f"Origin {origin[:100]!r} 不是本站"
+        if _origin_of(parts.scheme, parts.netloc) != _origin_of(request.scheme, request.host):
+            return f"Origin {origin[:100]!r} 不是本站"
+        return None
+    site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site and site not in SAME_SITE_FETCH:
+        return f"Sec-Fetch-Site={site[:30]}"
+    return None
+
+
+def install_origin_check(app):
+    """在 CSRF 檢查之前註冊：跨站送來的請求直接 403，不進入任何頁面。"""
+    import logging
+
+    log = logging.getLogger("dailyreport.security")
+
+    @app.before_request
+    def _same_origin_only():
+        reason = cross_origin_reason()
+        if reason:
+            from flask import abort
+
+            log.warning("拒絕跨站請求 %s %s：%s（來源 %s）", request.method, request.path, reason, client_ip())
+            abort(403, description="跨站請求已拒絕")

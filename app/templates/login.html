@@ -1,5 +1,5 @@
 {% extends "_landing.html" %}
-{% block title %}登入 - CFXD SLA 日報系統{% endblock %}
+{% block title %}登入 - {{ SITE_TITLE }}{% endblock %}
 {% block card %}
 <form method="post" class="login-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

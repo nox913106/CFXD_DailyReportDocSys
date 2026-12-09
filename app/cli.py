@@ -9,6 +9,31 @@ from werkzeug.security import generate_password_hash
 
 
 def register_cli(app):
+    @app.cli.command("seed")
+    def seed_cmd():
+        """寫入主檔與一次性資料轉換（可重複執行）。安裝 / 升級時在 flask db upgrade 之後執行。"""
+        from .dbcheck import SchemaNotCurrent, verify_head
+        from .seed import run_seed
+
+        try:
+            verify_head()
+        except SchemaNotCurrent as e:
+            raise click.ClickException(str(e)) from None
+        done = run_seed()
+        click.echo("已完成：" + "、".join(done) if done else "資料已是最新，不需要變更。")
+
+    @app.cli.command("migrate-from-sqlite")
+    @click.option("--source", required=True, type=click.Path(dir_okay=False), help="舊版的 SQLite 資料庫（dailyreport.db）")
+    @click.option("--dry-run", is_flag=True, help="只檢查並列出要清理的資料，不寫入（實際轉入一次後整個回復）")
+    def migrate_from_sqlite(source, dry_run):
+        """一次性：把舊版 SQLite 資料庫轉入 PostgreSQL（目標需已 flask db upgrade，而且還沒有任何日報）。"""
+        from .sqlite_migrate import ConvertError, convert
+
+        try:
+            convert(source, dry_run=dry_run, echo=click.echo)
+        except ConvertError as e:
+            raise click.ClickException(str(e)) from None
+
     @app.cli.command("import-xlsx")
     @click.argument("folder", type=click.Path(exists=True))
     @click.option("--user", "username", required=True, help="匯入者帳號（記在審核歷程與稽核紀錄）")
@@ -138,12 +163,44 @@ def register_cli(app):
 
     @app.cli.command("backup")
     @click.option("--no-prune", is_flag=True, help="不刪除超過保留份數的舊備份（還原前的保險備份用）")
-    def backup_cmd(no_prune):
+    @click.option("--install-conf", type=click.File("rb"), default=None,
+                  help="一併放進備份的主機設定 install.conf（- 表示從 stdin 讀取；rallydrs backup 使用）")
+    def backup_cmd(no_prune, install_conf):
         """立即備份到「系統設定 → 備份還原」設定的位置（以服務帳號執行）。"""
-        from .backup import create
+        from .backup import BackupError, create
 
-        name, size = create("cli", prune=not no_prune)
+        extra = {}
+        if install_conf is not None:
+            data = install_conf.read(1 << 20)
+            if data:
+                extra["install.conf"] = data
+        try:
+            name, size = create("cli", prune=not no_prune, extra=extra)
+        except BackupError as e:
+            raise click.ClickException(str(e)) from None
         click.echo(f"{name}\t{size}")
+
+    @app.cli.command("restore-backup")
+    @click.argument("name")
+    @click.option("--other-install", is_flag=True,
+                  help="允許還原同專案代號、另一個系統實例的備份（主機重新安裝後的救援）；其他專案的備份一律拒絕")
+    def restore_backup_cmd(name, other_install):
+        """從備份位置中的一份備份還原（主機救援用；網頁可以開啟時請用「系統設定 → 備份還原」）。
+        與網頁相同：先自動備份目前資料，比備份新的稽核紀錄會保留。"""
+        from . import backup, db, maint
+        from .models import AuditLog
+
+        try:
+            newer = maint.audit_after(backup.audit_max_id(backup.path_of(name, allow_other_install=other_install)))
+            pre = backup.restore(name, allow_other_install=other_install)
+        except backup.BackupError as e:
+            raise click.ClickException(str(e)) from None
+        maint.end_stale_jobs()
+        maint._put_back(newer)
+        db.session.add(AuditLog(action="restore", actor_id=None, target=name,
+                                detail=f"主機指令還原；還原前備份 {pre}；還原後保留 {len(newer)} 筆比備份新的稽核紀錄"))
+        db.session.commit()
+        click.echo(f"已還原 {name}；還原前的資料已備份為 {pre}")
 
     @app.cli.command("config-get")
     @click.argument("key")
@@ -177,11 +234,24 @@ def register_cli(app):
 
     @app.cli.command("doctor-json")
     def doctor_json():
-        """部署健檢（應用程式內部項目），輸出 JSON 給 scripts/dailyreport.sh doctor。"""
+        """部署健檢（應用程式內部項目），輸出 JSON 給 rallydrs --project <專案> doctor（舊版 scripts/dailyreport.sh doctor）。"""
         import json
 
+        from .dbcheck import status
         from .doctor import run
 
+        try:
+            cur, head = status()
+        except Exception:  # noqa: BLE001  連不上資料庫：完整健檢會列為連線失敗
+            cur = head = None
+        if cur != head:
+            # 結構不是最新版（例如升級失敗）：其他項目會查詢不存在的欄位，只列資料庫的項目（含「結構版本」與修正方式）
+            from .doctor import _db_items
+
+            out = []
+            _db_items(out, "資料庫")
+            click.echo(json.dumps(out, ensure_ascii=False))
+            return
         click.echo(json.dumps(run(), ensure_ascii=False))
 
     @app.cli.command("grant-admin")

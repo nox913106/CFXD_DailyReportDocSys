@@ -95,6 +95,7 @@ def suggest(snap, caller=None):
     if not providers:
         raise RuntimeError("沒有可用的 AI 服務（請到「系統設定」新增或啟用，或確認本期額度 / 預算）")
     msgs = build_messages(snap)
+    prov.end_transaction()  # 讀取都完成了：呼叫 AI 服務的期間不持有交易（列鎖）
     errors = []
     for p in providers:
         try:
@@ -122,14 +123,22 @@ def claim_next(db, now=None):
     for s in CheckReport.query.filter(CheckReport.ai_status == "running", CheckReport.ai_started_at < now - STALE_AFTER):
         s.ai_status = "pending"
     db.session.commit()
-    for cand in CheckReport.query.filter_by(ai_status="pending").order_by(CheckReport.id).limit(20):
-        if _ocr_waiting(cand.report) and cand.created_at > now - OCR_WAIT:
-            continue  # 截圖還在辨識，等辨識完再產生，依據才完整
-        n = (CheckReport.query.filter_by(id=cand.id, ai_status="pending")
-             .update({"ai_status": "running", "ai_started_at": now}, synchronize_session=False))
+    for _ in range(3):  # 候選的幾筆剛好都被其他程序領走時，重新挑一次候選
+        ready = [c.id for c in CheckReport.query.filter_by(ai_status="pending").order_by(CheckReport.id).limit(20)
+                 if not (_ocr_waiting(c.report) and c.created_at > now - OCR_WAIT)]  # 截圖還在辨識：等辨識完再產生，依據才完整
         db.session.commit()
-        if n:
-            return db.session.get(CheckReport, cand.id)
+        if not ready:
+            return None
+        # UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING：多個程序同時領取也不會重複處理；
+        # 領到後先 commit（釋放列鎖）再呼叫 AI
+        nxt = (db.select(CheckReport.id).where(CheckReport.id.in_(ready), CheckReport.ai_status == "pending")
+               .order_by(CheckReport.id).limit(1).with_for_update(skip_locked=True).scalar_subquery())
+        sid = db.session.execute(
+            db.update(CheckReport).where(CheckReport.id == nxt).values(ai_status="running", ai_started_at=now)
+            .returning(CheckReport.id).execution_options(synchronize_session=False)).scalar()
+        db.session.commit()
+        if sid:
+            return db.session.get(CheckReport, sid)
     return None
 
 
@@ -144,6 +153,7 @@ def process_one(db, caller=None):
         latest = snap.report.check_reports.order_by(None).order_by(CheckReport.id.desc()).first()
         if snap.report.status == "submitted" and latest.id == snap.id:
             refresh(snap)  # 截圖辨識結果可能在送審後才出來
+        db.session.commit()  # 更新後的檢查結果先寫入，結束交易（不要在呼叫 AI 服務時持有這一筆的列鎖）
         text, model = suggest(snap, caller=caller)
         snap.ai_markdown, snap.ai_model, snap.ai_error, snap.ai_status = text, model, None, "done"
     except Exception as e:  # 單筆失敗不影響其他工作

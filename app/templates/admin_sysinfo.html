@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}系統資訊 - CFXD{% endblock %}
+{% block title %}系統資訊 - {{ SITE_TITLE }}{% endblock %}
 {% macro kv(rows) %}
 <table class="list kv">
   {% for label, value, note in rows %}
