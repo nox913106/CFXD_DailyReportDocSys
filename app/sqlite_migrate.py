@@ -15,9 +15,11 @@
 """
 
 import datetime as dt
+import json
 import logging
 import os
 import sqlite3
+from urllib.parse import quote
 
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, Integer, Numeric, String, text
 
@@ -26,6 +28,7 @@ from .guards import INT4_MAX, INT4_MIN
 
 log = logging.getLogger("dailyreport.sqlite_migrate")
 
+LEGACY_INSTANCE = "/opt/dailyreport/instance"  # v4 固定的資料夾（設定裡以絕對路徑存的舊位置）
 LOCK_KEY = 0x52445303  # pg_try_advisory_xact_lock 的鍵：同一個資料庫同時只能有一個轉換（不可與 maint 的鍵相同）
 BATCH = 500
 SAMPLES = 10  # 每個問題最多列出幾筆的 id
@@ -198,11 +201,19 @@ def _default(col):
 # ---------------------------------------------------------------- 來源
 
 
+def ro_uri(path):
+    """唯讀開啟 SQLite 檔的 URI。v4 的資料庫與備份是 WAL 模式，只用 mode=ro 開啟也會在同一個資料夾建立 -wal / -shm
+    （備份資料夾不能因為還原或轉換而多出檔案）；旁邊沒有 -wal 檔時全部資料都在主檔，加 immutable=1 不建立任何檔案。
+    有 -wal 檔（還有沒寫回主檔的變更）時不能用 immutable，否則讀不到那些變更。"""
+    p = os.path.abspath(path)
+    return f"file:{quote(p)}?mode=ro" + ("" if os.path.exists(p + "-wal") else "&immutable=1")
+
+
 def open_source(path):
     if not os.path.isfile(path):
         raise ConvertError(f"找不到來源檔案 {path}")
     try:
-        con = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True)
+        con = sqlite3.connect(ro_uri(path), uri=True)
         con.text_factory = bytes
         ok = con.execute("PRAGMA quick_check").fetchone()[0]
     except sqlite3.DatabaseError as e:
@@ -255,6 +266,29 @@ QUEUE_RESETS = {
                   {"message": "SQLite 轉入 PostgreSQL 時取消（舊系統尚未完成的工作）", "finished_at": _now},
                   "舊系統未完成的維護工作（備份、還原）→ 取消"),
 }
+
+
+def _remap_legacy_paths(conn, echo):
+    """v4 的 AI 設定頁儲存時，會把畫面上預先填好的預設值 <instance>/check_reports 以絕對路徑寫入 check_md_dir。
+    轉換後舊資料夾已搬走（服務帳號也不能重建它），沿用舊值會讓每次送審、核准的檢查結果.md 匯出都失敗：
+    舊 instance 底下的位置改成目前 instance 底下的相同位置。其他位置（例如 NAS）與空白（不匯出）不變。"""
+    from flask import current_app
+
+    raw = conn.execute(text("SELECT value FROM app_setting WHERE key = 'check_md_dir'")).scalar()
+    try:
+        old = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(old, str) or not old:
+        return None
+    p = os.path.normpath(old)
+    if p != LEGACY_INSTANCE and not p.startswith(LEGACY_INSTANCE + "/"):
+        return None
+    new = current_app.instance_path.rstrip("/") + p[len(LEGACY_INSTANCE):]
+    conn.execute(text("UPDATE app_setting SET value = :v WHERE key = 'check_md_dir'"),
+                 {"v": json.dumps(new, ensure_ascii=False)})
+    echo(f"設定 check_md_dir（檢查結果.md 匯出位置）：{old} → {new}")
+    return new
 
 
 # flask seed 寫入的主檔：轉入時以舊資料取代（app_setting 另外只允許 install_id 與 migr_* 一次性轉換的紀錄）
@@ -521,6 +555,8 @@ def _convert(conn, con, src, source, dry_run, echo):
         kept_id = conn.execute(text(
             "INSERT INTO app_setting (key, value, updated_at) VALUES ('install_id', :v, LOCALTIMESTAMP) "
             "ON CONFLICT (key) DO NOTHING"), {"v": install_id}).rowcount
+    if "app_setting" in src:
+        result["check_md_dir"] = _remap_legacy_paths(conn, echo)
     seqs = _reset_sequences(conn)
 
     # 筆數核對

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import time
 
@@ -277,6 +278,7 @@ def test_restore_legacy_sqlite_backup(app, tmp_path):
         root = sysconf.backup_dir()
         assert backup.check_dir(root) is None
         mine = sysconf.get("install_id")
+        bdir = sysconf.get("backup_dir")
         for i in range(15):  # id 超過舊備份稽核紀錄最大值（11）的，還原後會搬回
             db.session.add(AuditLog(action="x", target=str(i)))
         db.session.commit()
@@ -285,6 +287,12 @@ def test_restore_legacy_sqlite_backup(app, tmp_path):
     legacy = os.path.join(root, "20251231-235959-v4ab")
     os.makedirs(os.path.join(legacy, "files", "fonts"))
     make_legacy_sqlite(os.path.join(legacy, "dailyreport.db"))
+    con = sqlite3.connect(os.path.join(legacy, "dailyreport.db"))
+    con.execute("PRAGMA journal_mode=WAL")  # 與 v4 相同
+    con.execute("INSERT INTO app_setting (key, value) VALUES ('backup_dir', ?)",  # v4 設定頁明確填的位置（轉換時已搬走）
+                (json.dumps(str(tmp_path / "v4-backups")),))
+    con.commit()
+    con.close()
     with open(os.path.join(legacy, "files", "fonts", "old.ttf"), "wb") as fh:
         fh.write(b"old-font")
     with open(os.path.join(legacy, "meta.json"), "w") as fh:
@@ -309,7 +317,12 @@ def test_restore_legacy_sqlite_backup(app, tmp_path):
         assert Report.query.count() == 2 and User.query.count() == 4  # 轉換後的舊資料（見 test_sqlite_migrate）
         assert db.session.get(User, 5).role == "file_manager"  # flask seed 已補做
         assert sysconf.get("install_id") == mine
+        assert sysconf.get("backup_dir") == bdir and sysconf.backup_dir() == root  # 備份位置不隨舊資料換回
+        from app.ai_providers import get_setting
+
+        assert get_setting("check_md_dir") == os.path.join(app.instance_path, "check_reports")  # 舊 instance 路徑已改
         assert os.path.isfile(os.path.join(app.instance_path, "fonts", "old.ttf"))
+        assert sorted(os.listdir(legacy)) == ["SHA256SUMS", "dailyreport.db", "files", "meta.json"]  # 備份沒有多出 -wal / -shm
         # 舊備份當時未完成的工作已結束；比舊備份新的稽核紀錄（含要求還原）已搬回
         assert MaintJob.query.filter(MaintJob.status.in_(("pending", "running"))).count() == 0
         acts = [a.action for a in AuditLog.query.order_by(AuditLog.id)]

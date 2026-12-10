@@ -35,7 +35,13 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
 sudo rallydrs --project te install --name "TotalEnergies"
 ```
 
-DNS：`drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向這台主機。憑證預設自簽；公司 CA 簽發的萬用憑證：
+DNS：`drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向這台主機。安裝新專案前會先查 `<p>.drs.rallytech.com.tw`
+（`getent ahosts`，還沒做任何變更前）：完全查不到就停止，避免裝好後使用者連不到；查到的位址都不是這台主機的
+（不是本機介面位址、127.0.0.0/8、::1）只提醒，可能經過 NAT 或負載平衡器。已安裝的專案重跑 `install` 時只提醒。
+確定要先安裝、之後再設定 DNS：加 `--skip-dns-check`。
+
+憑證預設自簽（涵蓋 `drs.rallytech.com.tw`、`*.drs.rallytech.com.tw`，以及每個專案 `install.conf` 的 `LEGACY_HOSTS` 舊網址；
+專案加入新的舊網址時自動重新產生自簽憑證，公司 CA 憑證不會變更，不包含舊網址時只提醒）。公司 CA 簽發的萬用憑證：
 
 ```bash
 sudo rallydrs host-tls --cert wildcard.pem --key wildcard.key   # 檢查配對、期限、涵蓋每個專案網址；只有 CA 憑證才加 HSTS
@@ -66,20 +72,59 @@ sudo rallydrs host-setup                        # 重新套用主機層設定（
 
 ```bash
 sudo rallydrs migrate-legacy --project cfxd
-# 主機上還沒有 rallydrs 指令時：
+# 主機上還沒有 rallydrs 指令時（這一行一定用最新版）：
 curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh \
   | sudo bash -s -- migrate-legacy --project cfxd
 ```
 
+v5.0.0 時放到舊版主機上的 `rallydrs` 指令還不會自動更新（沒有下面第 0 步、DNS 檢查、舊網址憑證與其他轉換修正）：
+`grep -c legacy_self_update /usr/local/sbin/rallydrs` 是 0 就是這一版。這種主機請改用上面 curl 那一行，或在舊版網頁再按一次
+「升級」（相容腳本會把最新的 `rallydrs` 指令放到主機上，舊版照常執行）；已經用舊的指令轉換完成時，
+執行 `sudo rallydrs host-tls --self-signed` 把舊網址加入自簽憑證。
+
+轉換前先確認 DNS：`cfxd.drs.rallytech.com.tw`（或 `*.drs.rallytech.com.tw`）要指到這台主機，舊網址的 DNS 不用改。
+安排停機時避開舊版的排程備份時間（備份中途被停止的那一份不能還原，會移到 `rallydrs-partial-<時間>/`）。
+
 轉換步驟（每一步完成就記在快照 `/var/lib/rallydrs/_legacy-<時間>/state`，中途失敗修正後重跑會從失敗的地方繼續）：
 
+0. 主機上的 `rallydrs` 指令先從 Git 來源取得最新版（有更新就改用 `/opt/rallydrs/_src` 的最新版執行；無法連線時沿用目前的版本）。
+   接著查新網址的 DNS：完全查不到就停止（舊版服務與資料都還沒變更）；位址不是這台主機只提醒；`--skip-dns-check` 略過。
+   中途失敗重跑時舊服務已經停止，DNS 查不到只提醒。
+   主機檢查與系統套件（`apt-get`）也在停止舊版服務之前安裝：失敗時舊版照常執行。系統的自動更新（apt-daily、
+   unattended-upgrades）正在使用 apt 時，等它結束（最多約 10 分鐘）再繼續。
 1. 快照（舊 .env、install.conf、nginx 站台、服務狀態）→ 停止並停用 `dailyreport*` 服務 → 最後一次備份（SQLite 線上備份 + 完整性檢查）。
-2. 主機層設定（拿掉舊的 default_server 站台）；舊的自訂憑證若涵蓋新網址就沿用。
+   備份位置裡沒有 SHA256SUMS 的備份資料夾（停止時正在進行的排程備份、或上次在最後一次備份中斷的那一份；舊版與新版都不能還原）
+   移到 `<備份位置>/rallydrs-partial-<時間>/`，不會被列為最近一次備份。
+   從這一步起任何一步失敗，最後都會提醒「舊版服務已停止」，以及重跑或退回的指令。
+2. 主機層設定（拿掉舊的 default_server 站台）；舊的自訂憑證若涵蓋新網址就沿用。舊網址（舊版 install.conf 的 `HOST`，
+   不是 IP 時）記在新專案的 `LEGACY_HOSTS`；自簽憑證重新產生並加入舊網址，使用者從舊網址連線時不會先出現名稱不符，
+   直接轉到新網址（301）。使用公司 CA 憑證而不包含舊網址時只提醒（舊網址會先出現憑證警告）。
 3. 建立 `rallydrs_cfxd` 帳號、全新下載程式到 `/opt/rallydrs/cfxd`、建立 venv（OCR 模型可從舊 venv 複製）。
+   `/opt/dailyreport/scripts/dailyreport.sh` 換成新版的相容腳本（轉換中途執行時停止並說明，轉換後轉給 `rallydrs`），
+   照舊文件直接執行它不會重建舊版服務；原本的腳本存在快照，退回時還原。
 4. `instance/` 與備份資料夾搬到新位置：同一個檔案系統用 `mv`，否則 `rsync -aH`（增量備份的硬連結保留）。
 5. `app.env`：SECRET_KEY 原樣複製（登入中的工作階段、加密的金鑰都不受影響），其他設定沿用。
 6. 建立 PostgreSQL 資料庫 → `flask migrate-from-sqlite --source <instance>/dailyreport.db` → SQLite 檔移到快照的 `parked/`。
+   v4 的 AI 設定頁儲存時會把檢查結果.md 匯出位置（`check_md_dir`）以絕對路徑 `/opt/dailyreport/instance/check_reports`
+   存起來：舊 instance 底下的位置改成新 instance 底下的相同位置（其他位置與空白不變），否則轉換後每次匯出都會失敗。
 7. `flask db upgrade` + `flask seed` → nginx（舊網址轉到新網址）→ 新服務 → healthz 與 doctor。
+   最後列出要確認的事項：DNS、憑證、通知使用者新網址、舊網址會自動轉到新網址。
+   只有舊版 install.conf 的 `HOST` 會轉址：舊版接受任何名稱與 IP，v5 只接受專案網址與 `LEGACY_HOSTS`，
+   用 IP 或其他名稱（例如完整網域名稱）連線會被拒絕（HTTP 444、HTTPS 拒絕交握），不會轉址。
+   其他舊名稱可加到 `/etc/rallydrs/cfxd/install.conf` 的 `LEGACY_HOSTS`（逗號分隔）後執行 `sudo rallydrs --project cfxd install`
+   （nginx 轉址與自簽憑證一併更新）。
+
+中途中斷（SSH 斷線、程序被結束）時，舊服務可能已經停止：直接重跑 `sudo rallydrs migrate-legacy --project cfxd`
+（從程式目錄執行時，第 0 步之後就先把主機上的 `rallydrs` 指令換成這一版，重跑一定用到最新的轉換程式），
+或執行 `rollback-legacy` 退回。重跑時：上次在最後一次備份中斷、沒有完成的那一份備份（沒有 SHA256SUMS）移到
+`rallydrs-partial-<時間>/`；已搬移的資料不會再搬；轉換到一半的資料庫（只有這次轉換寫入的內容）刪除後重新轉換。
+
+轉換後，搬過來的 v4 舊備份在「系統設定 → 備份還原」列為「v4 舊備份」，可以直接還原（網頁或
+`sudo rallydrs --project cfxd restore <備份>`）：與 v5 備份相同，先自動備份目前的資料（pg_dump 格式），
+資料庫在單一交易中重建後經轉換程式（`sqlite_migrate`）轉入，再解開檔案、補 `flask seed`；比備份新的稽核紀錄保留。
+系統實例識別碼與備份位置設定不隨備份換回（v4 備份裡的 `/var/backups/dailyreport` 轉換時已搬走），
+`check_md_dir` 與轉換時相同改到新 instance，
+備份資料夾本身不會被改動（唯讀開啟，不產生 `-wal` / `-shm`）。v4 舊備份與 v5 備份一起依保留份數自動刪除。
 
 退回（只有這台主機沒有其他專案時可以）：
 
@@ -87,7 +132,13 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
 sudo rallydrs rollback-legacy        # 新資料庫改名保留、資料搬回 /opt/dailyreport、舊服務與 nginx 復原
 ```
 
-轉換後在新系統的變更不會帶回舊版。退回後可以再執行 `migrate-legacy`。
+轉換後在新系統的變更不會帶回舊版。轉換中途中斷後也可以退回（還沒做的步驟略過）。退回時：資料夾的擁有者與權限改回舊版的；
+轉換後產生的 v5 備份（舊版不能還原）移到備份位置的子資料夾 `rallydrs-v5-<時間>/`，舊版不會把它們當成最近一次備份，
+再次轉換後可用 `sudo rallydrs --project cfxd restore <備份位置>/rallydrs-v5-<時間>/<備份> --other-install` 還原；
+沒有完成的備份移到 `rallydrs-partial-<時間>/`；`/opt/dailyreport/scripts/dailyreport.sh` 還原為舊版的腳本。
+舊的 instance 位置（`/opt/dailyreport/instance`）在轉換後又有了其他檔案時，退回一開始就停止、不做任何變更（新系統照常執行；
+否則舊版會用空的資料庫啟動）：確認那些檔案不需要後移走再重跑。舊位置只有標記檔時照常搬回；備份位置兩邊都有檔案時不覆蓋並提醒。
+退回後可以再執行 `migrate-legacy`。
 
 ## 相容指令
 

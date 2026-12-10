@@ -670,10 +670,14 @@ def audit_max_id(path):
                 if head.isdigit():
                     best = max(best, int(head))
         return best
-    legacy = os.path.join(path, LEGACY_DB)
+    from .sqlite_migrate import ro_uri
+
     try:
-        with sqlite3.connect(f"file:{legacy}?mode=ro", uri=True) as con:
+        con = sqlite3.connect(ro_uri(os.path.join(path, LEGACY_DB)), uri=True)
+        try:
             return con.execute("SELECT MAX(id) FROM audit_log").fetchone()[0] or 0
+        finally:
+            con.close()
     except sqlite3.Error:
         return 0
 
@@ -786,7 +790,9 @@ def _restore_sqlite(src_dir):
 def restore(name, user=None, allow_other_install=False):
     """還原：檢查碼與資料庫檢查 → 自動備份目前資料 → 替換資料庫（單一交易）→ 升級結構 → 解開檔案。
     回傳還原前備份的名稱。不需要停服務：其他服務的連線會被結束，之後自動重新連線並看到還原後的資料。
-    install_id（系統實例識別碼）不隨資料換回，還原後本系統的備份仍可辨識。"""
+    install_id（系統實例識別碼）不隨資料換回，還原後本系統的備份仍可辨識。備份位置（backup_dir）也不隨資料換回：
+    要還原的備份與還原前備份都在目前的位置；換回舊值（例如 v4 舊備份的 /var/backups/dailyreport，轉換時已搬走）
+    會讓之後的備份失敗、備份還原頁也看不到任何備份。"""
     src_dir = path_of(name, allow_other_install)
     verify(src_dir)
     legacy = db_name(src_dir) == LEGACY_DB
@@ -804,6 +810,7 @@ def restore(name, user=None, allow_other_install=False):
         _archive_info(src_dir, restore_exe)
         check_revision(src_dir, restore_exe)
     iid = install_id()
+    bdir = sysconf.get("backup_dir") or ""
     pre, _ = create("pre_restore", user, prune=False, mode="incr")
     root = sysconf.backup_dir()
     with _lock(root):
@@ -844,8 +851,10 @@ def restore(name, user=None, allow_other_install=False):
                 tar.extractall(instance, members=[m for m in members if m.name], filter="data")
         shutil.rmtree(os.path.join(instance, "pdf_cache"), ignore_errors=True)
         os.makedirs(os.path.join(instance, "pdf_cache"), exist_ok=True)
-    # 系統實例識別碼保留目前的（備份可能來自重新安裝前），再補 flask seed 的內容（舊角色轉換等，可重複執行）
+    # 系統實例識別碼與備份位置保留目前的（備份可能來自重新安裝前或轉換前），再補 flask seed 的內容（舊角色轉換等，可重複執行）
     sysconf.put("install_id", iid)
+    if (sysconf.get("backup_dir") or "") != bdir:
+        sysconf.put("backup_dir", bdir)
     db.session.commit()
     from .seed import run_seed
 

@@ -848,7 +848,9 @@ def test_queue_claims_and_maint_singleton(app, caplog):
         MaintJob.query.delete()
         db.session.commit()
         # 服務結束時一定釋放執行鎖（連線回到連線池時 PostgreSQL 不會自動釋放 session 層級的 advisory lock）
-        held = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND objid = :k")
+        # 只看這個測試資料庫（同一台主機上執行中的專案維護服務在自己的資料庫持有同一個鎖）
+        held = text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND objid = :k"
+                    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")
         for _ in range(2):
             caplog.clear()
             with caplog.at_level(logging.ERROR, logger="dailyreport.maint"):

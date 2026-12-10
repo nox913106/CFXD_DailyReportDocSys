@@ -1,6 +1,7 @@
 """v5：舊版 SQLite 資料庫一次性轉入 PostgreSQL（flask migrate-from-sqlite），以及 OCR / AI 佇列並行領取。"""
 
 import datetime as dt
+import os
 import sqlite3
 import threading
 
@@ -93,7 +94,11 @@ def make_legacy_sqlite(path):
                                              dict(id=2, report_id=1, action="close", actor_id=8)])
         c.execute(T["audit_log"].insert(), [dict(id=10, action="set_role", actor_id=8, target="x"),
                                             dict(id=11, action="login", actor_id=1, detail="a\x00b")])
-        c.execute(T["app_setting"].insert(), [dict(key="ai_enabled", value="true")])
+        c.execute(T["app_setting"].insert(), [
+            dict(key="ai_enabled", value="true"),
+            # v4 的 AI 設定頁一儲存就把預先填好的預設位置以絕對路徑寫入（轉換時舊資料夾已搬走）
+            dict(key="check_md_dir", value='"/opt/dailyreport/instance/check_reports"'),
+        ])
         c.execute(T["delivery"].insert(), [dict(id=1, report_id=1, state="done", closed_at=T0, run_after=T0)])
         c.execute(T["teams_message"].insert(), [dict(id=1, event="close", values="{}", created_at=T0, attempts=0)])
         c.execute(T["user_session"].insert(), [dict(id="sid-1", user_id=1, created_at=T0, last_seen=T0)])
@@ -110,7 +115,7 @@ def make_legacy_sqlite(path):
 
 EXPECTED = {"user": (5, 4), "checklist_item": (2, 2), "report": (3, 2), "checklist_result": (4, 2),
             "report_image": (3, 3), "check_report": (2, 2), "ai_usage": (3, 3), "maint_job": (3, 3),
-            "review_log": (2, 1), "audit_log": (2, 2), "app_setting": (1, 1), "issue_record": (1, 1)}
+            "review_log": (2, 1), "audit_log": (2, 2), "app_setting": (2, 2), "issue_record": (1, 1)}
 
 
 def test_migrate_from_sqlite(app, tmp_path):
@@ -188,6 +193,11 @@ def test_migrate_from_sqlite(app, tmp_path):
         assert db.session.get(AuditLog, 10).actor_id is None and db.session.get(AuditLog, 11).detail == "ab"
         assert sysconf.get("ai_enabled") is True
         assert sysconf.get("install_id") == install_id  # 轉入前產生的識別碼沿用
+        # 舊 instance 底下的匯出位置改成新 instance 底下的相同位置
+        from app.ai_providers import get_setting
+
+        assert get_setting("check_md_dir") == os.path.join(app.instance_path, "check_reports")
+        assert "設定 check_md_dir（檢查結果.md 匯出位置）：/opt/dailyreport/instance/check_reports → " in out
 
         # 序號已重設：之後新增的資料接在最大 id 後面，不會主鍵衝突
         u = User(username="new.user", display_name="N")

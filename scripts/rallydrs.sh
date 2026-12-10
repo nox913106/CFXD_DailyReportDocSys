@@ -25,6 +25,7 @@
 # 舊版（v4，/opt/dailyreport 單一系統、SQLite）轉換：
 #   rallydrs migrate-legacy --project cfxd    最後一次備份 → 停舊服務 → 建立專案 → 搬移資料 → SQLite 轉 PostgreSQL
 #                                             → 新服務與 nginx → 健檢；中途失敗修正後可直接重跑
+#                                             新網址 <專案>.<網域> 查不到 DNS 時不會開始（--skip-dns-check 可略過）
 #   rallydrs rollback-legacy [--yes]          退回轉換前的舊版（轉換後在新系統的變更不會帶回）
 #
 # install 選項（都可省略）：
@@ -37,6 +38,7 @@
 #   --repo <Git 來源> --branch <分支>
 #   --skip-ocr-model         不預先下載 OCR 模型（離線安裝時用，之後再跑 install 補上）
 #   --no-prompt              不詢問本機管理員帳號與密碼（自動化安裝用）
+#   --skip-dns-check         <專案>.<網域> 還查不到 DNS 也繼續安裝（預設停止，避免裝好後使用者連不到）
 #   --host-setup [--ntp …] [--domain …]  先執行主機層設定（一行安裝用；主機尚未設定時會自動執行）
 # 記憶體 / CPU 上限（MEM_WEB、MEM_OCR、MEM_AI、MEM_MAINT、CPU_*）在 /etc/rallydrs/<專案>/install.conf 修改後重跑 install。
 set -euo pipefail
@@ -275,14 +277,33 @@ preflight() {
   (( disk >= 3000 )) || die "$OPT_BASE 可用空間不足 3 GB。"
 }
 
+# apt-get：系統的自動更新（apt-daily、unattended-upgrades）正在使用 apt 時等它結束（最多約 10 分鐘），不會立刻失敗。
+# apt-get 沒有預設的等待時間（只有 apt 指令有）；DPkg::Lock::Timeout 只對安裝有效，apt-get update 遇到鎖仍立刻失敗，所以另外重試
+apt_get() {
+  local i out rc
+  for i in $(seq 120); do
+    rc=0
+    out="$(apt-get -o DPkg::Lock::Timeout=600 "$@" 2>&1)" || rc=$?
+    if ((rc)) && grep -qE 'Could not get lock|Unable to lock' <<<"$out"; then
+      ((i == 1)) && info "系統的自動更新正在使用 apt，等待結束後繼續（最多約 10 分鐘）…"
+      sleep 5
+      continue
+    fi
+    if ((rc)); then printf '%s\n' "$out" >&2; fi
+    return "$rc"
+  done
+  printf '%s\n' "$out" >&2
+  return "$rc"
+}
+
 install_packages() {
   step "安裝系統套件"
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends \
+  apt_get update -qq || die "apt-get update 失敗（見上方訊息；檢查網路或 https_proxy）。"
+  apt_get install -y -qq --no-install-recommends \
     python3 python3-venv python3-pip nginx postgresql postgresql-client git curl ca-certificates openssl rsync \
     sqlite3 fontconfig fonts-crosextra-carlito fonts-liberation fonts-dejavu-core fonts-wqy-zenhei \
-    libgl1 libglib2.0-0 libgomp1 >/dev/null
+    libgl1 libglib2.0-0 libgomp1 || die "安裝系統套件失敗（見上方訊息）。"
   local py
   py=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
   python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || die "需要 Python 3.12 以上，目前是 $py。"
@@ -308,7 +329,7 @@ setup_ntp() {
     info "chrony：優先 ${servers[*]}"
   else
     systemctl list-unit-files systemd-timesyncd.service >/dev/null 2>&1 \
-      || apt-get install -y -qq --no-install-recommends systemd-timesyncd >/dev/null
+      || apt_get install -y -qq --no-install-recommends systemd-timesyncd
     install -d "$ROOT/etc/systemd/timesyncd.conf.d"
     printf '# 由 rallydrs host-setup 產生（--ntp 可變更）\n[Time]\nNTP=%s\n' "${servers[*]}" \
       > "$ROOT/etc/systemd/timesyncd.conf.d/rallydrs.conf"
@@ -393,7 +414,7 @@ setup_postgresql() {
   dump="$(pg_dump --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
   if [[ "$dump" != "$major" ]]; then
     info "安裝與資料庫相同版本的備份工具 postgresql-client-$major"
-    apt-get install -y -qq --no-install-recommends "postgresql-client-$major" >/dev/null \
+    apt_get install -y -qq --no-install-recommends "postgresql-client-$major" \
       || warn "無法安裝 postgresql-client-$major：備份（pg_dump）可能失敗"
   fi
   info "PostgreSQL $(psql_q "SHOW server_version" | awk '{print $1}')，備份工具 pg_dump $(pg_dump --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1)"
@@ -401,9 +422,25 @@ setup_postgresql() {
 
 # ---------------------------------------------------------------- 主機層：HTTPS 憑證（一張憑證涵蓋 drs.rallytech.com.tw 與 *.drs.rallytech.com.tw）
 
+legacy_names() {  # 所有專案 install.conf 的 LEGACY_HOSTS（舊網址），一行一個
+  local p
+  for p in $(projects); do conf_value "$ETC_BASE/$p/install.conf" LEGACY_HOSTS; echo; done \
+    | tr -s ', ' '\n' | grep -E '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' | sort -u || true
+}
+
+cert_covers_name() {  # cert_covers_name 憑證 名稱或 IPv4
+  if [[ "$2" =~ ^[0-9.]+$ ]]; then openssl x509 -in "$1" -noout -checkip "$2" 2>/dev/null | grep -q "does match"
+  else cert_covers "$1" "$2"; fi
+}
+
 make_self_signed() {
   install -d -m 750 "$TLS_DIR"
-  local san="DNS:$DOMAIN,DNS:*.$DOMAIN,DNS:localhost,IP:127.0.0.1"
+  local san="DNS:$DOMAIN,DNS:*.$DOMAIN,DNS:localhost,IP:127.0.0.1" h
+  # 舊網址也放進去：從舊網址轉到新網址前，瀏覽器不會先因為名稱不符而警告
+  while read -r h; do
+    [[ -n "$h" ]] || continue
+    if [[ "$h" =~ ^[0-9.]+$ ]]; then san+=",IP:$h"; else san+=",DNS:$h"; fi
+  done < <(legacy_names)
   openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$DOMAIN" -addext "subjectAltName=$san" \
     -keyout "$TLS_KEY.new" -out "$TLS_CERT.new" >/dev/null 2>&1 || die "產生自簽憑證失敗"
   chmod 600 "$TLS_KEY.new"; chmod 644 "$TLS_CERT.new"
@@ -443,6 +480,63 @@ ensure_tls() {
 }
 
 cert_covers() { openssl x509 -in "$1" -noout -checkhost "$2" 2>/dev/null | grep -q "does match"; }
+
+# 專案的舊網址（LEGACY_HOSTS）加入或變更後（install / migrate-legacy，在主機鎖內）：自簽憑證不包含時重新產生；
+# 公司 CA 憑證不會變更，只提醒舊網址會先出現憑證警告
+tls_legacy_names() {
+  [[ -f "$TLS_CERT" ]] || return 0
+  local h f missing=()
+  while read -r h; do [[ -n "$h" ]] && ! cert_covers_name "$TLS_CERT" "$h" && missing+=("$h"); done < <(legacy_names)
+  ((${#missing[@]})) || return 0
+  if [[ "$TLS" == custom ]]; then
+    warn "公司 CA 憑證不包含舊網址 ${missing[*]}：使用者用舊網址連線時，瀏覽器會先出現憑證警告，略過後才會轉到新網址。需要的話，請 CA 簽發也包含這些名稱的憑證，再執行 sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+    return 0
+  fi
+  step "自簽憑證加入舊網址 ${missing[*]}"
+  for f in cert key; do cp -p "$TLS_DIR/$f.pem" "$TLS_DIR/$f.pem.previous"; done
+  make_self_signed
+  if nginx_apply; then
+    rm -f "$TLS_DIR/cert.pem.previous" "$TLS_DIR/key.pem.previous"
+  else
+    for f in cert key; do mv -f "$TLS_DIR/$f.pem.previous" "$TLS_DIR/$f.pem"; done
+    nginx_apply || true
+    warn "nginx 不接受新的自簽憑證，已還原成原本的憑證：舊網址會先出現憑證名稱不符的警告"
+  fi
+}
+
+# ---------------------------------------------------------------- DNS：專案網址要指到這台主機
+
+local_addrs() {  # 這台主機的 IP 位址，一行一個
+  { ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1; hostname -I 2>/dev/null | tr ' ' '\n'; } \
+    | sed '/^$/d' | sort -u
+}
+
+# 轉換或安裝「之前」（還沒有停止或變更任何東西）檢查 $P_HOSTNAME：完全查不到就停止（mode=die；轉換中途重跑時
+# 舊服務已經停止，改為 mode=warn 只提醒）；查到的位址都不是這台主機時只提醒（可能經過 NAT 或負載平衡器）
+dns_preflight() {  # dns_preflight die|warn 動作（轉換 / 安裝） 停止時的說明
+  local mode="$1" what="$2" untouched="$3" addrs a mine=0 locals
+  step "DNS：$P_HOSTNAME"
+  if [[ "${OPT_SKIP_DNS:-0}" == 1 ]]; then warn "略過 DNS 檢查（--skip-dns-check）"; return 0; fi
+  addrs="$(getent ahosts "$P_HOSTNAME" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd ' ' || true)"
+  locals="$(local_addrs)"
+  if [[ -z "$addrs" ]]; then
+    local msg
+    msg="查不到 $P_HOSTNAME 的 DNS 紀錄。${what}後使用者要用 https://$P_HOSTNAME/ 連線，DNS 沒有設定就無法使用系統。"
+    msg+=$'\n'"        請先請 DNS 管理員把 $P_HOSTNAME（或萬用紀錄 *.$DOMAIN）指到這台主機（$(paste -sd ' ' <<<"$(grep -vE '^(127\.|::1$|fe80:)' <<<"$locals")")），"
+    msg+="確認 getent ahosts $P_HOSTNAME 查得到後再執行。"
+    if [[ "$mode" == die ]]; then
+      die "$msg"$'\n'"        ${untouched}確定要先${what}、之後再設定 DNS：加 --skip-dns-check"
+    fi
+    warn "$msg"
+    return 0
+  fi
+  for a in $addrs; do
+    if [[ "$a" == 127.* || "$a" == ::1 ]] || grep -qxF "$a" <<<"$locals"; then mine=1; fi
+  done
+  if [[ $mine == 1 ]]; then info "$addrs（這台主機）"
+  else warn "$P_HOSTNAME 指到 $addrs，不是這台主機的位址（$(paste -sd ' ' <<<"$locals")）。經過 NAT 或負載平衡器轉到這台主機時可以忽略；否則請先修正 DNS，使用者才連得到。"; fi
+  return 0
+}
 
 cmd_host_tls() {
   need_root
@@ -744,8 +838,7 @@ cmd_host_setup() {
     die "這台主機有舊版日報系統（$LEGACY_DIR）。請改執行 sudo rallydrs migrate-legacy --project cfxd（會一併完成主機設定）。"
   fi
   local t0=$SECONDS
-  preflight
-  install_packages
+  if [[ "${PKGS_DONE:-}" != 1 ]]; then preflight; install_packages; fi
   setup_ntp
   update_host_src
   install_host_units
@@ -755,7 +848,7 @@ cmd_host_setup() {
   save_host_conf
   write_host_nginx
   echo "${G}${B}主機設定完成${N}（$(( SECONDS - t0 )) 秒）：入口頁 https://$DOMAIN/"
-  info "安裝專案：sudo rallydrs --project <代號> install --name <顯示名稱>"
+  [[ "${RALLYDRS_FROM_MIGRATE:-}" == 1 ]] || info "安裝專案：sudo rallydrs --project <代號> install --name <顯示名稱>"
 }
 
 # ---------------------------------------------------------------- 專案：帳號、程式、套件、資料夾、設定
@@ -1164,7 +1257,7 @@ install_template() {
 
 cmd_install() {
   need_root
-  local host_opts=() do_host=0
+  local host_opts=() do_host=0 o_domain=""
   # OPT_* 由 apply_options 以間接參照讀取
   # shellcheck disable=SC2034
   while [[ $# -gt 0 ]]; do
@@ -1183,14 +1276,21 @@ cmd_install() {
       --skip-ocr-model) OPT_SKIP_OCR=1; shift ;;
       --no-prompt) OPT_NO_PROMPT=1; shift ;;
       --host-setup) do_host=1; shift ;;
-      --ntp|--domain) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
+      --ntp) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
+      --domain) host_opts+=("$1" "$2"); o_domain="$2"; do_host=1; shift 2 ;;
       --offline) host_opts+=("$1"); OPT_OFFLINE=1; shift ;;
+      --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
       --hostname|--tls|--cert|--key)
         die "$1 已改為主機層設定：網址固定為 https://$P.<網域>/，憑證用 sudo rallydrs host-tls 設定。" ;;
       -h|--help) usage; exit 0 ;;
       *) die "不認得的選項 $1（rallydrs --help 查看說明）" ;;
     esac
   done
+  # 還沒有做任何變更前：全新專案的網址查不到 DNS 就停止（已安裝的專案重新套用設定時只提醒）
+  local d0="$DOMAIN"
+  DOMAIN="${o_domain:-$DOMAIN}"; set_project "$P"
+  dns_preflight "$( [[ -f "$P_CONF" ]] && echo warn || echo die)" 安裝 "尚未做任何變更。"
+  DOMAIN="$d0"; set_project "$P"
   lock_host
   if [[ ! -f "$HOST_CONF" ]]; then
     do_host=1
@@ -1218,6 +1318,7 @@ cmd_install() {
   setup_project_dirs
   write_app_env
   save_project_conf
+  tls_legacy_names
   provision_db
   db_migrate
   init_admin
@@ -1759,6 +1860,7 @@ legacy_snapshot() {
     echo "LEGACY_BACKUP_SETTING=$bset"
     echo "LEGACY_BACKUP_ROOT=$broot"
     echo "LEGACY_INST_OWNER=$(stat -c %U:%G "$LEGACY_DIR/instance")"
+    echo "LEGACY_INST_MODE=$(stat -c %a "$LEGACY_DIR/instance")"
     echo "LEGACY_BACKUP_OWNER=$( [[ -d "$broot" ]] && stat -c %U:%G "$broot" || true)"
     echo "snapshot=1"
   } >> "$SNAP/state"
@@ -1782,6 +1884,8 @@ sys.exit(0 if ok == "ok" else f"quick_check: {ok}")
 PY
   chmod 600 "$SNAP/final-dailyreport.db"
   info "資料庫副本：$SNAP/final-dailyreport.db（$(du -h "$SNAP/final-dailyreport.db" | cut -f1)）"
+  # 舊版服務已停止：停止時正在進行的排程備份、或上次轉換中斷的最後一次備份，都留下沒有完成的資料夾
+  legacy_set_aside_partial_backups "$(st_get LEGACY_BACKUP_ROOT)"
   # 與網頁相同格式的完整備份（舊版程式還是 v4 時）：可以用舊版還原
   if [[ "$(st_get LEGACY_VERSION)" == 4.* && -f "$LEGACY_DIR/scripts/dailyreport.sh" ]]; then
     local out
@@ -1792,6 +1896,48 @@ PY
       warn "舊版格式備份失敗（資料庫副本已保存，可繼續）：$(tail -n2 <<<"$out")"
     fi
   fi
+}
+
+# 沒有 SHA256SUMS 的備份資料夾 = 建立到一半被中斷（停止舊版服務時正在進行的排程備份、或上次轉換在最後一次備份時中斷）。
+# 舊版與新版都不能還原（還原前一定檢查 SHA256SUMS），留著會被列為「最近一次備份」：移到備份位置的子資料夾
+# rallydrs-partial-<時間>/（不刪除；同一個檔案系統內搬移，硬連結保留；舊版與新版都不會列出）。呼叫時舊版服務必須已停止
+legacy_set_aside_partial_backups() {  # legacy_set_aside_partial_backups 備份位置
+  local root="$1" d dest="" n=0
+  [[ -d "$root" ]] || return 0
+  for d in "$root"/20[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*; do
+    [[ -d "$d" && ! -L "$d" && ! -e "$d/SHA256SUMS" ]] || continue
+    if [[ -z "$dest" ]]; then
+      dest="$root/rallydrs-partial-$(date +%Y%m%d-%H%M%S)"
+      install -d -m 700 "$dest"
+      chown --reference="$root" "$dest"
+    fi
+    mv -- "$d" "$dest/"
+    n=$((n + 1))
+  done
+  ((n)) && info "沒有完成的備份 $n 份（建立到一半被中斷，不能還原）移到 $dest"
+  return 0
+}
+
+# 轉換中途失敗：舊版服務已經停止（kill -9 或斷電時不會顯示，見 docs/deploy.md）
+# shellcheck disable=SC2317  # 由 trap 呼叫
+legacy_abort_notice() {
+  (($1)) || return 0
+  echo >&2
+  echo "${R}[錯誤]${N} 轉換沒有完成（代碼 $1）：舊版服務已停止，使用者目前無法連線。" >&2
+  echo "        修正上面的錯誤後重跑 sudo rallydrs migrate-legacy --project $P（從中斷的地方繼續），" >&2
+  echo "        或執行 sudo rallydrs rollback-legacy 退回舊版（資料搬回、舊版服務重新啟動）。" >&2
+}
+
+# 轉換後 /opt/dailyreport 只保留給 rollback-legacy：裡面的 v4 dailyreport.sh 直接執行（例如照舊文件跑 install）
+# 會重建舊版服務與空的資料庫。換成新版的相容腳本（已轉換時轉給 rallydrs、轉換中途時停止並說明），原本的存在快照，退回時還原
+legacy_guard_script() {
+  local f="$LEGACY_DIR/scripts/dailyreport.sh" shim="$P_CODE/scripts/dailyreport.sh"
+  st_done legacy_script_guarded && return 0
+  [[ -f "$f" && -f "$shim" ]] || return 0
+  cp -p "$f" "$SNAP/legacy-dailyreport.sh"
+  install -m 755 "$shim" "$f.rallydrs-tmp" && mv -f "$f.rallydrs-tmp" "$f"
+  st_set legacy_script_guarded
+  info "$f 改為轉給 rallydrs 的相容腳本（原本的在 $SNAP/legacy-dailyreport.sh，退回時還原）"
 }
 
 legacy_stop() {
@@ -2006,16 +2152,24 @@ find_snapshot() {  # find_snapshot <專案|空白> [all]：最近一次（未退
 cmd_migrate_legacy() {
   need_root
   [[ -n "${P:-}" ]] || die "用法：rallydrs migrate-legacy --project cfxd"
-  local o_repo="" o_branch=""
+  local o_repo="" o_branch="" args=("$@")
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --repo) o_repo="$2"; shift 2 ;;
       --branch) o_branch="$2"; shift 2 ;;
-      *) die "migrate-legacy 不認得的選項 $1（--repo、--branch）" ;;
+      --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
+      *) die "migrate-legacy 不認得的選項 $1（--repo、--branch、--skip-dns-check）" ;;
     esac
   done
   [[ -d "$LEGACY_DIR" && -f "$LEGACY_DIR/.env" ]] || die "找不到舊版安裝（$LEGACY_DIR/.env）。"
+  legacy_self_update "$o_repo" "$o_branch" "${args[@]}"
   lock_host
+  # 從程式目錄執行（curl 那一行或上面改用的最新版）：先換掉主機上較早放上來的 rallydrs 指令，
+  # 中途中斷後重跑 sudo rallydrs migrate-legacy 時才會用到這一版（主機層設定在後面的步驟）
+  if [[ -f "$SELF_SRC/deploy/rallydrs-web@.service" ]] && ! cmp -s "$SELF" "$SBIN"; then
+    install -d "$(dirname "$SBIN")"
+    install -m 755 "$SELF" "$SBIN.tmp" && mv -f "$SBIN.tmp" "$SBIN"
+  fi
   load_host_conf
   set_project "$P"
   lock_project
@@ -2031,6 +2185,14 @@ cmd_migrate_legacy() {
   fi
   local t0=$SECONDS
   echo "${B}舊版轉換：$LEGACY_DIR → 專案 $P（https://$P_HOSTNAME/）${N}"
+  # 停止任何東西之前：新網址查不到 DNS 就停止（中途重跑時舊服務已停止，只提醒）
+  dns_preflight "$( [[ -z "$SNAP" ]] && echo die || echo warn)" 轉換 "舊版服務與資料都沒有變更，系統照常可以使用。"
+  # 主機檢查與系統套件（最常因網路、或系統自動更新佔用 apt 而失敗）也在停止舊版服務之前：失敗時舊版照常執行
+  if ! st_done stopped && ! st_done host_setup; then
+    preflight
+    install_packages
+    PKGS_DONE=1
+  fi
   if [[ -z "$SNAP" ]]; then
     install -d -m 755 "$LIB_BASE"
     SNAP="$LIB_BASE/_legacy-$(date +%Y%m%d-%H%M%S)"
@@ -2039,6 +2201,8 @@ cmd_migrate_legacy() {
     info "繼續上次未完成的轉換（$SNAP）"
   fi
   # 1. 停舊服務 → 最後一次備份（停止後不會再有寫入）
+  # 從這裡起舊版服務已停止：任何一步失敗都要讓管理員知道使用者目前連不上，以及怎麼繼續或退回
+  trap 'legacy_abort_notice $?' EXIT
   st_done stopped || { legacy_stop; st_set stopped; }
   st_done final_backup || { legacy_final_backup; st_set final_backup; }
   # 2. 主機層：套件、PostgreSQL、入口頁、憑證（先拿掉舊版的 default_server 站台）
@@ -2077,6 +2241,7 @@ cmd_migrate_legacy() {
   create_project_user
   stop_project_units   # 上次未完成的轉換可能已啟動新服務：root 操作資料夾前先停止
   legacy_clone
+  legacy_guard_script
   setup_code_perms
   setup_venv
   ensure_ocr_model
@@ -2087,6 +2252,7 @@ cmd_migrate_legacy() {
   setup_project_dirs
   legacy_app_env
   save_project_conf
+  tls_legacy_names   # 自簽憑證加入舊網址（主機層設定時還不知道舊網址）
   # 5. 資料庫：建立 → 結構 → 轉換 → 基本資料
   legacy_create_db
   legacy_convert
@@ -2102,16 +2268,59 @@ cmd_migrate_legacy() {
   wait_healthy
   st_set STATUS "done"
   st_set FINISHED "$(date '+%Y-%m-%d %H:%M:%S')"
+  trap - EXIT
   echo
   echo "${G}${B}轉換完成${N}（$(( SECONDS - t0 )) 秒）"
   echo "  新網址：${B}https://$P_HOSTNAME/${N}$([[ -n "$LEGACY_HOSTS" ]] && echo "（舊網址 $LEGACY_HOSTS 自動轉過來）")"
-  echo "  DNS：$P_HOSTNAME 要指到這台主機"
   [[ -n "${ADMIN_PW:-}" ]] && echo "  舊版沒有本機緊急帳號，已建立：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}（也存在 $P_ETC/.admin-initial-password）"
   echo "  轉換前快照：$SNAP（舊版設定、服務、資料庫副本）"
-  echo "  舊版程式 $LEGACY_DIR 保留未動；確認新系統正常一段時間後可刪除（刪除後無法退回）。"
+  echo "  舊版程式 $LEGACY_DIR 保留（scripts/dailyreport.sh 改為轉給 rallydrs，退回時還原）；確認新系統正常一段時間後可刪除（刪除後無法退回）。"
   echo "  有問題要退回舊版：sudo rallydrs rollback-legacy（轉換後在新系統的變更不會帶回）"
   echo
+  echo "${B}接下來請確認${N}："
+  echo "  [ ] DNS：$P_HOSTNAME（或萬用紀錄 *.$DOMAIN）指到這台主機$([[ -n "$LEGACY_HOSTS" ]] && echo "；舊網址 $LEGACY_HOSTS 的 DNS 繼續指到這台主機")"
+  if [[ "$TLS" == custom ]]; then
+    echo "  [ ] 憑證：公司 CA 憑證（涵蓋 *.$DOMAIN）"
+  else
+    echo "  [ ] 憑證：目前是自簽（瀏覽器第一次會警告）；正式使用請換成公司 CA 簽發、涵蓋 *.$DOMAIN 的憑證：sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+  fi
+  echo "  [ ] 通知使用者新網址 https://$P_HOSTNAME/（書籤、捷徑與文件裡的連結都要改）"
+  if [[ -n "$LEGACY_HOSTS" ]]; then
+    local h
+    for h in ${LEGACY_HOSTS//,/ }; do echo "  [ ] 舊網址 https://$h/ 會自動轉到新網址（301），過渡期間保留舊網址的 DNS"; done
+  fi
+  echo "  [ ] 用 IP 或其他名稱（例如完整網域名稱）連線會被拒絕、不會轉址：請使用者一律改用 https://$P_HOSTNAME/"
+  echo "      （其他舊名稱可加到 $P_CONF 的 LEGACY_HOSTS，以逗號分隔，再執行 sudo rallydrs --project $P install）"
+  echo
   cmd_doctor || true
+}
+
+# 主機上的 rallydrs 指令可能是較早放上來的版本（例如舊版升級時安裝的那一份）：轉換前先從 Git 來源取得最新版，
+# 有更新就改用最新版執行，轉換程式的修正不必等主機層設定才生效。從程式目錄執行（bootstrap）時本來就是最新版。
+legacy_self_update() {  # legacy_self_update --repo 值 --branch 值 原本的參數…
+  local repo="$1" branch="$2"; shift 2
+  [[ "${RALLYDRS_SELF_UPDATED:-}" == 1 || -f "$SELF_SRC/deploy/rallydrs-web@.service" ]] && return 0
+  load_host_conf
+  if [[ ! -f "$HOST_CONF" ]]; then HOST_REPO="$(git -C "$LEGACY_DIR" remote get-url origin 2>/dev/null || echo "$DEFAULT_REPO")"; fi
+  HOST_REPO="${repo:-$HOST_REPO}" HOST_BRANCH="${branch:-$HOST_BRANCH}"
+  step "取得最新的 rallydrs 指令（$HOST_REPO $HOST_BRANCH）"
+  if [[ -d "$HOST_SRC/.git" ]]; then
+    git -C "$HOST_SRC" remote set-url origin "$HOST_REPO"
+    if ! git -C "$HOST_SRC" fetch -q origin "$HOST_BRANCH" 2>/dev/null; then
+      warn "無法連線到 $HOST_REPO，沿用目前的 rallydrs 指令"; return 0
+    fi
+    git -C "$HOST_SRC" checkout -q -B "$HOST_BRANCH" "origin/$HOST_BRANCH"
+    git -C "$HOST_SRC" reset -q --hard "origin/$HOST_BRANCH"
+  else
+    install -d -m 755 "$OPT_BASE"
+    git clone -q --branch "$HOST_BRANCH" "$HOST_REPO" "$HOST_SRC" 2>/dev/null \
+      || { rm -rf "$HOST_SRC"; warn "無法從 $HOST_REPO 下載，沿用目前的 rallydrs 指令"; return 0; }
+  fi
+  if [[ -f "$HOST_SRC/scripts/rallydrs.sh" ]] && ! cmp -s "$HOST_SRC/scripts/rallydrs.sh" "$SELF"; then
+    info "改用最新版 $(cat "$HOST_SRC/VERSION" 2>/dev/null || echo ?)（$(git -C "$HOST_SRC" rev-parse --short HEAD)）執行"
+    RALLYDRS_SELF_UPDATED=1 exec bash "$HOST_SRC/scripts/rallydrs.sh" migrate-legacy --project "$P" "$@"
+  fi
+  info "已是最新版"
 }
 
 setup_project_dirs_nodata() {  # 搬移資料前：只建立上層資料夾（instance 與備份由搬移產生）
@@ -2123,11 +2332,35 @@ move_back() {  # move_back 新位置 舊位置 方式：退回時搬回（rsync 
   local cur="$1" old="$2" mode="$3"
   case "$mode" in
     mv)
+      # 舊位置在轉換後又被建立、裡面只有標記或鎖定檔（例如有程式以舊設定寫入過）：移除後照常搬回
+      if [[ -d "$cur" && -d "$old" && -z "$(find "$old" -mindepth 1 -maxdepth 1 ! -name .rallydrs-project ! -name .lock -print -quit)" ]]; then
+        rm -rf -- "$old"
+      fi
       if [[ -d "$cur" && ! -e "$old" ]]; then mv "$cur" "$old"; info "$cur → $old"
+      elif [[ -d "$cur" ]]; then warn "$old 與 $cur 都有檔案，沒有搬回：確認後把 $cur 的內容移到 $old（舊版使用 $old）"
       elif [[ -d "$old" ]]; then info "$old 已在原位"
       else warn "找不到 $cur，略過"; fi ;;
     rsync) info "$old 原本就保留（rsync 複製）；新位置 $cur 未刪除" ;;
   esac
+}
+
+# 退回時，轉換後產生的 v5 備份（pg_dump 格式）移到備份位置的子資料夾：舊版無法還原它們（會顯示「備份中沒有資料庫」），
+# 留在原處會被舊版當成「最近一次備份」、計入保留份數而提早刪掉 v4 備份。同一個檔案系統內搬移，硬連結保留
+legacy_park_v5_backups() {  # legacy_park_v5_backups 備份位置
+  local root="$1" d dest="" n=0
+  [[ -d "$root" ]] || return 0
+  for d in "$root"/20*; do
+    [[ -d "$d" && ! -L "$d" && -f "$d/database.dump" ]] || continue
+    if [[ -z "$dest" ]]; then
+      dest="$root/rallydrs-v5-$(date +%Y%m%d-%H%M%S)"
+      install -d -m 700 "$dest"
+      chown --reference="$root" "$dest"
+    fi
+    mv -- "$d" "$dest/"
+    n=$((n + 1))
+  done
+  ((n)) && info "轉換後的 v5 備份 $n 份移到 $dest（舊版不能還原；再次轉換後可用 sudo rallydrs --project $P restore <備份資料夾> --other-install 還原）"
+  return 0
 }
 
 cmd_rollback_legacy() {
@@ -2141,6 +2374,15 @@ cmd_rollback_legacy() {
   while read -r p; do [[ -n "$p" && "$p" != "$P" ]] && others+=("$p"); done < <(projects)
   ((${#others[@]})) && die "這台主機已有其他專案（${others[*]}），無法退回單一系統的舊版。"
   lock_project
+  # 舊版的資料夾在轉換後又有了檔案（例如手動建立過 $LEGACY_DIR/instance/…）：資料搬不回去，舊版會用空的資料庫啟動。
+  # 停止任何東西之前就停止，新系統照常執行
+  local li="$LEGACY_DIR/instance" extra
+  if [[ "$(st_get moved_instance)" == mv && -d "$P_INST" && -e "$li" ]]; then
+    extra="$(find "$li" -mindepth 1 -maxdepth 1 ! -name .rallydrs-project ! -name .lock -printf '%f ' 2>/dev/null | cut -c1-200 | sed 's/ *$//')"
+    if [[ -n "$extra" || ! -d "$li" ]]; then
+      die "舊版資料夾 $li 在轉換後又有了檔案（${extra:-不是資料夾}），資料無法搬回，沒有做任何變更（新系統照常執行）。"$'\n'"        確認那些檔案不需要後移走（例如 sudo mv $li $li.after-migrate），再重跑 sudo rallydrs rollback-legacy"
+    fi
+  fi
   echo "${B}退回舊版：專案 $P → $LEGACY_DIR${N}（快照 $SNAP）"
   warn "轉換後在新系統（PostgreSQL）的變更不會帶回舊版；新資料庫改名保留。"
   if [[ "${OPT_YES:-0}" != 1 ]]; then
@@ -2179,7 +2421,10 @@ cmd_rollback_legacy() {
     done
   fi
   st_done moved_instance && move_back "$P_INST" "$LEGACY_DIR/instance" "$(st_get moved_instance)"
-  [[ -d "$LEGACY_DIR/instance" ]] && chown -hR "$(st_get LEGACY_INST_OWNER)" "$LEGACY_DIR/instance"
+  if [[ -d "$LEGACY_DIR/instance" ]]; then
+    chown -hR "$(st_get LEGACY_INST_OWNER)" "$LEGACY_DIR/instance"
+    if [[ -n "$(st_get LEGACY_INST_MODE)" ]]; then chmod "$(st_get LEGACY_INST_MODE)" "$LEGACY_DIR/instance"; fi
+  fi
   local broot bowner
   broot="$(st_get LEGACY_BACKUP_ROOT)"; bowner="$(st_get LEGACY_BACKUP_OWNER)"
   case "$(st_get moved_backups)" in
@@ -2187,6 +2432,12 @@ cmd_rollback_legacy() {
               [[ -d "$broot" && -n "$bowner" ]] && chown -hR "$bowner" "$broot" ;;
   esac
   if [[ "$(st_get CUSTOM_BACKUP_CHOWN)" == 1 && -d "$broot" && -n "$bowner" ]]; then chown -hR "$bowner" "$broot" || true; fi
+  legacy_park_v5_backups "$broot"
+  legacy_set_aside_partial_backups "$broot"
+  if st_done legacy_script_guarded && [[ -f "$SNAP/legacy-dailyreport.sh" ]]; then
+    cp -p "$SNAP/legacy-dailyreport.sh" "$LEGACY_DIR/scripts/dailyreport.sh"
+    info "$LEGACY_DIR/scripts/dailyreport.sh 還原為舊版的腳本"
+  fi
   step "啟動舊版服務"
   systemctl daemon-reload
   local u en
@@ -2233,7 +2484,7 @@ main() {
     list) cmd_list; return ;;
     rollback-legacy) [[ -n "$proj" ]] && P="$proj"; cmd_rollback_legacy; return ;;
     doctor|check) need_root; [[ -n "$proj" ]] && { load_host_conf; set_project "$proj"; }; cmd_doctor; return ;;
-    migrate-legacy) [[ -n "$proj" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--repo <Git 來源>] [--branch <分支>]"; P="$proj"; cmd_migrate_legacy "${args[@]}"; return ;;
+    migrate-legacy) [[ -n "$proj" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--repo <Git 來源>] [--branch <分支>] [--skip-dns-check]"; P="$proj"; cmd_migrate_legacy "${args[@]}"; return ;;
   esac
   [[ -n "$proj" ]] || die "指令 $cmd 需要 --project <專案代號>（這台主機的專案：$(projects | tr '\n' ' ')）"
   load_host_conf
