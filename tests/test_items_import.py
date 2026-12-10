@@ -16,7 +16,9 @@ import openpyxl
 
 from test_flow import Browser, report_id_from, set_role  # app fixture 在 conftest.py
 
-from app.checklist_template import CHECK_COLS
+from app import profile
+
+CHECK_COLS = profile.load_builtin("cfxd").check_cols()  # 測試用的 CheckList 依 cfxd 設定檔的工作表與欄位
 
 
 def build_checklist_xlsx(items_by_sheet, day=None, author="Simon Lin", alarms=(), results=None, doc_no=None):

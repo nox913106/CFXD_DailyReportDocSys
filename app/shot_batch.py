@@ -23,6 +23,7 @@ from flask import current_app
 from . import db
 from .models import OFFICIAL_STATUSES, Report, ReportImage, ReviewLog, ScreenshotSection
 from .ocr import clock_of, queue_image, status_for
+from .ocr import enabled as ocr_enabled
 
 CODE_RE = re.compile(r"^\s*(\d{1,3}(?:\.\d{1,3})?)(?=$|[\s_\-()（）\[\]#])")
 IMAGE_SIGS = [(b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif")]
@@ -223,6 +224,7 @@ def review(report):
                   .order_by(ReportImage.id)):  # 最早上傳的那一張
             old.setdefault(o.sha256, o)
     day = report.report_date.isoformat()
+    ocr_on = ocr_enabled()
     by_prev = {}
     for p in prev_shots:
         by_prev.setdefault(p.section_id, []).append(p)
@@ -231,7 +233,7 @@ def review(report):
         problems = []
         if img.section_id is None:
             problems.append(("block", "待分類：" + (img.stage_note or "請指定章節")))
-        st = status_for(img, day)[0]
+        st = status_for(img, day)[0] if ocr_on else None  # 不做截圖時間辨識的設定檔：略過日期檢查
         if st in ("pending", "running"):
             problems.append(("wait", "截圖時間辨識中"))
         elif st == "mismatch":

@@ -22,6 +22,16 @@
 #   rallydrs --project <p> restart | status
 #   rallydrs --project <p> flask <指令…>       以專案帳號執行 flask 指令（例如 flask create-admin）
 #
+# 文件格式設定檔（文件編號、工作表、封面文字、檢查規則、主檔；只有資料，不含程式）：
+#   rallydrs --project <p> profile show                 目前的設定檔（代號、版本、sha256、資料庫綁定）
+#   rallydrs --project <p> profile check <目錄>          檢查設定檔目錄（不變更任何東西）
+#   rallydrs --project <p> profile install <目錄>        更新客戶自有的設定檔（同一個代號）→ /etc/rallydrs/<p>/profile → 重啟
+#   rallydrs --project <p> profile adopt [--profile <代號>] [--profile-dir <目錄>] [--yes]
+#                                             還沒有任何日報時：改用另一個設定檔，檢查項目與截圖章節以它的主檔重建
+#   rallydrs --project <p> pdf-verify [--base <commit>] [--candidate <版本>] [--since YYYY-MM-DD] [--limit N | --all]
+#                                     [--archive-only] [--keep]
+#                                             升級前：用新舊兩版程式重新產生已結案日報的正式 PDF 並比對（只讀）
+#
 # 舊版（v4，/opt/dailyreport 單一系統、SQLite）轉換：
 #   rallydrs migrate-legacy --project cfxd    最後一次備份 → 停舊服務 → 建立專案 → 搬移資料 → SQLite 轉 PostgreSQL
 #                                             → 新服務與 nginx → 健檢；中途失敗修正後可直接重跑
@@ -30,6 +40,8 @@
 #
 # install 選項（都可省略）：
 #   --name <顯示名稱>        專案顯示名稱（例如 "CFXD SLA"）
+#   --profile <代號>         文件格式設定檔（預設：與專案同名的內建設定檔，例如 cfxd）
+#   --profile-dir <目錄>     客戶自有（不公開）的設定檔目錄，複製到 /etc/rallydrs/<專案>/profile（與 --profile 一起用）
 #   --port <連接埠>          專案網頁服務的本機連接埠（預設從 8101 起自動分配，不與其他專案重複）
 #   --workers <數量>         gunicorn worker 數（預設依 CPU 與記憶體自動決定）
 #   --admin-user <帳號>      本機緊急帳號名稱（預設 sysadmin）
@@ -135,6 +147,8 @@ set_project() {
   P_ETC="$ETC_BASE/$P"
   P_ENV="$P_ETC/app.env"
   P_CONF="$P_ETC/install.conf"
+  P_PROFILE_DIR="$P_ETC/profile"        # 客戶自有的文件格式設定檔（root:rallydrs_<p>，0750 / 0640）
+  P_PROFILE_STAGE="$P_ETC/profile.new"  # 檢查中的新設定檔
   P_LIB="$LIB_BASE/$P"
   P_INST="$P_LIB/instance"
   P_STATE="$P_LIB/upgrade"   # 網頁「升級」的進度與記錄（root 寫入，網頁服務只能讀）
@@ -150,7 +164,7 @@ load_project_conf() {
   # 以間接參照（${!k}）讀取
   # shellcheck disable=SC2034
   MEM_WEB="1G" MEM_OCR="1536M" MEM_AI="512M" MEM_MAINT="2G" CPU_WEB="" CPU_OCR="" CPU_AI="" CPU_MAINT=""
-  LEGACY_HOSTS="" MIGRATED_FROM=""
+  LEGACY_HOSTS="" MIGRATED_FROM="" PROFILE="" PROFILE_DIR=""
   # shellcheck disable=SC1090
   [[ -f "$P_CONF" ]] && source "$P_CONF"
   return 0
@@ -162,7 +176,7 @@ save_project_conf() {
     echo "# 由 rallydrs --project $P install 產生；升級時沿用。修改後執行 rallydrs --project $P install 套用。"
     echo "# 記憶體上限（systemd MemoryMax，例如 1G、1536M）與 CPU 上限（CPUQuota，例如 100% = 1 核；空白 = 不限制）"
     local k
-    for k in NAME PORT WORKERS ADMIN_USER REPO BRANCH MEM_WEB MEM_OCR MEM_AI MEM_MAINT CPU_WEB CPU_OCR CPU_AI CPU_MAINT \
+    for k in NAME PORT WORKERS ADMIN_USER REPO BRANCH PROFILE PROFILE_DIR MEM_WEB MEM_OCR MEM_AI MEM_MAINT CPU_WEB CPU_OCR CPU_AI CPU_MAINT \
              LEGACY_HOSTS MIGRATED_FROM; do
       printf '%s=%q\n' "$k" "${!k}"
     done
@@ -989,6 +1003,8 @@ EOF
   [[ "$name" == *[[:space:]]* ]] && name="\"$name\""
   set_env "$P_ENV" DR_PROJECT "$P"
   set_env "$P_ENV" DR_PROJECT_NAME "$name"
+  set_env "$P_ENV" DR_PROFILE "$PROFILE"
+  set_env "$P_ENV" DR_PROFILE_DIR "$PROFILE_DIR"
   set_env "$P_ENV" DR_INSTANCE_DIR "$P_INST"
   set_env "$P_ENV" DR_DIR "$P_CODE"
   set_env "$P_ENV" DR_BACKUP_DIR "$P_BAK"
@@ -1036,6 +1052,345 @@ alloc_port() {  # 連接埠在這台主機的所有專案之間不重複（在�
     return 0
   done
   die "$PORT_FIRST～$PORT_LAST 沒有可用的連接埠。"
+}
+
+# ---------------------------------------------------------------- 專案：文件格式設定檔
+
+builtin_profiles() { local d; for d in "$P_CODE"/app/profile/builtin/*/profile.toml; do [[ -f "$d" ]] && basename "$(dirname "$d")"; done | tr '\n' ' '; return 0; }
+
+default_profile() {  # 沒有指定時：與專案同名的內建設定檔（例如 cfxd）；沒有則空白
+  [[ -f "$P_CODE/app/profile/builtin/$P/profile.toml" ]] && echo "$P"
+  return 0
+}
+
+stage_profile() {  # stage_profile <來源目錄>：只複製 .toml 與 .json（不含符號連結）到 profile.new（root:<服務群組>，0750 / 0640）
+  local src="$1" rel n=0
+  [[ -d "$src" && -f "$src/profile.toml" ]] || die "$src 不是文件格式設定檔目錄（找不到 profile.toml）"
+  src="$(cd "$src" && pwd -P)"
+  install -d -o root -g "$P_USER" -m 750 "$P_ETC"
+  rm -rf "$P_PROFILE_STAGE"
+  install -d -o root -g "$P_USER" -m 750 "$P_PROFILE_STAGE"
+  while IFS= read -r -d '' rel; do
+    rel="${rel#./}"
+    install -D -o root -g "$P_USER" -m 640 "$src/$rel" "$P_PROFILE_STAGE/$rel"
+    n=$((n + 1))
+  done < <(cd "$src" && find . -type f \( -name '*.toml' -o -name '*.json' \) -print0)
+  find "$P_PROFILE_STAGE" -type d -exec chown root:"$P_USER" {} + -exec chmod 750 {} +
+  PROFILE_STAGED=1
+  info "複製 $n 個檔案（.toml / .json）到 $P_PROFILE_STAGE 檢查"
+}
+
+profile_validate() {  # profile_validate <目錄> [代號]：以服務帳號讀取並檢查設定檔（不需要資料庫與 app.env）；stdout 印出代號
+  profile_check_as "$P_USER" "$P_CODE" "$1" "${2:-}" --perms
+}
+
+profile_check_as() {  # profile_check_as <帳號> <程式目錄> <設定檔目錄> <代號或空白> [--perms]：python -m app.profile check
+  runuser -u "$1" -- env -i -C "$2" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME=/ LANG=C.UTF-8 "$2/.venv/bin/python" -I -c '
+import sys
+sys.path.insert(0, ".")
+from app.profile.__main__ import main
+sys.exit(main(sys.argv[1:]))' check "$3" --id "$4" "${@:5}"
+}
+
+profile_check_uninstalled() {  # 尚未安裝的專案：用這台主機已安裝專案的程式，以 nobody 檢查一份暫存複本（權限在 install 時再檢查）
+  [[ $# -eq 1 ]] || die "用法：rallydrs --project $P profile check <設定檔目錄>"
+  local src="$1" f d code="" tmp rel id
+  [[ -d "$src" && -f "$src/profile.toml" ]] || die "$src 不是文件格式設定檔目錄（找不到 profile.toml）"
+  for f in "$ETC_BASE"/*/install.conf; do
+    [[ -f "$f" ]] || continue
+    d="$OPT_BASE/$(basename "$(dirname "$f")")"
+    if [[ -x "$d/.venv/bin/python" && -f "$d/app/profile/__main__.py" ]]; then code="$d"; break; fi
+  done
+  [[ -n "$code" ]] || die "專案 $P 尚未安裝，這台主機也沒有可用來檢查的 v5.1.0 以上專案。可直接安裝：install --profile <代號> --profile-dir <目錄> 會先檢查設定檔，有錯誤時停止，不建立資料庫也不啟動服務。"
+  tmp="$(mktemp -d)"
+  chmod 755 "$tmp"
+  while IFS= read -r -d '' rel; do
+    install -D -m 644 "$src/${rel#./}" "$tmp/${rel#./}"
+  done < <(cd "$src" && find . -type f \( -name '*.toml' -o -name '*.json' \) -print0)
+  find "$tmp" -type d -exec chmod 755 {} +
+  info "專案 $P 尚未安裝：以 $code 的程式檢查（$(git -C "$code" describe --tags --always 2>/dev/null || echo 版本不明)）"
+  id="$(profile_check_as nobody "$code" "$tmp" "")" || { rm -rf "$tmp"; die "文件格式設定檔有錯誤（見上方訊息）"; }
+  rm -rf "$tmp"
+  info "代號 $id；沒有做任何變更（新專案安裝：sudo rallydrs --project $P install --profile $id --profile-dir $src）"
+}
+
+swap_profile() {  # 這次已檢查的 profile.new 換成 /etc/rallydrs/<p>/profile（呼叫前停止服務，之後重新啟動）
+  # swap_profile keep：原本的目錄留在 profile.old，成功後 finish_profile_swap 刪除、失敗時 revert_profile_swap 放回
+  [[ "${PROFILE_STAGED:-0}" == 1 && -d "$P_PROFILE_STAGE" ]] || return 0
+  rm -rf "$P_PROFILE_DIR.old"
+  if [[ -e "$P_PROFILE_DIR" ]]; then mv "$P_PROFILE_DIR" "$P_PROFILE_DIR.old"; fi
+  mv "$P_PROFILE_STAGE" "$P_PROFILE_DIR"
+  PROFILE_STAGED=0 PROFILE_SWAPPED=1
+  [[ "${1:-}" == keep ]] || finish_profile_swap
+  info "文件格式設定檔 $P_PROFILE_DIR（root:$P_USER，目錄 0750、檔案 0640）"
+}
+
+finish_profile_swap() {
+  rm -rf "$P_PROFILE_DIR.old"
+  PROFILE_SWAPPED=0
+}
+
+revert_profile_swap() {  # swap_profile keep 之後失敗：放回原本的設定檔目錄（原本沒有時刪除新放的）
+  [[ "${PROFILE_SWAPPED:-0}" == 1 ]] || return 0
+  rm -rf "$P_PROFILE_DIR"
+  if [[ -e "$P_PROFILE_DIR.old" ]]; then mv "$P_PROFILE_DIR.old" "$P_PROFILE_DIR"; fi
+  PROFILE_SWAPPED=0
+}
+
+profile_switch_failed() {  # profile_switch_failed <原代號> <原目錄> <服務原本在執行 0/1> <訊息>：還原設定檔、app.env、install.conf 後停止
+  warn "$4"
+  step "還原為原本的文件格式設定檔 ${1:-（未設定）}"
+  revert_profile_swap
+  PROFILE="$1" PROFILE_DIR="$2"
+  write_app_env
+  save_project_conf
+  if [[ "$3" == 1 ]]; then
+    start_project_units
+    wait_healthy || true
+    die "已還原為原本的設定檔並重新啟動服務；資料庫沒有變更。"
+  fi
+  die "已還原為原本的設定檔（服務原本就沒有執行）；資料庫沒有變更。"
+}
+
+resolve_install_profile() {  # install：--profile / --profile-dir；都沒有時沿用 install.conf，再沒有時用與專案同名的內建設定檔
+  rm -rf "$P_PROFILE_STAGE"   # 上次中斷留下的檢查中設定檔
+  if [[ -n "${O_PROFILE_DIR:-}" ]]; then
+    [[ -n "${O_PROFILE:-}" ]] || die "--profile-dir 需要同時用 --profile 指定設定檔代號（與 profile.toml 的 id 相同）"
+    step "文件格式設定檔 $O_PROFILE（$O_PROFILE_DIR）"
+    stage_profile "$O_PROFILE_DIR"
+    profile_validate "$P_PROFILE_STAGE" "$O_PROFILE" >/dev/null \
+      || { rm -rf "$P_PROFILE_STAGE"; die "文件格式設定檔有錯誤（見上方訊息），尚未做任何變更。"; }
+    PROFILE="$O_PROFILE" PROFILE_DIR="$P_PROFILE_DIR"
+  elif [[ -n "${O_PROFILE:-}" ]]; then
+    [[ -f "$P_CODE/app/profile/builtin/$O_PROFILE/profile.toml" ]] \
+      || die "找不到內建的文件格式設定檔 $O_PROFILE（內建：$(builtin_profiles)）；客戶自有的設定檔用 --profile $O_PROFILE --profile-dir <目錄>"
+    PROFILE="$O_PROFILE" PROFILE_DIR=""
+  else
+    [[ -n "$PROFILE" ]] || PROFILE="$(default_profile)"
+    [[ -n "$PROFILE" ]] || die "請以 --profile 指定文件格式設定檔（例如 --profile cfxd；客戶自有的設定檔用 --profile te --profile-dir <目錄>）"
+    if [[ -n "$PROFILE_DIR" && ! -f "$PROFILE_DIR/profile.toml" ]]; then
+      die "找不到文件格式設定檔 $PROFILE_DIR/profile.toml：請用 --profile $PROFILE --profile-dir <目錄> 重新放入"
+    fi
+  fi
+}
+
+db_profile() {  # 資料庫記錄的設定檔代號（沒有資料庫、資料表或記錄時空白）
+  local v
+  v="$(psql_q "SELECT value #>> '{}' FROM (SELECT value::jsonb AS value FROM app_setting WHERE key = 'profile_id') s" "$P_DB" 2>/dev/null || true)"
+  printf '%s' "$v"
+}
+
+db_count() {  # db_count <資料表>：筆數（沒有資料庫或資料表時 0）
+  local n
+  n="$(psql_q "SELECT count(*) FROM $1" "$P_DB" 2>/dev/null || true)"
+  printf '%s' "${n:-0}"
+}
+
+db_count_strict() {  # db_count_strict <資料表>：筆數；資料庫連不上或查詢失敗時停止（不當作 0）
+  local n
+  n="$(psql_q "SELECT count(*) FROM $1" "$P_DB" 2>&1)" && [[ "$n" =~ ^[0-9]+$ ]] \
+    || { rm -rf "$P_PROFILE_STAGE"; die "無法讀取專案 $P 的資料庫（$(tail -n1 <<<"$n")），沒有做任何變更。"; }
+  printf '%s' "$n"
+}
+
+profile_binding_ok() {  # profile_binding_ok <設定檔>：資料庫可以用這個設定檔嗎（與 app/profile 的綁定規則相同；不符時停止）
+  local new="$1" bound
+  [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'" 2>/dev/null || true)" == 1 ]] || return 0
+  bound="$(db_profile)"
+  if [[ -n "$bound" && "$bound" != "$new" ]]; then
+    rm -rf "$P_PROFILE_STAGE"
+    die "資料庫屬於文件格式設定檔「$bound」，不能改成「$new」（尚未做任何變更）。還沒有任何日報時，可改用：sudo rallydrs --project $P profile adopt --profile $new [--profile-dir <目錄>]"
+  fi
+  if [[ -z "$bound" && "$new" != cfxd && "$(db_count checklist_item)" != 0 ]]; then
+    rm -rf "$P_PROFILE_STAGE"
+    die "此資料庫在 v5.1.0 之前建立，已有 CFXD 的檢查項目（尚未做任何變更）。還沒有任何日報時，可改用：sudo rallydrs --project $P profile adopt --profile $new [--profile-dir <目錄>]"
+  fi
+  return 0
+}
+
+check_profile_loads() {  # 以目前的 app.env（服務帳號、與服務相同的環境）載入設定檔；失敗時印出原因並回傳 1
+  local shown="" id=""
+  if shown="$(flask_p profile show --field id 2>&1)"; then id="$(tail -n1 <<<"$shown")"; fi
+  if [[ -z "$PROFILE" || "$id" != "$PROFILE" ]]; then
+    [[ -n "$shown" ]] && tail -n 5 <<<"$shown" >&2
+    return 1
+  fi
+  info "文件格式設定檔 $PROFILE（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）可以載入"
+}
+
+cmd_profile() {
+  need_root
+  local sub="${1:-show}" id
+  [[ $# -gt 0 ]] && shift
+  if [[ "$sub" == check ]] && ! project_installed; then profile_check_uninstalled "$@"; return 0; fi
+  need_project
+  case "$sub" in
+    show) flask_p profile show "$@" ;;
+    check)
+      [[ $# -eq 1 ]] || die "用法：rallydrs --project $P profile check <設定檔目錄>"
+      lock_project
+      load_project_conf
+      stage_profile "$1"
+      id="$(profile_validate "$P_PROFILE_STAGE")" || { rm -rf "$P_PROFILE_STAGE"; die "文件格式設定檔有錯誤（見上方訊息）"; }
+      rm -rf "$P_PROFILE_STAGE"
+      info "代號 $id；沒有做任何變更（套用：sudo rallydrs --project $P profile install $1）" ;;
+    install) cmd_profile_install "$@" ;;
+    adopt) cmd_profile_adopt "$@" ;;
+    *) die "用法：rallydrs --project $P profile show | check <目錄> | install <目錄> | adopt [--profile <代號>] [--profile-dir <目錄>] [--yes]" ;;
+  esac
+}
+
+cmd_profile_install() {  # 更新客戶自有的設定檔（代號不變）：檢查 → 停止服務 → 換檔 → app.env → 啟動
+  [[ $# -eq 1 ]] || die "用法：rallydrs --project $P profile install <設定檔目錄>"
+  lock_project
+  load_project_conf
+  local src="$1" id cur
+  cur="${PROFILE:-$(default_profile)}"
+  step "檢查文件格式設定檔 $src"
+  stage_profile "$src"
+  id="$(profile_validate "$P_PROFILE_STAGE")" || { rm -rf "$P_PROFILE_STAGE"; die "文件格式設定檔有錯誤（見上方訊息），沒有做任何變更。"; }
+  if [[ "$id" != "$cur" ]]; then
+    rm -rf "$P_PROFILE_STAGE"
+    die "設定檔代號 $id 與這個專案目前的 ${cur:-（未設定）} 不同，沒有做任何變更。更換設定檔只限還沒有日報的專案：sudo rallydrs --project $P profile adopt --profile $id --profile-dir $src"
+  fi
+  step "套用文件格式設定檔 $id"
+  local old_id="$PROFILE" old_dir="$PROFILE_DIR" was=0
+  if units_active; then was=1; fi
+  stop_project_units
+  swap_profile keep
+  PROFILE="$id" PROFILE_DIR="$P_PROFILE_DIR"
+  write_app_env
+  save_project_conf
+  check_profile_loads || profile_switch_failed "$old_id" "$old_dir" "$was" "文件格式設定檔 $id 無法載入（見上方訊息）。"
+  finish_profile_swap
+  clear_pdf_cache
+  start_project_units
+  wait_healthy
+  echo "${G}文件格式設定檔已更新${N}：$id（$P_PROFILE_DIR）"
+  info "設定檔會改變 PDF 的內容：請執行 sudo rallydrs --project $P pdf-verify --archive-only 確認已發出的正式 PDF 是否仍相同"
+}
+
+cmd_profile_adopt() {  # 還沒有任何日報的專案改用另一個設定檔：檢查項目與截圖章節以新設定檔的主檔重建
+  lock_project
+  load_project_conf
+  local o_id="" o_dir="" id dir n ans
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --profile) o_id="${2:-}"; shift 2 ;;
+      --profile-dir) o_dir="${2:-}"; shift 2 ;;
+      *) die "不認得的選項 $1（profile adopt [--profile <代號>] [--profile-dir <目錄>] [--yes]）" ;;
+    esac
+  done
+  id="${o_id:-${PROFILE:-$(default_profile)}}" dir="$PROFILE_DIR"
+  [[ -n "$id" ]] || die "請以 --profile 指定文件格式設定檔"
+  if [[ -n "$o_dir" ]]; then
+    stage_profile "$o_dir"
+    id="$(profile_validate "$P_PROFILE_STAGE" "${o_id:-}")" || { rm -rf "$P_PROFILE_STAGE"; die "文件格式設定檔有錯誤（見上方訊息），沒有做任何變更。"; }
+    dir="$P_PROFILE_DIR"
+  elif [[ -n "$o_id" ]]; then
+    [[ -f "$P_CODE/app/profile/builtin/$o_id/profile.toml" ]] \
+      || die "找不到內建的文件格式設定檔 $o_id（內建：$(builtin_profiles)）；客戶自有的設定檔請加上 --profile-dir <目錄>"
+    dir=""
+  fi
+  n="$(db_count_strict report)" || exit 1
+  if [[ "$n" != 0 ]]; then rm -rf "$P_PROFILE_STAGE"; die "已有日報（$n 份），不能更換文件格式設定檔，沒有做任何變更。"; fi
+  if [[ "${OPT_YES:-0}" != 1 ]]; then
+    tty_ok || { rm -rf "$P_PROFILE_STAGE"; die "這會刪除檢查項目與截圖章節：確認後請加上 --yes 再執行。"; }
+    read -r -p "這會刪除專案 $P 的檢查項目與截圖章節，改用文件格式設定檔 $id 的主檔。輸入專案代號 $P 確認：" ans < /dev/tty
+    [[ "$ans" == "$P" ]] || { rm -rf "$P_PROFILE_STAGE"; die "已取消，沒有做任何變更。"; }
+  fi
+  step "改用文件格式設定檔 $id"
+  local old_id="$PROFILE" old_dir="$PROFILE_DIR" was=0
+  if units_active; then was=1; fi
+  stop_project_units
+  swap_profile keep
+  PROFILE="$id" PROFILE_DIR="$dir"
+  write_app_env
+  save_project_conf
+  check_profile_loads || profile_switch_failed "$old_id" "$old_dir" "$was" "文件格式設定檔 $id 無法載入（見上方訊息）。"
+  flask_p profile adopt --yes || profile_switch_failed "$old_id" "$old_dir" "$was" "flask profile adopt 失敗（見上方訊息）。"
+  finish_profile_swap
+  clear_pdf_cache
+  start_project_units
+  wait_healthy
+  echo "${G}專案 $P 已改用文件格式設定檔 $id${N}"
+}
+
+restore_profile_dir() {  # restore_profile_dir <備份>：外部設定檔不存在時從備份的 profile/ 放回（已存在時不覆蓋，由應用程式比對並提醒）
+  local b="$1" tmp
+  [[ -n "$PROFILE_DIR" ]] || return 0
+  [[ -f "$PROFILE_DIR/profile.toml" ]] && return 0
+  [[ "$PROFILE_DIR" == "$P_PROFILE_DIR" ]] || die "找不到文件格式設定檔 $PROFILE_DIR/profile.toml"
+  as_user test -f "$b/profile/profile.toml" \
+    || die "找不到文件格式設定檔 $PROFILE_DIR，備份中也沒有：請先放回（sudo rallydrs --project $P install --profile $PROFILE --profile-dir <目錄>）"
+  step "從備份放回文件格式設定檔 $PROFILE_DIR"
+  tmp="$(mktemp -d)"
+  # 以專案帳號讀取備份（備份位置由服務帳號控制）、root 寫入暫存資料夾
+  as_user tar -C "$b/profile" -cf - . | tar -C "$tmp" --no-same-owner --no-same-permissions -xf - \
+    || { rm -rf "$tmp"; die "無法讀取 $b/profile"; }
+  stage_profile "$tmp"
+  rm -rf "$tmp"
+  profile_validate "$P_PROFILE_STAGE" "$PROFILE" >/dev/null \
+    || { rm -rf "$P_PROFILE_STAGE"; die "備份中的文件格式設定檔有錯誤（見上方訊息）"; }
+  swap_profile
+}
+
+# ---------------------------------------------------------------- 專案：PDF 比對（升級前）
+
+cmd_pdf_verify() {  # 用新舊兩版程式重新產生已結案日報的正式 PDF 並比對（只讀資料庫；PDF 是機密，只印出摘要）
+  need_root
+  need_project
+  load_project_conf
+  local base="" cand="" archive=0 keep=0 args=() bc cc work rc=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --base) base="${2:-}"; shift 2 ;;
+      --candidate|--cand) cand="${2:-}"; shift 2 ;;
+      --since) [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--since 的格式是 YYYY-MM-DD"; args+=(--since "$2"); shift 2 ;;
+      --limit) [[ "${2:-}" =~ ^[1-9][0-9]{0,5}$ ]] || die "--limit 需為正整數"; args+=(--limit "$2"); shift 2 ;;
+      --all) args+=(--all); shift ;;
+      --archive-only) archive=1; shift ;;
+      --keep) keep=1; args+=(--keep); shift ;;
+      *) die "不認得的選項 $1（pdf-verify [--base <commit>] [--candidate <版本>] [--since YYYY-MM-DD] [--limit N | --all] [--archive-only] [--keep]）" ;;
+    esac
+  done
+  [[ -d "$P_CODE/.git" ]] || die "$P_CODE 不是 git 安裝，無法比對。"
+  step "取得程式版本（$REPO $BRANCH）"
+  timeout 120 git -C "$P_CODE" fetch -q origin "$BRANCH" 2>/dev/null || warn "無法連線到 $REPO，使用這台主機已有的版本"
+  base="${base:-HEAD}"
+  if [[ -z "$cand" ]]; then if [[ $archive == 1 ]]; then cand=HEAD; else cand="origin/$BRANCH"; fi; fi
+  bc="$(git -C "$P_CODE" rev-parse -q --verify "$base^{commit}" 2>/dev/null)" || die "找不到版本 $base"
+  if ! cc="$(git -C "$P_CODE" rev-parse -q --verify "$cand^{commit}" 2>/dev/null)"; then
+    timeout 120 git -C "$P_CODE" fetch -q origin "$cand" 2>/dev/null || true
+    cc="$(git -C "$P_CODE" rev-parse -q --verify "$cand^{commit}" 2>/dev/null)" || die "找不到版本 $cand（git fetch 後仍找不到）"
+  fi
+  git -C "$P_CODE" cat-file -e "$cc:scripts/pdf_verify.py" 2>/dev/null || die "版本 ${cc:0:7} 沒有 scripts/pdf_verify.py（v5.1.0 以前的版本不能當新版比對）"
+  if [[ $archive == 1 ]]; then info "與已發出的正式 PDF 比對：程式 ${cc:0:7}"
+  else info "舊版 ${bc:0:7}（$(git -C "$P_CODE" show "$bc:VERSION" 2>/dev/null || echo ?)）→ 新版 ${cc:0:7}（$(git -C "$P_CODE" show "$cc:VERSION" 2>/dev/null || echo ?)）"; fi
+  work="/var/tmp/rallydrs-verify-$P-$(date +%Y%m%d-%H%M%S)"
+  install -d -o "$P_USER" -g "$P_USER" -m 700 "$work"
+  # 兩版程式以 git archive 匯出到暫存資料夾（由專案帳號寫入），用專案的 venv、app.env 與資料庫
+  as_user mkdir "$work/base" "$work/cand"
+  [[ $archive == 1 ]] || git -C "$P_CODE" archive --format=tar "$bc" | as_user tar -C "$work/base" -xf -
+  git -C "$P_CODE" archive --format=tar "$cc" | as_user tar -C "$work/cand" -xf -
+  step "重新產生並比對（每份日報約數秒至一分鐘；資料庫連線唯讀）"
+  local how=(run --base "$work/base")
+  [[ $archive == 1 ]] && how=(archive)
+  read_envfile "$P_ENV"
+  runuser -u "$P_USER" -- env -i -C "$work" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME="$P_LIB" LANG=C.UTF-8 "${ENVV[@]}" DR_PROJECT="$P" DR_ROLE=verify \
+    "$P_VENV/bin/python" -I "$work/cand/scripts/pdf_verify.py" "${how[@]}" --cand "$work/cand" --out "$work/out" \
+    --assets-path "$P_CODE/app/pdf/assets" "${args[@]}" || rc=$?
+  if [[ $keep == 1 ]]; then warn "保留 $work（含正式 PDF，屬機密資料：看完請刪除 sudo rm -rf $work）"
+  else rm -rf --one-file-system "$work"; fi
+  echo
+  case "$rc" in
+    0) if [[ $archive == 1 ]]; then echo "${G}比對完成${N}"; else echo "${G}新舊程式產生的 PDF 完全相同${N}：可以升級（sudo rallydrs --project $P upgrade）"; fi ;;
+    1) echo "${R}${B}有不同${N}：請不要升級，把上面的結果回報" ;;
+    *) echo "${R}無法比對${N}（見上方訊息）" ;;
+  esac
+  return "$rc"
 }
 
 # ---------------------------------------------------------------- 專案：PostgreSQL
@@ -1263,6 +1618,8 @@ cmd_install() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --name) O_NAME="$2"; shift 2 ;;
+      --profile) O_PROFILE="$2"; shift 2 ;;
+      --profile-dir) O_PROFILE_DIR="$2"; shift 2 ;;
       --port) O_PORT="$2"; shift 2 ;;
       --workers) O_WORKERS="$2"; shift 2 ;;
       --admin-user) O_ADMIN="$2"; shift 2 ;;
@@ -1314,10 +1671,14 @@ cmd_install() {
   fetch_code
   setup_code_perms
   setup_venv
+  resolve_install_profile
+  profile_binding_ok "$PROFILE"
   stop_project_units
   setup_project_dirs
+  swap_profile
   write_app_env
   save_project_conf
+  check_profile_loads || die "文件格式設定檔 $PROFILE 無法載入（見上方訊息）。"
   tls_legacy_names
   provision_db
   db_migrate
@@ -1333,6 +1694,7 @@ cmd_install() {
   echo "${G}${B}專案 $P 安裝完成${N}（$(( SECONDS - t0 )) 秒）"
   echo "  網址：${B}https://$P_HOSTNAME/${N}$([[ "$TLS" == self-signed ]] && echo "（自簽憑證，瀏覽器第一次會警告）")"
   echo "  後台：${B}https://$P_HOSTNAME/admin${N}（本機緊急帳號只能從這裡登入）"
+  echo "  文件格式設定檔：$PROFILE（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）"
   if [[ -n "${ADMIN_PW:-}" ]]; then
     echo "  本機緊急帳號：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}"
     echo "  ${D}（只顯示這一次；也存在 $P_ETC/.admin-initial-password，記下後可刪除）${N}"
@@ -1395,11 +1757,18 @@ cmd_post_upgrade() {
   ensure_ocr_model
   [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'" 2>/dev/null)" == 1 ]] \
     || die "找不到資料庫 $P_DB：請由主機管理員執行 sudo rallydrs --project $P install"
+  # 文件格式設定檔（v5.1.0 起）：install.conf 沒有記錄時用與專案同名的內建設定檔（cfxd）
+  [[ -n "$PROFILE" ]] || PROFILE="$(default_profile)"
   stop_project_units
   setup_project_dirs
   write_app_env
   local rev_before
   rev_before="$(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || true)"
+  if [[ -z "$PROFILE" ]]; then
+    upgrade_failed "$rev_before" "沒有文件格式設定檔：在 $P_CONF 加上 PROFILE=<設定檔代號>（客戶自有的設定檔另加 PROFILE_DIR=$P_PROFILE_DIR 並放入設定檔）"
+  fi
+  check_profile_loads || upgrade_failed "$rev_before" "文件格式設定檔 $PROFILE 無法載入（見上方訊息）"
+  save_project_conf
   ( db_migrate ) || upgrade_failed "$rev_before"
   write_project_nginx
   start_project_units
@@ -1412,13 +1781,13 @@ cmd_post_upgrade() {
   cmd_doctor || true
 }
 
-upgrade_failed() {  # upgrade_failed <升級前的結構版本>：資料庫結構升級失敗
-  local rev_before="$1" from="${DR_UPGRADE_FROM:-}" rev_now
+upgrade_failed() {  # upgrade_failed <升級前的結構版本> [原因]：資料庫結構升級（或升級前的檢查）失敗
+  local rev_before="$1" why="${2:-資料庫結構升級失敗}" from="${DR_UPGRADE_FROM:-}" rev_now
   rev_now="$(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || true)"
   # 結構升級在單一交易中執行，失敗時資料庫維持原本的版本：退回升級前的程式，服務以原本的版本恢復
   if [[ -n "$from" && "$rev_now" == "$rev_before" && "$from" != "$(git -C "$P_CODE" rev-parse HEAD 2>/dev/null)" ]] \
      && git -C "$P_CODE" cat-file -e "$from^{commit}" 2>/dev/null; then
-    warn "資料庫結構升級失敗（資料庫維持原本的版本 ${rev_before:-?}）：程式退回升級前的 ${from:0:7}"
+    warn "$why（資料庫維持原本的版本 ${rev_before:-?}）：程式退回升級前的 ${from:0:7}"
     git -C "$P_CODE" reset -q --hard "$from"
     setup_code_perms
     setup_venv
@@ -1426,7 +1795,7 @@ upgrade_failed() {  # upgrade_failed <升級前的結構版本>：資料庫結�
     ( wait_healthy ) || true
     die "升級失敗，已退回原本的版本 v$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")（${from:0:7}）並重新啟動服務。修正後再執行 sudo rallydrs --project $P upgrade。"
   fi
-  die "資料庫結構升級失敗（見上方訊息），服務維持停止。修正後再執行 sudo rallydrs --project $P upgrade（升級前會先備份）；或用升級前的備份還原：sudo rallydrs --project $P restore <備份>"
+  die "$why（見上方訊息），服務維持停止。修正後再執行 sudo rallydrs --project $P upgrade（升級前會先備份）；或用升級前的備份還原：sudo rallydrs --project $P restore <備份>"
 }
 
 # 系統設定頁「升級」按鈕（rallydrs-upgrade@<p>.path 觸發）。要求檔只看有沒有，內容不採用；
@@ -1479,6 +1848,7 @@ cmd_status() {
   load_project_conf
   local s body
   echo "${B}專案 $P${N}（$NAME）https://$P_HOSTNAME/ → 127.0.0.1:$PORT"
+  echo "  文件格式設定檔：${PROFILE:-$(default_profile)}（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）"
   for s in "$P_TARGET" "${P_UNITS[@]}" "rallydrs-upgrade@$P.path" nginx postgresql; do
     printf '  %-28s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || true)"
   done
@@ -1563,6 +1933,7 @@ cmd_restore() {
   else
     die "找不到備份 $src（備份位置 $root）"
   fi
+  restore_profile_dir "$root/$name"
   step "還原 $name（先自動備份目前的資料）"
   stop_project_units
   if ! flask_p restore-backup "$name" "${other[@]}"; then
@@ -1678,6 +2049,11 @@ cmd_doctor() {
   perm_item "$g" "nginx 設定（含代理權杖）" "$P_NGINX" "600" "root:root" "sudo chown root:root $P_NGINX && sudo chmod 600 $P_NGINX"
   perm_item "$g" "資料夾" "$P_INST" "700" "$P_USER:$P_USER" "sudo chown -R $P_USER:$P_USER $P_INST && sudo chmod 700 $P_INST"
   perm_item "$g" "預設備份位置" "$P_BAK" "700" "$P_USER:$P_USER" "sudo chown -R $P_USER:$P_USER $P_BAK && sudo chmod 700 $P_BAK"
+  if [[ -n "${PROFILE_DIR:-}" ]]; then
+    local pfix="sudo chown -R root:$P_USER $PROFILE_DIR && sudo find $PROFILE_DIR -type d -exec chmod 750 {} + -o -type f -exec chmod 640 {} +"
+    perm_item "$g" "文件格式設定檔" "$PROFILE_DIR" "750" "root:$P_USER" "$pfix"
+    perm_item "$g" "profile.toml" "$PROFILE_DIR/profile.toml" "640" "root:$P_USER" "$pfix"
+  fi
   local wr
   wr="$(find "$P_CODE" -path "$P_VENV" -prune -o ! -type l \( -perm -o+w -o ! -user root \) -print -quit 2>/dev/null)"
   if [[ -z "$wr" ]]; then item ok "$g" "程式目錄" "$P_CODE（root 擁有，服務帳號不能修改）"
@@ -2059,7 +2435,7 @@ legacy_app_env() {
   [[ "$(env_get "$P_ENV" SECRET_KEY)" == "$(env_get "$SNAP/legacy.env" SECRET_KEY)" ]] || die "SECRET_KEY 沿用失敗（解析結果不同）"
   info "SECRET_KEY 已沿用（sha256 $(env_get "$P_ENV" SECRET_KEY | sha256sum | cut -c1-12)… 與舊版相同）"
   # 其他舊版設定（例如 LDAP_CA_CERT）原樣帶到這個專案的 app.env，舊路徑改成新路徑
-  local managed=" SECRET_KEY DATABASE_URL PUBLIC_URL BEHIND_PROXY COOKIE_SECURE DR_PROJECT DR_PROJECT_NAME DR_INSTANCE_DIR DR_DIR DR_BACKUP_DIR UPGRADE_STATE_DIR DR_NO_DOTENV DR_PORT DR_WEB_WORKERS DR_PROXY_TOKEN FLASK_DEBUG "
+  local managed=" SECRET_KEY DATABASE_URL PUBLIC_URL BEHIND_PROXY COOKIE_SECURE DR_PROJECT DR_PROJECT_NAME DR_PROFILE DR_PROFILE_DIR DR_INSTANCE_DIR DR_DIR DR_BACKUP_DIR UPGRADE_STATE_DIR DR_NO_DOTENV DR_PORT DR_WEB_WORKERS DR_PROXY_TOKEN FLASK_DEBUG "
   read_envfile "$SNAP/legacy.env"
   for kv in "${ENVV[@]}"; do
     k="${kv%%=*}"
@@ -2225,6 +2601,7 @@ cmd_migrate_legacy() {
   # 3. 專案：帳號、程式、套件、資料夾
   load_project_conf
   NAME="${NAME:-$( [[ "$P" == cfxd ]] && echo "CFXD SLA" || echo "${P^^}")}"
+  PROFILE=cfxd PROFILE_DIR=""   # v4 只有 CFXD 的日報格式
   REPO="${o_repo:-${REPO:-$(git -C "$LEGACY_DIR" remote get-url origin 2>/dev/null || echo "$HOST_REPO")}}"
   BRANCH="${o_branch:-${BRANCH:-$HOST_BRANCH}}"
   WORKERS="${WORKERS:-$(legacy_conf WORKERS)}"
@@ -2500,6 +2877,8 @@ main() {
     restart) cmd_restart ;;
     status) cmd_status ;;
     flask) need_root; need_project; flask_p "${args[@]}" ;;
+    profile) cmd_profile "${args[@]}" ;;
+    pdf-verify) cmd_pdf_verify "${args[@]}" ;;
     *) die "不認得的指令 $cmd（rallydrs --help 查看說明）" ;;
   esac
 }

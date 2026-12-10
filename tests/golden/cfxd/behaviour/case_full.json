@@ -1,0 +1,1750 @@
+{
+ "checks": {
+  "baseline": "CFXD-SCA-RLY-DPR-000953",
+  "changed_alarms": [
+   [
+    {
+     "category": "Physical Devices",
+     "description": "Alarm 10: status check reported warning",
+     "device_name": "ONS-STORE-02",
+     "false_alarm": "N",
+     "item": "1.2.3",
+     "note": "Not officially launched",
+     "order": 10,
+     "reason": "Known issue"
+    },
+    {
+     "category": "Physical Devices",
+     "description": "Alarm 10: status check reported warning",
+     "device_name": "ONS-STORE-02",
+     "false_alarm": "N",
+     "item": "1.2.3",
+     "note": "Not officially launched",
+     "order": 10,
+     "reason": "Waiting for spare parts"
+    },
+    {
+     "reason": [
+      "Waiting for spare parts",
+      "Known issue"
+     ]
+    }
+   ]
+  ],
+  "cleared_alarms": [
+   {
+    "category": "PI",
+    "description": "Disk space low",
+    "device_name": "Old Historian",
+    "false_alarm": "N",
+    "item": "9.9",
+    "note": "",
+    "order": 15,
+    "reason": "Cleanup scheduled"
+   },
+   {
+    "category": "Software",
+    "description": "License warning",
+    "device_name": "",
+    "false_alarm": "N",
+    "item": "9.8",
+    "note": "",
+    "order": 16,
+    "reason": "Renewal in progress"
+   }
+  ],
+  "continued": 14,
+  "counts": {
+   "提醒": 4,
+   "警告": 8,
+   "錯誤": 18
+  },
+  "gap_days": 1,
+  "history": [
+   [
+    1,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    2,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    3,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    4,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    5,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    6,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    7,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    8,
+    "2026-12-20",
+    12,
+    false,
+    null,
+    ""
+   ],
+   [
+    9,
+    "2026-12-30",
+    2,
+    false,
+    null,
+    ""
+   ],
+   [
+    10,
+    "2026-12-30",
+    2,
+    false,
+    null,
+    ""
+   ],
+   [
+    11,
+    "2026-12-30",
+    2,
+    false,
+    null,
+    ""
+   ],
+   [
+    12,
+    "2026-12-30",
+    2,
+    false,
+    null,
+    ""
+   ],
+   [
+    13,
+    "2026-12-30",
+    2,
+    false,
+    null,
+    ""
+   ],
+   [
+    14,
+    "2026-12-30",
+    2,
+    false,
+    null,
+    ""
+   ],
+   [
+    15,
+    "2026-12-31",
+    1,
+    false,
+    null,
+    ""
+   ],
+   [
+    16,
+    "2026-12-31",
+    1,
+    false,
+    null,
+    ""
+   ]
+  ],
+  "issues": [
+   [
+    "警告",
+    "未上線未勾",
+    "Note 寫 Not officially launched，但沒有勾「未上線」；戰情室會把這一項當成異常（勾 Normal 時則不會列在已知狀態）",
+    "1.2.1",
+    "ONS-STORE-02 Remote Copy",
+    "「未上線」未勾",
+    "Note「Not officially launched」",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "1.3",
+    "ONS-HIST-01 Data updating",
+    "",
+    "",
+    "checklist:pi"
+   ],
+   [
+    "警告",
+    "備註缺漏",
+    "勾選 Warning 但 Note 空白",
+    "1.2",
+    "CFXD_Cluster Event Logs",
+    "勾選「Warning」",
+    "Note「(空白)」",
+    "checklist:vm"
+   ],
+   [
+    "警告",
+    "告警 vs 備註",
+    "告警 Reason 與檢查表 Note 不一致",
+    "告警#1",
+    "CFXD_Cluster The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "Reason「Root cause under investigation with the vendor.\nFollow-up ticket opened.」",
+    "檢查表 Note「Cluster warning\nDRS imbalance on host 2」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#3",
+    "ons-esxi-01.cfxd.local Alarm 3: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#4",
+    "Device 4 Alarm 4: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#5",
+    "Device 5 The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#6",
+    "ONS-STORE-01 Alarm 6: status check reported warning",
+    "Reason「Root cause under investigation with the vendor.\nFollow-up ticket opened.」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#7",
+    "ONS-STORE-01 Alarm 7: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#8",
+    "ONS-STORE-01 Alarm 8: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#9",
+    "ONS-STORE-02 The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "警告",
+    "告警 vs 備註",
+    "告警 Reason 與檢查表 Note 不一致",
+    "告警#10",
+    "ONS-STORE-02 Alarm 10: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表 Note「The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#11",
+    "ONS-NAS-01 Alarm 11: status check reported warning",
+    "Reason「Root cause under investigation with the vendor.\nFollow-up ticket opened.」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#12",
+    "ONS-NAS-01 Alarm 12: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "警告",
+    "告警 vs 備註",
+    "告警 Reason 與檢查表 Note 不一致",
+    "告警#13",
+    "ONS-HIST-01 The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "Reason「Known issue」",
+    "檢查表 Note「Collector restarted」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#14",
+    "ONS-HIST-01 Alarm 14: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#15",
+    "ONS-HIST-01 Alarm 15: status check reported warning",
+    "Reason「Known issue」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警 vs 勾選",
+    "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
+    "告警#16",
+    "ons-esxi-01.cfxd.local Alarm 16: status check reported warning",
+    "Reason「Root cause under investigation with the vendor.\nFollow-up ticket opened.」",
+    "檢查表「找不到 / 已勾 Normal」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "勾選 vs 告警",
+    "檢查表勾選 Warning/Failed，但 Alarm Summary 沒有列出",
+    "1.2",
+    "Check Chart Status",
+    "勾選「Failed」 Note「Chart not updating\nService restarted at 10:20\nStill failing」",
+    "Alarm Summary「沒有」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "勾選 vs 告警",
+    "檢查表勾選 Warning/Failed，但 Alarm Summary 沒有列出",
+    "1.3",
+    "CFXD_Cluster Storage space",
+    "勾選「Failed」 Note「Deleted item result」",
+    "Alarm Summary「沒有」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "告警數量",
+    "告警計數與 Alarm Summary 項數不符",
+    "",
+    "4 Daily Alarm Inspection",
+    "New+Known+False = 1+9+2 = 12",
+    "Alarm Summary 16 項",
+    "alarms"
+   ],
+   [
+    "警告",
+    "截圖",
+    "1 個章節沒有上傳截圖",
+    "",
+    "16 ONS-OMSRVZ-FW",
+    "",
+    "",
+    "screenshots"
+   ],
+   [
+    "提醒",
+    "截圖日期",
+    "時鐘區域讀到多個日期，請人工確認",
+    "第1張",
+    "1 vCenter",
+    "",
+    "「2026-12-31, 2026-12-30」",
+    "screenshots"
+   ],
+   [
+    "錯誤",
+    "截圖日期",
+    "截圖系統日期與文件日期不同",
+    "第2張",
+    "2 WhatsUp Gold VM Monitor",
+    "文件日期「2026-12-31」",
+    "截圖「2026-12-30 9:01 AM」",
+    "screenshots"
+   ],
+   [
+    "警告",
+    "截圖日期",
+    "截圖上有日期，但 OCR 無法辨識，請人工看圖確認",
+    "第10張",
+    "6 Apex One",
+    "文件日期「2026-12-31」",
+    "OCR 讀到「9:06 AM 12/3?/2O26」",
+    "screenshots"
+   ],
+   [
+    "提醒",
+    "截圖日期",
+    "截圖畫面只顯示時間、沒有日期（不是辨識失敗），無法驗證截圖日期",
+    "1 張",
+    "3 PI System",
+    "",
+    "時間「9:05 AM」",
+    ""
+   ],
+   [
+    "提醒",
+    "截圖日期",
+    "截圖畫面沒有時鐘（全螢幕或裁切畫面，不是辨識失敗），無法驗證截圖日期",
+    "1 張",
+    "7 Tripwire",
+    "",
+    "",
+    ""
+   ],
+   [
+    "警告",
+    "截圖日期",
+    "1 張截圖尚未完成日期辨識，結果出來前無法確認截圖日期",
+    "",
+    "",
+    "",
+    "OCR 背景服務處理中（約每張 1–2 秒）",
+    "screenshots"
+   ],
+   [
+    "錯誤",
+    "跨日比對",
+    "New Alarm 數與實際新增的告警數不同",
+    "",
+    "New Alarm",
+    "與 2026-12-30 比對，實際新增 2 項：ONS-HIST-01 Alarm 15: status check reported warning、ons-esxi-01.cfxd.local Alarm 16: status check reported warning",
+    "填寫「1」",
+    "alarms"
+   ],
+   [
+    "提醒",
+    "跨日比對",
+    "2 項告警已解除（前一份有、這份沒有），請確認確實已排除",
+    "",
+    "Old Historian Disk space low、 License warning",
+    "",
+    "",
+    ""
+   ]
+  ],
+  "new_alarms": [
+   {
+    "category": "PI",
+    "description": "Alarm 15: status check reported warning",
+    "device_name": "ONS-HIST-01",
+    "false_alarm": "N",
+    "item": "1.3",
+    "note": "",
+    "order": 15,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Virtual Machines",
+    "description": "Alarm 16: status check reported warning",
+    "device_name": "ons-esxi-01.cfxd.local",
+    "false_alarm": "N",
+    "item": "2.3",
+    "note": "",
+    "order": 16,
+    "reason": "Root cause under investigation with the vendor.\nFollow-up ticket opened."
+   }
+  ],
+  "status_changes": [
+   [
+    "physical",
+    "1.1.2",
+    "N",
+    "N",
+    "",
+    "Not officially launched"
+   ],
+   [
+    "physical",
+    "1.1.4",
+    "F",
+    "N",
+    "Down",
+    ""
+   ],
+   [
+    "physical",
+    "1.2.1",
+    "N",
+    "N",
+    "",
+    "Not officially launched"
+   ],
+   [
+    "physical",
+    "1.2.3",
+    "N",
+    "F",
+    "",
+    "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test."
+   ],
+   [
+    "pi",
+    "1.1",
+    "N",
+    "W",
+    "",
+    "Collector restarted"
+   ],
+   [
+    "pi",
+    "1.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "software",
+    "1.2",
+    "N",
+    "F",
+    "",
+    "Chart not updating\nService restarted at 10:20\nStill failing"
+   ],
+   [
+    "vm",
+    "1.1",
+    "W",
+    "W",
+    "Cluster warning",
+    "Cluster warning\nDRS imbalance on host 2"
+   ],
+   [
+    "vm",
+    "1.2",
+    "N",
+    "W",
+    "",
+    ""
+   ]
+  ],
+  "summary_diff": [
+   [
+    "VMs, System and Service Status",
+    "（整頁）",
+    [
+     87,
+     1,
+     0
+    ],
+    [
+     86,
+     2,
+     1
+    ]
+   ],
+   [
+    "Software",
+    "WhatsUp Gold",
+    [
+     2,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     1
+    ]
+   ],
+   [
+    "PI System",
+    "（整頁）",
+    [
+     5,
+     0,
+     0
+    ],
+    [
+     3,
+     1,
+     0
+    ]
+   ]
+  ]
+ },
+ "content_fingerprint": "f77e1fd3beae06e830e1b679691b9eb12d32eceedb8ca23b9876b87f72719383",
+ "cover_data": {
+  "alarm_false": 2,
+  "alarm_images": [
+   "UPLOAD_DIR/34/alarm1.png",
+   "UPLOAD_DIR/34/alarm2.png"
+  ],
+  "alarm_known": 9,
+  "alarm_new": 1,
+  "approver": "Golden Approver",
+  "author": "Golden Author",
+  "contractor_doc_no": "RT230018-CFXD SLA-RP-000854",
+  "date_dot": "2026.12.31",
+  "doc_no": "CFXD-SCA-RLY-DPR-000954",
+  "first_line_officer": "Golden Author",
+  "inspection_summary": "Three issues were reported today.\nAll systems were checked; details are in Table 2. The gateway link was monitored through the shift.",
+  "issue_purpose": "IFC - Issue for Construction",
+  "issues": [
+   {
+    "description": "Line one of the description\nLine two with more detail\nLine three\nLine four",
+    "further_action": "Monitor for 24 hours",
+    "id": 1,
+    "issue_type": "Network",
+    "jira": "",
+    "received_by": "Golden Author",
+    "received_from": "Control Room",
+    "received_time": "08:15",
+    "report_by": "Operator A",
+    "report_id": 34,
+    "reporter_phone": "0000-000-000",
+    "status": "Closed"
+   },
+   {
+    "description": "License expiry notice",
+    "further_action": "Renew license",
+    "id": 2,
+    "issue_type": "Software",
+    "jira": "OPS-1234",
+    "received_by": "Golden Second",
+    "received_from": "Vendor",
+    "received_time": "10:40",
+    "report_by": "Vendor B",
+    "report_id": 34,
+    "reporter_phone": "",
+    "status": "Open"
+   },
+   {
+    "description": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "further_action": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "id": 3,
+    "issue_type": "Hardware",
+    "jira": "",
+    "received_by": "Golden Author",
+    "received_from": "Site",
+    "received_time": "14:05",
+    "report_by": "Site C",
+    "report_id": 34,
+    "reporter_phone": "",
+    "status": "In progress"
+   }
+  ],
+  "month_label": "December 2026",
+  "onsite": [
+   {
+    "further_action": "None",
+    "id": 1,
+    "jira": "OPS-1300",
+    "personnel": "Technician A, Technician B",
+    "recorded_by": "Golden Author",
+    "report_id": 34,
+    "status": "Done",
+    "time": "09:00-11:00",
+    "title": "Replace fan module"
+   },
+   {
+    "further_action": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "id": 2,
+    "jira": "",
+    "personnel": "Technician C",
+    "recorded_by": "Golden Second",
+    "report_id": 34,
+    "status": "Done",
+    "time": "13:00-13:30",
+    "title": "Cable inspection"
+   }
+  ],
+  "onsite_images": [
+   "UPLOAD_DIR/34/onsite1.png",
+   "UPLOAD_DIR/34/onsite2.png"
+  ],
+  "onsite_summary": "Two on-site works and two system updates were recorded today.",
+  "reports": [
+   [
+    "2026-12-01",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000924"
+   ],
+   [
+    "2026-12-02",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000925"
+   ],
+   [
+    "2026-12-03",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000926"
+   ],
+   [
+    "2026-12-04",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000927"
+   ],
+   [
+    "2026-12-05",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000928"
+   ],
+   [
+    "2026-12-06",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000929"
+   ],
+   [
+    "2026-12-07",
+    "Golden Second",
+    "CFXD-SCA-RLY-DPR-000930"
+   ],
+   [
+    "2026-12-08",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000931"
+   ],
+   [
+    "2026-12-09",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000932"
+   ],
+   [
+    "2026-12-10",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000933"
+   ],
+   [
+    "2026-12-11",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000934"
+   ],
+   [
+    "2026-12-12",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000935"
+   ],
+   [
+    "2026-12-13",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000936"
+   ],
+   [
+    "2026-12-14",
+    "Golden Second",
+    "CFXD-SCA-RLY-DPR-000937"
+   ],
+   [
+    "2026-12-15",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000938"
+   ],
+   [
+    "2026-12-16",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000939"
+   ],
+   [
+    "2026-12-17",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000940"
+   ],
+   [
+    "2026-12-18",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000941"
+   ],
+   [
+    "2026-12-19",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000942"
+   ],
+   [
+    "2026-12-20",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000943"
+   ],
+   [
+    "2026-12-21",
+    "Golden Second",
+    "CFXD-SCA-RLY-DPR-000944"
+   ],
+   [
+    "2026-12-22",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000945"
+   ],
+   [
+    "2026-12-23",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000946"
+   ],
+   [
+    "2026-12-24",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000947"
+   ],
+   [
+    "2026-12-25",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000948"
+   ],
+   [
+    "2026-12-26",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000949"
+   ],
+   [
+    "2026-12-27",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000950"
+   ],
+   [
+    "2026-12-28",
+    "Golden Second",
+    "CFXD-SCA-RLY-DPR-000951"
+   ],
+   [
+    "2026-12-29",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000952"
+   ],
+   [
+    "2026-12-30",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000953"
+   ],
+   [
+    "2026-12-31",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000954"
+   ]
+  ],
+  "revision": 2,
+  "revisions": [
+   {
+    "approval": "Golden Approver",
+    "author": "Golden Author",
+    "changes": "Issue for Construction",
+    "date": "2026-12-31",
+    "rev": 2,
+    "status": "IFC"
+   }
+  ],
+  "second_line_support": "Golden Second / Golden Approver",
+  "system_updates": [
+   {
+    "backup_support": "Engineer B",
+    "id": 1,
+    "logbook_updated": "Yes",
+    "report_id": 34,
+    "risk_info": "Low",
+    "system_name": "Historian",
+    "time_period": "2026-12-31 10:00-11:00",
+    "update_personnel": "Engineer A"
+   },
+   {
+    "backup_support": "",
+    "id": 2,
+    "logbook_updated": "No",
+    "report_id": 34,
+    "risk_info": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "system_name": "Firewall",
+    "time_period": "2026-12-31 15:00-15:20",
+    "update_personnel": "Engineer C"
+   }
+  ],
+  "true_alarms": [
+   {
+    "alarm_item": "Gateway communication",
+    "checked_by": "Golden Author",
+    "end_time": "08:40",
+    "follow_up": "None",
+    "id": 1,
+    "recorded_by": "Golden Author",
+    "report_id": 34,
+    "start_time": "08:10",
+    "status": "Recovered"
+   },
+   {
+    "alarm_item": "Storage warning",
+    "checked_by": "Golden Second",
+    "end_time": "",
+    "follow_up": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "id": 2,
+    "recorded_by": "Golden Author",
+    "report_id": 34,
+    "start_time": "12:00",
+    "status": "Open"
+   }
+  ]
+ },
+ "fill_workbook": {
+  "Alarm Summary": {
+   "print_area": "'Alarm Summary'!$A$2:$I$22",
+   "row_heights": {
+    "1": 24.0,
+    "10": 31.0,
+    "11": 93.0,
+    "12": 46.5,
+    "13": 31.0,
+    "14": 31.0,
+    "15": 93.0,
+    "16": 31.0,
+    "17": 46.5,
+    "18": 31.0,
+    "19": 93.0,
+    "20": 31.0,
+    "21": 31.0,
+    "22": 46.5,
+    "6": 30.0,
+    "7": 93.0,
+    "8": 31.0,
+    "9": 124.0
+   },
+   "values": {
+    "B10": "4",
+    "B11": "5",
+    "B12": "6",
+    "B13": "7",
+    "B14": "8",
+    "B15": "9",
+    "B16": "10",
+    "B17": "11",
+    "B18": "12",
+    "B19": "13",
+    "B20": "14",
+    "B21": "15",
+    "B22": "16",
+    "B7": "1",
+    "B8": "2",
+    "B9": "3",
+    "C10": "'Software'",
+    "C11": "'Software'",
+    "C12": "'Physical Devices'",
+    "C13": "'Physical Devices'",
+    "C14": "'Physical Devices'",
+    "C15": "'Physical Devices'",
+    "C16": "'Physical Devices'",
+    "C17": "'Physical Devices'",
+    "C18": "'Physical Devices'",
+    "C19": "'PI'",
+    "C20": "'PI'",
+    "C21": "'PI'",
+    "C22": "'Virtual Machines'",
+    "C7": "'Virtual Machines'",
+    "C8": "'Virtual Machines'",
+    "C9": "'Virtual Machines'",
+    "D10": "'1.1'",
+    "D11": "'2.1'",
+    "D12": "'1.1.1'",
+    "D13": "'1.1.2'",
+    "D14": "'1.1.3'",
+    "D15": "'1.2.1'",
+    "D16": "'1.2.3'",
+    "D17": "'2.1.1'",
+    "D18": "'2.1.3'",
+    "D19": "'1.1'",
+    "D20": "'1.2'",
+    "D21": "'1.3'",
+    "D22": "'2.3'",
+    "D7": "'1.1'",
+    "D8": "'1.2'",
+    "D9": "'2.1'",
+    "E10": "'Device 4'",
+    "E11": "'Device 5'",
+    "E12": "'ONS-STORE-01'",
+    "E13": "'ONS-STORE-01'",
+    "E14": "'ONS-STORE-01'",
+    "E15": "'ONS-STORE-02'",
+    "E16": "'ONS-STORE-02'",
+    "E17": "'ONS-NAS-01'",
+    "E18": "'ONS-NAS-01'",
+    "E19": "'ONS-HIST-01'",
+    "E20": "'ONS-HIST-01'",
+    "E21": "'ONS-HIST-01'",
+    "E22": "'ons-esxi-01.cfxd.local'",
+    "E7": "'CFXD_Cluster'",
+    "E8": "'CFXD_Cluster'",
+    "E9": "'ons-esxi-01.cfxd.local'",
+    "F10": "'Alarm 4: status check reported warning'",
+    "F11": "'The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.'",
+    "F12": "'Alarm 6: status check reported warning'",
+    "F13": "'Alarm 7: status check reported warning'",
+    "F14": "'Alarm 8: status check reported warning'",
+    "F15": "'The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.'",
+    "F16": "'Alarm 10: status check reported warning'",
+    "F17": "'Alarm 11: status check reported warning'",
+    "F18": "'Alarm 12: status check reported warning'",
+    "F19": "'The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.'",
+    "F20": "'Alarm 14: status check reported warning'",
+    "F21": "'Alarm 15: status check reported warning'",
+    "F22": "'Alarm 16: status check reported warning'",
+    "F7": "'The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.'",
+    "F8": "'Alarm 2: status check reported warning'",
+    "F9": "'Alarm 3: status check reported warning'",
+    "G10": "'Known issue'",
+    "G11": "'Known issue'",
+    "G12": "'Root cause under investigation with the vendor.\\nFollow-up ticket opened.'",
+    "G13": "'Known issue'",
+    "G14": "'Known issue'",
+    "G15": "'Known issue'",
+    "G16": "'Known issue'",
+    "G17": "'Root cause under investigation with the vendor.\\nFollow-up ticket opened.'",
+    "G18": "'Known issue'",
+    "G19": "'Known issue'",
+    "G20": "'Known issue'",
+    "G21": "'Known issue'",
+    "G22": "'Root cause under investigation with the vendor.\\nFollow-up ticket opened.'",
+    "G7": "'Root cause under investigation with the vendor.\\nFollow-up ticket opened.'",
+    "G8": "'Known issue'",
+    "G9": "'Known issue'",
+    "H10": "'N'",
+    "H11": "'N'",
+    "H12": "'N'",
+    "H13": "'Y'",
+    "H14": "'N'",
+    "H15": "'N'",
+    "H16": "'N'",
+    "H17": "'N'",
+    "H18": "'Y'",
+    "H19": "'N'",
+    "H20": "'N'",
+    "H21": "'N'",
+    "H22": "'N'",
+    "H7": "'N'",
+    "H8": "'N'",
+    "H9": "'N'",
+    "I10": "None",
+    "I11": "None",
+    "I12": "None",
+    "I13": "None",
+    "I14": "None",
+    "I15": "None",
+    "I16": "'Not officially launched'",
+    "I17": "None",
+    "I18": "None",
+    "I19": "None",
+    "I2": "datetime.datetime(2026, 12, 31, 0, 0)",
+    "I20": "None",
+    "I21": "None",
+    "I22": "None",
+    "I3": "datetime.time(9, 30)",
+    "I4": "2",
+    "I5": "'Golden Author'",
+    "I7": "None",
+    "I8": "None",
+    "I9": "'The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.'"
+   }
+  },
+  "PI": {
+   "print_area": "'PI'!$A$1:$L$10",
+   "row_heights": {},
+   "values": {
+    "B3": "datetime.time(9, 30)",
+    "C2": "2",
+    "F10": "False",
+    "F5": "False",
+    "F6": "True",
+    "F7": "False",
+    "F8": "True",
+    "F9": "True",
+    "H10": "False",
+    "H5": "True",
+    "H6": "False",
+    "H7": "False",
+    "H8": "False",
+    "H9": "False",
+    "J10": "False",
+    "J5": "False",
+    "J6": "False",
+    "J7": "False",
+    "J8": "False",
+    "J9": "False",
+    "L10": "None",
+    "L5": "'Collector restarted'",
+    "L6": "None",
+    "L7": "None",
+    "L8": "None",
+    "L9": "None"
+   }
+  },
+  "Physical devices": {
+   "print_area": "'Physical devices'!$A$1:$O$20",
+   "row_heights": {
+    "11": 99.46090000000001
+   },
+   "values": {
+    "B3": "datetime.time(9, 30)",
+    "C2": "2",
+    "I10": "True",
+    "I11": "False",
+    "I12": "True",
+    "I13": "True",
+    "I14": "True",
+    "I15": "True",
+    "I16": "True",
+    "I17": "True",
+    "I18": "True",
+    "I19": "True",
+    "I20": "False",
+    "I5": "True",
+    "I6": "True",
+    "I7": "True",
+    "I8": "True",
+    "I9": "True",
+    "K10": "False",
+    "K11": "False",
+    "K12": "False",
+    "K13": "False",
+    "K14": "False",
+    "K15": "False",
+    "K16": "False",
+    "K17": "False",
+    "K18": "False",
+    "K19": "False",
+    "K20": "False",
+    "K5": "False",
+    "K6": "False",
+    "K7": "False",
+    "K8": "False",
+    "K9": "False",
+    "M10": "False",
+    "M11": "True",
+    "M12": "False",
+    "M13": "False",
+    "M14": "False",
+    "M15": "False",
+    "M16": "False",
+    "M17": "False",
+    "M18": "False",
+    "M19": "False",
+    "M20": "False",
+    "M5": "False",
+    "M6": "False",
+    "M7": "False",
+    "M8": "False",
+    "M9": "False",
+    "O10": "None",
+    "O11": "'The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.'",
+    "O12": "None",
+    "O13": "None",
+    "O14": "None",
+    "O15": "None",
+    "O16": "None",
+    "O17": "None",
+    "O18": "None",
+    "O19": "None",
+    "O20": "None",
+    "O5": "None",
+    "O6": "'Not officially launched'",
+    "O7": "None",
+    "O8": "None",
+    "O9": "'Not officially launched'"
+   }
+  },
+  "Software": {
+   "print_area": "'Software'!$A$1:$O$15",
+   "row_heights": {
+    "6": 42.6261
+   },
+   "values": {
+    "B3": "datetime.time(9, 30)",
+    "C2": "2",
+    "I10": "True",
+    "I11": "True",
+    "I12": "True",
+    "I13": "True",
+    "I14": "True",
+    "I15": "False",
+    "I5": "True",
+    "I6": "False",
+    "I7": "True",
+    "I8": "True",
+    "I9": "True",
+    "K10": "False",
+    "K11": "False",
+    "K12": "False",
+    "K13": "False",
+    "K14": "False",
+    "K15": "False",
+    "K5": "False",
+    "K6": "False",
+    "K7": "False",
+    "K8": "False",
+    "K9": "False",
+    "M10": "False",
+    "M11": "False",
+    "M12": "False",
+    "M13": "False",
+    "M14": "False",
+    "M15": "False",
+    "M5": "False",
+    "M6": "True",
+    "M7": "False",
+    "M8": "False",
+    "M9": "False",
+    "O10": "None",
+    "O11": "None",
+    "O12": "None",
+    "O13": "None",
+    "O14": "None",
+    "O15": "None",
+    "O5": "None",
+    "O6": "'Chart not updating\\nService restarted at 10:20\\nStill failing'",
+    "O7": "None",
+    "O8": "None",
+    "O9": "None"
+   }
+  },
+  "Summary": {
+   "print_area": "'Summary'!$A$1:$L$32",
+   "row_heights": {},
+   "values": {}
+  },
+  "Virtual Machines": {
+   "print_area": "'Virtual Machines'!$A$1:$L$20",
+   "row_heights": {
+    "5": 28.4174
+   },
+   "values": {
+    "B3": "datetime.time(9, 30)",
+    "C2": "2",
+    "F10": "True",
+    "F11": "True",
+    "F12": "True",
+    "F13": "True",
+    "F14": "True",
+    "F15": "True",
+    "F16": "True",
+    "F17": "True",
+    "F18": "True",
+    "F19": "True",
+    "F20": "False",
+    "F5": "False",
+    "F6": "False",
+    "F7": "False",
+    "F8": "True",
+    "F9": "True",
+    "H10": "False",
+    "H11": "False",
+    "H12": "False",
+    "H13": "False",
+    "H14": "False",
+    "H15": "False",
+    "H16": "False",
+    "H17": "False",
+    "H18": "False",
+    "H19": "False",
+    "H20": "False",
+    "H5": "True",
+    "H6": "True",
+    "H7": "False",
+    "H8": "False",
+    "H9": "False",
+    "J10": "False",
+    "J11": "False",
+    "J12": "False",
+    "J13": "False",
+    "J14": "False",
+    "J15": "False",
+    "J16": "False",
+    "J17": "False",
+    "J18": "False",
+    "J19": "False",
+    "J20": "False",
+    "J5": "False",
+    "J6": "False",
+    "J7": "True",
+    "J8": "False",
+    "J9": "False",
+    "L10": "None",
+    "L11": "None",
+    "L12": "None",
+    "L13": "None",
+    "L14": "None",
+    "L15": "None",
+    "L16": "None",
+    "L17": "None",
+    "L18": "None",
+    "L19": "None",
+    "L20": "None",
+    "L5": "'Cluster warning\\nDRS imbalance on host 2'",
+    "L6": "None",
+    "L7": "'Deleted item result'",
+    "L8": "None",
+    "L9": "None"
+   }
+  }
+ },
+ "pdf_filename": "CFXD-SCA-RLY-DPR-000954_2_IFC_2026-12-31_CFXD_SLA_Daily_Work_Report.pdf",
+ "screenshot_sections": [
+  {
+   "code": "1",
+   "images": [
+    "UPLOAD_DIR/34/shot01.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'vCenter'"
+  },
+  {
+   "code": "2",
+   "images": [
+    "UPLOAD_DIR/34/shot02.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'WhatsUp Gold VM Monitor'"
+  },
+  {
+   "code": "3",
+   "images": [
+    "UPLOAD_DIR/34/shot03.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'PI System'"
+  },
+  {
+   "code": "4",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'TPC Gateway'"
+  },
+  {
+   "code": "4.1",
+   "images": [
+    "UPLOAD_DIR/34/shot04.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'ACC'"
+  },
+  {
+   "code": "4.2",
+   "images": [
+    "UPLOAD_DIR/34/shot05.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'AI \\u200b'"
+  },
+  {
+   "code": "4.3",
+   "images": [
+    "UPLOAD_DIR/34/shot06.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'DI \\u200b'"
+  },
+  {
+   "code": "4.4",
+   "images": [
+    "UPLOAD_DIR/34/shot07.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'Frame Sent'"
+  },
+  {
+   "code": "5",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Veeam'"
+  },
+  {
+   "code": "5.1",
+   "images": [
+    "UPLOAD_DIR/34/shot08.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'Veeam Backup'"
+  },
+  {
+   "code": "5.2",
+   "images": [
+    "UPLOAD_DIR/34/shot09.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'ONS-OMSRVZ-NAS Vestas VM Backup'"
+  },
+  {
+   "code": "6",
+   "images": [
+    "UPLOAD_DIR/34/shot10.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'Apex One'"
+  },
+  {
+   "code": "7",
+   "images": [
+    "UPLOAD_DIR/34/shot11.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'Tripwire'"
+  },
+  {
+   "code": "8",
+   "images": [
+    "UPLOAD_DIR/34/shot12.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'Kiwi Syslog'"
+  },
+  {
+   "code": "9",
+   "images": [
+    "UPLOAD_DIR/34/shot13.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'Record TS'"
+  },
+  {
+   "code": "10",
+   "images": [
+    "UPLOAD_DIR/34/shot14.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'3PAR Store Server'"
+  },
+  {
+   "code": "11",
+   "images": [
+    "UPLOAD_DIR/34/shot15.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'HPE Store'"
+  },
+  {
+   "code": "12",
+   "images": [
+    "UPLOAD_DIR/34/shot16.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'NVR'"
+  },
+  {
+   "code": "13",
+   "images": [
+    "UPLOAD_DIR/34/shot17.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'SCADA'"
+  },
+  {
+   "code": "14",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-WAN-FW'"
+  },
+  {
+   "code": "14.1",
+   "images": [
+    "UPLOAD_DIR/34/shot18.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status'"
+  },
+  {
+   "code": "14.2",
+   "images": [
+    "UPLOAD_DIR/34/shot19.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "14.3",
+   "images": [
+    "UPLOAD_DIR/34/shot20.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'Security Events'"
+  },
+  {
+   "code": "15",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'OM-WAN-FW'"
+  },
+  {
+   "code": "15.1",
+   "images": [
+    "UPLOAD_DIR/34/shot21.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status'"
+  },
+  {
+   "code": "15.2",
+   "images": [
+    "UPLOAD_DIR/34/shot22.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "15.3",
+   "images": [
+    "UPLOAD_DIR/34/shot23.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'Security Events'"
+  },
+  {
+   "code": "16",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-OMSRVZ-FW'"
+  },
+  {
+   "code": "17",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-WAN-UTM'"
+  },
+  {
+   "code": "17.1",
+   "images": [
+    "UPLOAD_DIR/34/shot24.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "17.2",
+   "images": [
+    "UPLOAD_DIR/34/shot25.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "17.3",
+   "images": [
+    "UPLOAD_DIR/34/shot26.png",
+    "UPLOAD_DIR/34/shot27.png",
+    "UPLOAD_DIR/34/shot28.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "17.4",
+   "images": [
+    "UPLOAD_DIR/34/shot29.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "17.5",
+   "images": [
+    "UPLOAD_DIR/34/shot30.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'System Log'"
+  },
+  {
+   "code": "18",
+   "images": [
+    "UPLOAD_DIR/34/shot31.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-INT-UTM'"
+  },
+  {
+   "code": "18.1",
+   "images": [
+    "UPLOAD_DIR/34/shot32.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "18.2",
+   "images": [
+    "UPLOAD_DIR/34/shot33.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "18.3",
+   "images": [
+    "UPLOAD_DIR/34/shot34.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "18.4",
+   "images": [
+    "UPLOAD_DIR/34/shot35.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "18.5",
+   "images": [
+    "UPLOAD_DIR/34/shot36.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'System Log'"
+  },
+  {
+   "code": "19",
+   "images": [
+    "UPLOAD_DIR/34/shot37.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'OM-WAN-UTM'"
+  },
+  {
+   "code": "19.1",
+   "images": [
+    "UPLOAD_DIR/34/shot38.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "19.2",
+   "images": [
+    "UPLOAD_DIR/34/shot39.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "19.3",
+   "images": [
+    "UPLOAD_DIR/34/shot40.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "19.4",
+   "images": [
+    "UPLOAD_DIR/34/shot41.png"
+   ],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "19.5",
+   "images": [
+    "UPLOAD_DIR/34/shot42.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'System Log'"
+  }
+ ],
+ "subject": "CONFIDENTIAL - INTERNAL USE ONLY; generated 2026-12-31 13:05:22 UTC+08:00; content SHA-256 f77e1fd3beae06e830e1b679691b9eb12d32eceedb8ca23b9876b87f72719383",
+ "title": "CFXD-SCA-RLY-DPR-000954 CFXD SLA Daily Work Report"
+}

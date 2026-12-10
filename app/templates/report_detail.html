@@ -111,7 +111,7 @@
         <figure class="{{ 'has-block' if img.misplaced }}">
           <a href="{{ url_for('images.show', report_id=report.id, image_id=img.id) }}" target="_blank" rel="noopener">
             <img src="{{ url_for('images.show', report_id=report.id, image_id=img.id) }}" loading="lazy" alt="{{ img.original_name }}"></a>
-          <figcaption><span class="ocr ocr-{{ st[0] }}">{{ st[1] }}</span> {{ img.original_name }}
+          <figcaption>{% if PROFILE.ocr.enabled %}<span class="ocr ocr-{{ st[0] }}">{{ st[1] }}</span> {% endif %}{{ img.original_name }}
             {% if can_review %}<label class="inline misplace"><input type="checkbox" name="misplaced" value="{{ img.id }}" form="review-form"> 放錯章節</label>{% endif %}
           </figcaption>
         </figure>

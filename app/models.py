@@ -1,4 +1,3 @@
-import re as _re
 from datetime import datetime
 
 from flask_login import UserMixin
@@ -7,6 +6,18 @@ from . import db, login_manager
 
 # 必填欄位的資料庫端預設值（原生 SQL 寫入、SQLite 轉入時用）；時間一律是不含時區的本地時間，與 datetime.now() 相同
 NOW = db.text("LOCALTIMESTAMP")
+
+
+def _report_default(name):
+    """Report 欄位的 Python 端預設值，取自文件格式設定檔 report.<name>（新增時才呼叫；沒有 server_default，不需遷移）。"""
+
+    def default():
+        from .profile import current
+
+        return getattr(current().report, name)
+
+    default.__name__ = f"default_{name}"
+    return default
 
 
 ROLE_LABELS = {
@@ -117,10 +128,10 @@ def _keep_front_downgrade(user, context, attrs):
 
 
 class ChecklistItem(db.Model):
-    """SCADA Daily Inspection CheckList 的一個檢查項目。"""
+    """CheckList（每日巡檢檢查表）的一個檢查項目。"""
 
     id = db.Column(db.Integer, primary_key=True)
-    sheet = db.Column(db.String(16), nullable=False, index=True)  # vm / software / physical / pi
+    sheet = db.Column(db.String(16), nullable=False, index=True)  # 文件格式設定檔的工作表代號（sheets[].key）
     order = db.Column(db.Integer, nullable=False)
     category = db.Column(db.String(128), default="")  # 圓餅圖統計分類（如 CCTV、UTM）
     no = db.Column(db.String(16), default="")
@@ -169,8 +180,8 @@ class Report(db.Model):
     doc_no = db.Column(db.String(64), nullable=False)
     contractor_doc_no = db.Column(db.String(64), nullable=False)
     revision = db.Column(db.Integer, default=0, server_default="0", nullable=False)
-    issue_purpose = db.Column(db.String(64), default="IFI - Issue for Information")
-    inspection_time = db.Column(db.String(16), default="10:00 AM")
+    issue_purpose = db.Column(db.String(64), default=_report_default("default_issue_purpose"))
+    inspection_time = db.Column(db.String(16), default=_report_default("default_inspection_time"))
 
     author_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     author = db.relationship("User", foreign_keys=[author_id])
@@ -202,14 +213,12 @@ class Report(db.Model):
     reviewed_on_behalf_of = db.relationship("User", foreign_keys=[reviewed_on_behalf_of_id])
 
     # 2 Inspection Record / Shift Record
-    inspection_summary = db.Column(db.Text, default="There was no issue record reported today.")
+    inspection_summary = db.Column(db.Text, default=_report_default("default_inspection_summary"))
     first_line_officer = db.Column(db.String(128), default="")
     second_line_support = db.Column(db.String(256), default="")
 
     # 3 On-site Record / System Update Record
-    onsite_summary = db.Column(
-        db.Text, default="There was no on-site work or system update performed today."
-    )
+    onsite_summary = db.Column(db.Text, default=_report_default("default_onsite_summary"))
 
     # 4 Daily Alarm Inspection
     alarm_new = db.Column(db.Integer, default=0)
@@ -334,7 +343,7 @@ class AlarmSummaryRow(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     report_id = db.Column(db.Integer, db.ForeignKey("report.id"), nullable=False, index=True)
     order = db.Column(db.Integer, default=0)
-    category = db.Column(db.String(64), default="")  # Virtual Machines / Software / Physical Devices / PI
+    category = db.Column(db.String(64), default="")  # 告警分類（文件格式設定檔 sheets[].alarm_category）
     item = db.Column(db.String(32), default="")
     device_name = db.Column(db.String(128), default="")
     description = db.Column(db.Text, default="")
@@ -685,10 +694,13 @@ class TeamsMessage(db.Model):
     result = db.Column(db.String(512))
 
 
+def note_says_not_launched(note, pattern=None):
+    """Excel 沒有「未上線」勾選欄，備註符合文件格式設定檔的 checks.not_launched_re 就是未上線
+    （例如 Not officially launched，容許大小寫、空白）。pattern：已編譯的正規表示式，省略時用目前的設定檔。"""
+    if not note:
+        return False
+    if pattern is None:
+        from .profile import current
 
-NOT_LAUNCHED_RE = _re.compile(r"not\s*official(?:ly)?\s*launch", _re.I)
-
-
-def note_says_not_launched(note):
-    """Excel 沒有「未上線」勾選欄，備註寫 Not officially launched 就是未上線（容許大小寫、空白、officially / official）。"""
-    return bool(note) and bool(NOT_LAUNCHED_RE.search(note))
+        pattern = current().checks.not_launched_re
+    return bool(pattern.search(note))

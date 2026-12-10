@@ -37,7 +37,12 @@ def final_path(d):
 
 
 def ocr_pending(report):
-    """還沒辨識完成的截圖張數（送審與核准前必須是 0：審核者要能看到辨識結果）。"""
+    """還沒辨識完成的截圖張數（送審與核准前必須是 0：審核者要能看到辨識結果）。
+    文件格式設定檔不做截圖時間辨識時一律 0。"""
+    from .ocr import enabled
+
+    if not enabled():
+        return 0
     return sum(1 for i in report.images if i.kind == "screenshot" and i.ocr_status in (None, "pending", "running"))
 
 
@@ -208,7 +213,10 @@ def _step_pdf(d):
     d.pdf_path, d.pdf_name, d.pdf_size = rel, name, len(data)
     d.pdf_md5, d.pdf_sha256 = hashlib.md5(data).hexdigest(), hashlib.sha256(data).hexdigest()
     mark = f"；浮水印時間 {stamp['generated']}，內容 SHA-256 {stamp['sha256']}" if stamp else ""
-    return f"{name}（{len(data) / 1e6:.1f} MB），MD5 {d.pdf_md5}{mark}"
+    from .profile import current
+
+    P = current()  # 產生這份 PDF 的文件格式設定檔（主機修改設定檔後可以追查）
+    return f"{name}（{len(data) / 1e6:.1f} MB），MD5 {d.pdf_md5}{mark}；設定檔 {P.id} {P.version}（{P.sha256[:12]}）"
 
 
 def _md5(path):

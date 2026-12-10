@@ -47,7 +47,7 @@
         <a href="{{ src }}" target="_blank" rel="noopener"><img src="{{ src }}" loading="lazy" alt=""></a>
         <figcaption>
           <div class="path" title="{{ img.source_path }}">{{ img.source_path }}</div>
-          <span class="ocr ocr-{{ st[0] }}">{{ st[1] }}</span>
+          {% if PROFILE.ocr.enabled %}<span class="ocr ocr-{{ st[0] }}">{{ st[1] }}</span>{% endif %}
           {% if img.place_source %}<span class="badge src">{{ {'filename': '檔名', 'folder': '資料夾', 'manual': '人工指定', 'suggest': '採用建議'}[img.place_source] }}</span>{% endif %}
           {% for kind, msg in it.problems %}<div class="problem {{ kind }}">{{ msg }}</div>{% endfor %}
           <select name="sec_{{ img.id }}" {{ 'disabled' if not can_edit }}>

@@ -2,17 +2,7 @@
 
 尚未動工、等待決定或資料的項目。動工時移到對應版本的 CHANGELOG，並從這裡刪除。
 
-## 1. 專案設定檔（預計 v5.1.0）
-
-**狀態**：v5.0.0 已完成多專案架構，下一步。
-
-v5.0.0 起每個客戶專案是獨立的系統（獨立網址、資料庫、帳號、檔案），但 CFXD 特有的內容仍寫在程式裡（約 45 處）：
-文件編號公式、CheckList 工作表名稱與儲存格位置、封面版面、檢查規則、截圖章節、Mail 與 SharePoint 預設值、OCR 讀取時鐘的位置與日期格式。
-
-**做法**：集中到每個專案自己的設定檔（`profiles/<專案>/`），程式依 `DR_PROJECT` 載入。
-先讓 CFXD 改用設定檔後產生的 PDF 與現在逐位元相同（用已發出的正式 PDF 比對），再加入新專案。
-
-## 2. 平台入口：統一登入、帳號管理、專案卡片（預計 v5.2.0）
+## 1. 平台入口：統一登入、帳號管理、專案卡片（預計 v5.2.0）
 
 **狀態**：已決定（2026-12-10），v5.1.0 之後動工。
 
@@ -36,23 +26,37 @@ v5.0.0 起每個客戶專案是獨立的系統（獨立網址、資料庫、帳�
 
 **取捨**：入口成為所有專案共同信任的登入點（與 nginx、憑證同一層）；入口被入侵等同所有專案的登入被入侵，需比照主機層保護。
 
-## 3. 導入 TotalEnergies 日報（預計 v5.3.0）
+## 2. 導入 TotalEnergies 日報（預計 v5.3.0）
 
-**狀態**：等待資料。
+**狀態**：等待資料。v5.1.0 已完成文件格式設定檔（見 [docs/profiles.md](docs/profiles.md)），TE 的格式放在主機的
+`/etc/rallydrs/te/profile/`（不公開，不放進 repo）。
 
 參考 RLY-ITO_DDoc_compare 的 TE 設定：沒有 New / Known / False 計數、沒有敘述句、沒有 Jira，
 工作表只有 Alarm Summary / Software / Physical devices，文件編號格式與 CFXD 不同。
 
+**v5.1.0 已支援並以 demo 設定檔測試**：單一文件編號；不計 New / Known / False，改用 W+F 勾選數與告警項數相符的規則；
+逐欄檢查記錄；沒有說明文字；值班列（含 Document Control）全部必填；沒有 Jira 欄；同義詞（equivalent_words）；
+兩張工作表與不同位置的 Alarm Summary；不做 OCR；主機上的設定檔；資料庫綁定（不會寫入 CFXD 的主檔）。
+
 **動工前需要的資料**：
 
 - TotalEnergies 的 CheckList Excel 範本與一份範例 PDF（不放進 repo）
+  - 工作表名稱、N / W / F / Note 欄、Alarm Summary 儲存格與第一列、表頭文字
+  - 是否有 Summary 工作表、是否有 Location 欄
+- 文件編號規則：基準日與序號、公司代碼
+- 封面與截圖的文字、PDF 檔名與 `/Title`、截圖章節清單與換頁
+- 檢查項目（由 TE 的 Excel 轉成 `seed/checklist.json` 的工具在 v5.3.0 製作）
 - 幾張匿名的截圖樣本（OCR 讀取時鐘的位置與日期格式依此設定，不對會誤判「日期不符」擋住送審）
-- 文件編號規則、核准人、SharePoint 資料夾、收件人與信件內容
+- 核准人、SharePoint 資料夾、收件人與信件內容、是否使用追蹤表
 - TE 專用的 Microsoft 365 應用程式註冊、Teams Workflow 網址與 AI 金鑰（各專案不共用）
 
-主機端：`sudo rallydrs --project te install --name "TotalEnergies"`，DNS / 憑證涵蓋 `te.drs.rallytech.com.tw`。
+**可能需要的程式擴充**（新增選填的設定檔鍵，預設值讓 CFXD 維持相同，由 golden 測試保護）：封面版面座標（v5.1.0 留在程式中）、
+跨日比對以 Item 編號對應。
 
-## 4. 封面版面自動比對工具
+主機端：`sudo rallydrs --project te install --name "TotalEnergies" --profile te --profile-dir <設定檔目錄>`，
+DNS / 憑證涵蓋 `te.drs.rallytech.com.tw`；完成前用 `profile check` 檢查設定檔。
+
+## 3. 封面版面自動比對工具
 
 **狀態**：已提出，等待決定是否製作。
 
@@ -63,7 +67,7 @@ v5.0.0 起每個客戶專案是獨立的系統（獨立網址、資料庫、帳�
 
 若常改的只是文字（標題、欄位名稱、表頭），可另外把這些文字移到「系統設定」，網頁上修改即可。
 
-## 5. 備份加密與異地存放（ISO 27001 A.8.13 / A.8.24）
+## 4. 備份加密與異地存放（ISO 27001 A.8.13 / A.8.24）
 
 **狀態**：暫緩。目前備份仍放在本機（同一個儲存池），未加密。
 

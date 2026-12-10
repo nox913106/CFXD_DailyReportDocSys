@@ -10,7 +10,7 @@ received），把產生的網址填到「系統設定 → 發送與通知 → �
 import json
 import logging
 import string
-from datetime import datetime
+from datetime import date, datetime
 
 from flask import current_app
 
@@ -57,18 +57,19 @@ FIELDS = {
     "old_status": "原狀態（狀態變更）", "action": "動作（狀態變更）", "actor": "操作者（狀態變更）",
     "comment": "意見 / 原因（狀態變更）", "summary": "各等級數量（健康檢查）",
     "abnormal": "不是正常的項目清單（健康檢查）", "storage": "各磁碟用量 GB（健康檢查）",
-    "system": "系統與專案名稱（例：Rally_DailyReportSys · CFXD SLA）",
+    "system": "系統與專案名稱（例：Rally_DailyReportSys · 專案名稱）",
 }
-SAMPLE = {"date": "2026-11-10", "doc_no": "CFXD-SCA-RLY-DPR-000903", "status": "待審核", "deadline": "13:00",
-          "step": "寄送日報 Mail", "error": "HTTP 401：用戶端密碼已過期", "filename": "CFXD-SCA-RLY-DPR-000903_0_IFI.pdf",
-          "md5": "0123456789abcdef0123456789abcdef", "share_link": "https://contoso.sharepoint.com/:b:/s/CFXD/xyz",
-          "mail_to": "a@company.com", "mail_cc": "b@company.com", "closed_by": "Alan Lin", "time": "12:30",
-          "old_status": "待審核", "action": "退回", "actor": "Alan Lin", "comment": "原因：4.3 截圖日期不對",
+SAMPLE_DATE = date(2026, 11, 10)  # 預覽與測試訊息的範例日報日期
+SAMPLE_NAME = "李大華"  # 範例人名（不用真實人名）
+SAMPLE = {"status": "待審核", "deadline": "13:00",
+          "step": "寄送日報 Mail", "error": "HTTP 401：用戶端密碼已過期",
+          "md5": "0123456789abcdef0123456789abcdef", "share_link": "https://contoso.sharepoint.com/:b:/s/DailyReport/xyz",
+          "mail_to": "a@company.com", "mail_cc": "b@company.com", "closed_by": SAMPLE_NAME, "time": "12:30",
+          "old_status": "待審核", "action": "退回", "actor": SAMPLE_NAME, "comment": "原因：4.3 截圖日期不對",
           "summary": "正常 30、注意 1、告警 1",
           "abnormal": "• [告警] 儲存空間 / 磁碟 /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB\n"
                       "• [注意] 系統 / 時間同步：NTP 未同步",
-          "storage": "• /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB",
-          "system": "Rally_DailyReportSys · CFXD SLA"}
+          "storage": "• /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB"}
 
 
 class TeamsError(RuntimeError):
@@ -89,13 +90,25 @@ def defaults():
     return out
 
 
+def sample_report():
+    """範例日報（SAMPLE_DATE）：文件編號、檔名依目前的文件格式設定檔產生，預覽看到的就是實際的格式。"""
+    from types import SimpleNamespace
+
+    from .profile import current
+
+    P = current()
+    return SimpleNamespace(report_date=SAMPLE_DATE, revision=0, issue_purpose=P.report.default_issue_purpose,
+                           **P.doc_values(SAMPLE_DATE))
+
+
 def sample(c=None):
     """預覽／測試用的範例資料；收件人、副本用設定（表單）上實際填的信箱。"""
     from .graph import addresses
-
     from .naming import site_title
+    from .pdf.report_pdf import pdf_filename
 
-    out = dict(SAMPLE, system=site_title())
+    r = sample_report()
+    out = dict(SAMPLE, date=r.report_date.isoformat(), doc_no=r.doc_no, filename=pdf_filename(r), system=site_title())
     if c is not None:
         out["mail_to"] = "、".join(addresses(c.get("mail_to"))) or "（未設定）"
         out["mail_cc"] = "、".join(addresses(c.get("mail_cc"))) or "（無）"

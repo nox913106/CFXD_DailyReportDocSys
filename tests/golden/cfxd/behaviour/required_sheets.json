@@ -1,0 +1,17 @@
+{
+ "admin": [
+  "Alarm Summary",
+  "Summary",
+  "Virtual Machines",
+  "Software",
+  "Physical devices",
+  "PI"
+ ],
+ "import": [
+  "Alarm Summary",
+  "Virtual Machines",
+  "Software",
+  "Physical devices",
+  "PI"
+ ]
+}

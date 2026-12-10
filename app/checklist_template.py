@@ -13,13 +13,12 @@
 import difflib
 from dataclasses import dataclass, field
 
-# 各檢查表工作表：(工作表名稱, Normal, Warning, Failed, Note 欄)
-CHECK_COLS = {
-    "vm": ("Virtual Machines", "F", "H", "J", "L"),
-    "software": ("Software", "I", "K", "M", "O"),
-    "physical": ("Physical devices", "I", "K", "M", "O"),
-    "pi": ("PI", "F", "H", "J", "L"),
-}
+
+def check_cols():
+    """各檢查表工作表：{代號: (工作表名稱, Normal, Warning, Failed, Note 欄)}，來自文件格式設定檔。"""
+    from .profile import current
+
+    return current().check_cols()
 
 
 def norm(v):
@@ -86,7 +85,7 @@ def _merged_values(ws):
 def sheet_rows(ws, sheet, keyset=None):
     """工作表中的檢查項目列。範本的勾選欄是 TRUE / FALSE；過去的日報可能有沒勾的空白格，
     所以文字對得到資料庫項目（keyset）的列也算。"""
-    _, cn, cw, cf, _ = CHECK_COLS[sheet]
+    _, cn, cw, cf, _ = check_cols()[sheet]
     first = _col_index(cn)
     boxes = [_col_index(c) for c in (cn, cw, cf)]
     merged = _merged_values(ws)
@@ -179,7 +178,7 @@ def align(sheet, rows, items):
 def map_workbook(wb, items_by_sheet):
     """{sheet: SheetMap}。wb：openpyxl 活頁簿；items_by_sheet：{sheet: [item...]}（依系統順序）。"""
     out = {}
-    for sheet, (name, *_rest) in CHECK_COLS.items():
+    for sheet, (name, *_rest) in check_cols().items():
         items = items_by_sheet.get(sheet, [])
         if name not in wb.sheetnames:
             m = SheetMap(sheet)
@@ -194,7 +193,7 @@ def map_workbook(wb, items_by_sheet):
 def active_items():
     from .models import ChecklistItem
 
-    out = {s: [] for s in CHECK_COLS}
+    out = {s: [] for s in check_cols()}
     for it in ChecklistItem.query.filter_by(active=True).order_by(ChecklistItem.sheet, ChecklistItem.order,
                                                                 ChecklistItem.id):
         out.setdefault(it.sheet, []).append(it)
@@ -202,9 +201,6 @@ def active_items():
 
 
 # ---------------------------------------------------------------- 範本是否需要改版
-
-_status_cache = {}
-
 
 def template_status():
     """{"ok", "error", "sheets": {sheet: SheetMap}}；範本檔或檢查項目沒變時用快取。"""
@@ -217,6 +213,7 @@ def template_status():
     from .models import ChecklistItem
 
     path = current_app.config["PDF_TEMPLATE_XLSX"]
+    _status_cache = current_app.extensions.setdefault("template_status_cache", {})  # 每個 app 各自的快取
     if not os.path.exists(path):
         return {"ok": False, "error": "尚未上傳 CheckList 範本", "sheets": {}}
     stamp = db.session.query(db.func.count(ChecklistItem.id), db.func.max(ChecklistItem.updated_at)).filter(
@@ -239,7 +236,7 @@ def diff_rows(status):
     """範本修改清單（給人看 / 下載 CSV）：[(工作表, 動作, Excel 列, 內容, 說明)]。"""
     out = []
     for sheet, m in status.get("sheets", {}).items():
-        name = CHECK_COLS[sheet][0]
+        name = check_cols()[sheet][0]
         for it, prev in m.missing:
             where = f"放在 {prev.item_no} 之後" if prev else "放在最前面"
             out.append((name, "新增一列", "", item_label(it), where))

@@ -72,10 +72,10 @@ def report_id_from(html):
 
 
 def fill_checklist(b, rid, result="N", leave_blank=0):
-    from app.helpers import SHEETS
+    from app import profile
 
     blanks = leave_blank
-    for sheet in SHEETS:
+    for sheet in profile.load_builtin("cfxd").sheet_titles():
         html = b.get(f"/reports/{rid}/checklist/{sheet}")
         ids = sorted(set(re.findall(r'name="r_(\d+)"', html)), key=int)
         assert ids, sheet
@@ -122,11 +122,15 @@ def test_seed_counts(app):
         assert ScreenshotSection.query.count() > 0
 
 
-def test_docno():
+def test_docno(app):
     from app import docno
 
-    assert docno.doc_no(date(2025, 6, 12)) == "CFXD-SCA-RLY-DPR-000387"
-    assert docno.contractor_doc_no(date(2025, 6, 12)) == "RT230018-CFXD SLA-RP-000287"
+    with app.app_context():
+        assert docno.doc_no(date(2025, 6, 12)) == "CFXD-SCA-RLY-DPR-000387"
+        assert docno.contractor_doc_no(date(2025, 6, 12)) == "RT230018-CFXD SLA-RP-000287"
+        assert docno.report_seq(date(2025, 6, 12)) == 387
+        assert docno.doc_values(date(2026, 11, 3)) == {"doc_no": "CFXD-SCA-RLY-DPR-000896",
+                                                       "contractor_doc_no": "RT230018-CFXD SLA-RP-000796"}
 
 
 def test_full_flow(app):
@@ -2038,6 +2042,8 @@ def test_close_and_delivery(app, monkeypatch):
         st = d.step_map()
         assert d.state == "error" and [st[k]["status"] for k in ("pdf", "upload", "link", "mail")] == ["done"] * 3 + ["error"]
         assert "mailbox unavailable" in st["mail"]["message"]
+        P = app.extensions["profile"]  # 正式 PDF 步驟記錄產生時的文件格式設定檔
+        assert st["pdf"]["message"].endswith(f"；設定檔 cfxd {P.version}（{P.sha256[:12]}）")
         assert d.pdf_md5 == hashlib.md5(pdf_bytes).hexdigest() and calls == [False]
         assert bytes(fake.uploads[fake.last_path]) == pdf_bytes
         assert "/root:/Daily/2026/11/CFXD-SCA-RLY-DPR-000897_0_IFI_2026-11-04_CFXD_SLA_Daily_Work_Report.pdf:" in fake.last_path
@@ -2956,9 +2962,11 @@ def test_checklist_flags_and_warroom_states(app):
     """檢查表「未上線 / 已通報」：只在填寫頁、新日報沿用、不影響 PDF 內容雜湊；
     戰情室：告警與檢查表同一項合併、未上線與關鍵字列為已知狀態、已通報標示、Down date 起算、延續到最早標 ≥。"""
     from app import db, warroom
-    from app.checks import ALARM_CATEGORY
     from app.models import AlarmSummaryRow, ChecklistItem, ChecklistResult, Report
     from app.pdf.report_pdf import content_fingerprint
+    from app.profile import load_builtin
+
+    ALARM_CATEGORY = load_builtin("cfxd").alarm_categories()
 
     alice = Browser(app)
     alice.login("alice")
@@ -3028,10 +3036,12 @@ def test_not_launched_from_excel_note(app):
     from app.seed import backfill_not_launched as _backfill_not_launched
     from app.models import ChecklistItem, ChecklistResult, Report, note_says_not_launched
 
-    for t in ("Not officially launched", "Down, Not officially launched", "not  official launched", "NOT OFFICIALLY LAUNCH"):
-        assert note_says_not_launched(t), t
-    for t in ("", None, "launched", "officially launched", "Certificate Error"):
-        assert not note_says_not_launched(t), t
+    with app.app_context():  # 規則來自文件格式設定檔（checks.not_launched_re）
+        for t in ("Not officially launched", "Down, Not officially launched", "not  official launched",
+                  "NOT OFFICIALLY LAUNCH"):
+            assert note_says_not_launched(t), t
+        for t in ("", None, "launched", "officially launched", "Certificate Error"):
+            assert not note_says_not_launched(t), t
     a = Browser(app)
     a.login("alice")
     rid = report_id_from(a.post("/reports/new", {"report_date": "2026-11-01"}))

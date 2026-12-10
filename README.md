@@ -4,7 +4,8 @@
 一台主機可放多個客戶專案（例如 CFXD、TotalEnergies），每個專案是完全獨立的系統：自己的網址 `https://<專案>.drs.rallytech.com.tw/`、
 系統帳號、資料庫、檔案、備份與外部服務設定，專案之間沒有任何關聯。主機部署見 [docs/deploy.md](docs/deploy.md)。
 
-以下說明以目前的 CFXD 專案為例（文件編號、PDF 標題、Mail 主旨等文件內容沿用 CFXD 的格式）。
+以下說明以目前的 CFXD 專案為例：文件編號、工作表、封面文字、PDF 檔名、Mail 主旨等文件格式來自內建的文件格式設定檔 `cfxd`
+（`app/profile/builtin/cfxd/`），其他專案用自己的設定檔，見下方「文件格式設定檔」。
 
 尚未動工的規劃與等待決定的項目見 [TODO.md](TODO.md)。
 
@@ -241,9 +242,9 @@ sudo rallydrs --project <專案> flask create-admin --username sysadmin   # 重�
 ### 代理（二線管理員代檔案管理員）
 
 - 檔案管理員在右上角「代理設定」授權二線管理員，可設定期間與備註，隨時撤銷；角色改成非二線時自動撤銷。
-- 代理人首頁會列出可代為審核的日報，畫面註明「代 Alan Lin 簽核」。
+- 代理人首頁會列出可代為審核的日報，畫面註明「代 李大華 簽核」。
 - **文件顯示不變**：代理核准後，PDF 封面的 Approval、Revision Control 的 Approval 與 Shift Record 的
-  Document Approved 仍顯示檔案管理員本人（例如 Alan Lin）。
+  Document Approved 仍顯示檔案管理員本人（例如 李大華）。
 - 稽核：系統記錄實際操作者與被代理者；日報頁的「處理紀錄」列出每次指派、核准、退件、結案，
   以及是本人或由誰代理。刪除日報與角色變更記在「系統設定 → 稽核紀錄」。
 
@@ -361,7 +362,8 @@ ChatGPT Plus、Claude Pro 這類個人訂閱不提供 API，不能接入。
 
 ### 檢查表主檔
 
-`app/seed/checklist.json` 由原始 Excel 轉出，首次啟動時匯入資料庫。項目編號已依群組順序重新編號
+CFXD 的檢查項目 `app/profile/builtin/cfxd/seed/checklist.json` 由原始 Excel 轉出，新資料庫第一次 `flask seed` 時匯入
+（每個專案從自己的文件格式設定檔匯入，不會寫入其他專案的項目）。項目編號已依群組順序重新編號
 （Excel 會把 11.10 存成 11.1，且原檔 NVR / Firewall 有幾處編號筆誤）。
 
 **檢查項目維護**（右上角「檢查項目」，二線管理員以上）：每張檢查表的項目可新增、刪除、修改，拖曳 ⠿ 或按 ▲▼ 調整順序，按「儲存」生效並寫入稽核紀錄。
@@ -413,6 +415,22 @@ ChatGPT Plus、Claude Pro 這類個人訂閱不提供 API，不能接入。
 - 舊版範本多出或少的項目、沒勾選的項目、同時勾兩個結果都列在警告中（日報頁也看得到）。只支援 .xlsx / .xlsm，舊版 .xls 請先另存。
 - 匯錯時檔案管理員以上可在匯入頁「已匯入」清單勾選刪除（輸入本人帳號密碼確認）後重匯。
 
+## 文件格式設定檔（Profile）
+
+每個專案的文件格式放在一份設定檔，完整說明與鍵值見 **[docs/profiles.md](docs/profiles.md)**。
+
+- **每個設定檔各自一份**：文件編號公式、CheckList 工作表與儲存格位置、封面 / 截圖 / PDF 檔名與標題的文字、記錄欄位與列高、
+  告警類別、檢查規則（敘述句或逐欄、告警數量規則）、OCR 是否啟用與讀取位置、Mail / SharePoint / 追蹤表 / 戰情室的預設值、
+  檢查項目與截圖章節主檔。
+- **所有專案共用（不在設定檔）**：浮水印、公司名稱、文件機密等級、封面與截圖的版面、Excel 列印引擎的校正、OCR 引擎本身、
+  登入 / AD / 帳號 / 登入安全設定。
+- **內建與主機設定檔**：內容已公開的格式內建在 `app/profile/builtin/<代號>/`（目前只有 `cfxd`）；客戶自有的格式放在主機的
+  `/etc/rallydrs/<專案>/profile/`（root 擁有、服務帳號只能讀，會一起備份）。設定檔只有資料（TOML 與 JSON），不含程式碼。
+- **repo 是公開的**：客戶範本、PDF、真實資料與不公開的文字只能放在主機的設定檔，不能放進 repo。
+- **安裝與更換**：`sudo rallydrs --project <專案> install --profile <代號> [--profile-dir <目錄>]`；省略時用與專案同名的內建設定檔。
+  資料庫記錄所屬的設定檔，不同時服務拒絕啟動；還沒有任何日報時可用 `sudo rallydrs --project <專案> profile adopt --profile <代號>` 更換。
+- **修改設定檔會改變 PDF**：修改後用 `profile install` 套用（會重新啟動服務），再執行
+  `sudo rallydrs --project <專案> pdf-verify --archive-only` 確認已發出的正式 PDF；程式升級前執行 `pdf-verify`（見 docs/deploy.md）。
 
 目前版本見 `VERSION`（語意化版本），各版變更見 [CHANGELOG.md](CHANGELOG.md)。
 ## 本機開發
@@ -426,7 +444,7 @@ pip install -r requirements.txt
 createdb -T template0 -E UTF8 --lc-collate=C --lc-ctype=C rallydrs_dev
 cp .env.example .env          # 開發時可設 AUTH_MODE=dev 免連 AD（任何帳號直接登入，角色在帳號管理設定）
 flask --app wsgi db upgrade   # 建立 / 更新資料表（Alembic）
-flask --app wsgi seed         # 檢查項目、截圖章節等主檔（可重跑）
+flask --app wsgi seed         # 檢查項目、截圖章節等主檔（可重跑；依文件格式設定檔，開發時預設 cfxd，可在 .env 設 DR_PROFILE）
 FLASK_DEBUG=1 flask --app wsgi run
 ```
 
@@ -444,6 +462,8 @@ pytest -q
 
 測試需要本機 PostgreSQL（目前使用者可建立資料庫）。每個測試從範本資料庫複製一個獨立的資料庫，結束後刪除，不會動到開發資料。
 涵蓋登入、建立日報、各分頁編輯、檢查表、截圖上傳、送審、退回、核准、OCR / AI 佇列並行、備份還原、SQLite 轉換、專案隔離（cookie、跨站送出、代理權杖）。
+文件格式設定檔：`tests/test_profile_*.py`（格式檢查、資料庫綁定、虛構的 demo 設定檔 `tests/profiles/demo/`）；
+`pytest -m golden` 用合成的範本與資料，以 v5.0.1（`tests/golden/cfxd/BASE`）與目前的程式各產生一次 PDF 並逐位元比對（CFXD 的 PDF 必須完全相同）。
 
 ## 部署
 
@@ -454,7 +474,8 @@ pytest -q
 - 網址：入口頁 `https://drs.rallytech.com.tw/`（不含任何專案資料），各專案 `https://<專案>.drs.rallytech.com.tw/`。
   DNS 把 `drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向同一台主機（同一個 IP、只開 443 與 80），nginx 依網址名稱分流。
 - 憑證：一張涵蓋 `drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 的憑證；對外開放請用公開 CA 簽發，只有 CA 簽發的憑證才送 HSTS。
-- 主機指令：`sudo rallydrs list | doctor | host-setup | host-tls`、`sudo rallydrs --project <專案> install | upgrade | backup | restore | restart | status | template | flask`。
+- 主機指令：`sudo rallydrs list | doctor | host-setup | host-tls`、`sudo rallydrs --project <專案> install | upgrade | backup | restore | restart | status | template | flask | profile | pdf-verify`。
+- 升級前用 `sudo rallydrs --project <專案> pdf-verify` 以新舊兩版程式重新產生已結案日報的正式 PDF 並比對（只讀），「不同 0 份」再升級。
 - 網頁升級：「系統設定 → 版本紀錄」按「升級到最新版」，只升級這個專案。
 - 舊版主機（v4，`/opt/dailyreport`）不會自動轉換，需安排停機執行 `sudo rallydrs migrate-legacy --project cfxd`（約 30 分鐘，可 `rollback-legacy` 退回）；
   新網址 `cfxd.drs.rallytech.com.tw` 要先設好 DNS，查不到時不會開始。

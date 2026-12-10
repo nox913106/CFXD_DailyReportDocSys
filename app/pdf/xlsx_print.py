@@ -735,11 +735,15 @@ class SheetPainter:
             draw_chart(self.cv, chart, x1, y1p - h, w, h, self.fs, vals)
 
     def _optimized_charts(self, rows):
-        """每張圖對齊最近一個統計表（含「Qty」的表頭列）的上緣；同一工作表的圖寬、高、左緣統一，
+        """每張圖對齊最近一個統計表（表頭列含設定檔 workbook.chart_anchor_header，例如「Qty」）的上緣；同一工作表的圖寬、高、左緣統一，
         高度不超過下一個統計表或本頁底部。回傳本頁要畫的 (chart, x, 頁內 top, w, h)（工作表 pt）。"""
         s = self.s
         if not hasattr(self, "_chart_plan"):
             import statistics
+
+            from ..profile import current
+
+            anchor = current().workbook.chart_anchor_header
 
             abs_y, y = {}, 0.0
             for r in s.rows:
@@ -750,7 +754,7 @@ class SheetPainter:
                 for r in pg:
                     page_of[r] = (i, pg)
             headers = [r for r in s.rows if any(
-                isinstance(c.value, str) and c.value.strip() == "Qty"
+                isinstance(c.value, str) and c.value.strip() == anchor
                 for c in s.ws[r][s.c1 - 1:s.c2])]
             items = []
             for (fx, frow, foff), (tx, trow, toff), chart in s.charts:

@@ -16,6 +16,7 @@ from .check_report import render as render_check_md
 from .check_report import snapshot
 from .checks import run_checks
 from .helpers import get_report
+from .profile import current as current_profile
 from .models import (
     ADMIN_ELIGIBLE_ROLES,
     OFFICIAL_STATUSES,
@@ -123,14 +124,15 @@ def _copy_cols(obj, model, skip=("id", "report_id")):
     return {c.name: getattr(obj, c.name) for c in model.__table__.columns if c.name not in skip}
 
 
-COPY_REPORT_FIELDS = ("issue_purpose", "inspection_time", "inspection_summary", "second_line_support", "onsite_summary",
-                      "alarm_false")
+def copy_report_fields():
+    """複製正式日報時沿用的 Report 欄位（文件格式設定檔 report.copy_fields）。"""
+    return current_profile().report.copy_fields
 
 
 def _copy_official(report, src):
     """複製正式日報的內容：封面、紀錄、告警、檢查表（另外處理）。不複製：日期、文件編號、版次、撰寫人、
     值班人員（今天的建立者）、送審 / 核准 / 作廢狀態與截圖。"""
-    for f in COPY_REPORT_FIELDS:
+    for f in copy_report_fields():
         setattr(report, f, getattr(src, f))
     report.alarm_new = 0  # 內容與前一份相同時沒有新增；有新告警再改
     for rel, model in (("issues", IssueRecord), ("onsite_records", OnsiteRecord),
@@ -180,8 +182,7 @@ def create():
     prev = official or Report.query.filter(Report.report_date < d).order_by(Report.report_date.desc()).first()
     report = Report(
         report_date=d,
-        doc_no=docno.doc_no(d),
-        contractor_doc_no=docno.contractor_doc_no(d),
+        **docno.doc_values(d),
         author_id=current_user.id,
         updated_by_id=current_user.id,
         first_line_officer=current_user.name,
@@ -196,7 +197,8 @@ def create():
         report.approver_id = prev.approver_id
         report.approver_name = prev.approver_name
         report.inspection_time = prev.inspection_time
-        report.alarm_known = (prev.alarm_known or 0) + (prev.alarm_new or 0)
+        if current_profile().report.alarm_counts:
+            report.alarm_known = (prev.alarm_known or 0) + (prev.alarm_new or 0)
         for row in prev.alarm_rows:
             report.alarm_rows.append(AlarmSummaryRow(**_copy_cols(row, AlarmSummaryRow)))
     if official:

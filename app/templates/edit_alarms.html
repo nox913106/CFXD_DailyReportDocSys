@@ -5,19 +5,21 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <fieldset {{ 'disabled' if not report.editable }}>
   <section class="card">
-    <h3>4 Daily Alarm Inspection</h3>
+    <h3>{{ PROFILE.ui.section_titles.s4 }}</h3>
+    {%- if PROFILE.report.alarm_counts %}
     <div class="form-grid narrow">
       <label>New Alarm<input type="number" min="0" name="alarm_new" value="{{ report.alarm_new }}"></label>
       <label>Known Alarm<input type="number" min="0" name="alarm_known" value="{{ report.alarm_known }}"></label>
       <label>False Alarm<input type="number" min="0" name="alarm_false" value="{{ report.alarm_false }}"></label>
     </div>
+    {%- endif %}
     <p class="hint">Alarm Summary 目前共 {{ report.alarm_rows|length }} 筆。</p>
   </section>
   </fieldset>
 
-  {% call m.record_list('truealarm', 'True Alarm Record（真實告警）', true_alarm_fields, report.true_alarms, report.editable) %}
+  {% call m.record_list('truealarm', PROFILE.records.true_alarm.editor_title or PROFILE.records.true_alarm.section_title ~ '（真實告警）', true_alarm_fields, report.true_alarms, report.editable) %}
   <h4>True Alarm Photo（告警照片 / 截圖）</h4>
-  <p class="hint">照片上傳後立即存檔（不用按儲存），文件中放在 True Alarm Record 的照片欄。</p>
+  <p class="hint">照片上傳後立即存檔（不用按儲存），文件中放在 {{ PROFILE.records.true_alarm.section_title }} 的照片欄。</p>
   {{ m.image_zone(report, 'alarm', alarm_images, report.editable) }}
   {% endcall %}
 

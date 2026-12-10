@@ -291,7 +291,8 @@ def _remap_legacy_paths(conn, echo):
     return new
 
 
-# flask seed 寫入的主檔：轉入時以舊資料取代（app_setting 另外只允許 install_id 與 migr_* 一次性轉換的紀錄）
+# flask seed 寫入的主檔：轉入時以舊資料取代（app_setting 另外只允許 install_id、profile_id 與 migr_* 一次性轉換的紀錄；
+# profile_id 隨 app_setting 清空，轉入後的 flask seed 重新記錄）
 SEEDED_TABLES = {"checklist_item", "screenshot_section"}
 
 
@@ -511,7 +512,7 @@ def _convert(conn, con, src, source, dry_run, echo):
             continue
         q = f"SELECT count(*) FROM {_q(t.name)}"
         if t.name == "app_setting":
-            q += " WHERE key <> 'install_id' AND key NOT LIKE 'migr\\_%'"
+            q += " WHERE key NOT IN ('install_id', 'profile_id') AND key NOT LIKE 'migr\\_%'"
         n = conn.execute(text(q)).scalar()
         if n:
             existing.append(f"{t.name} {n} 筆")

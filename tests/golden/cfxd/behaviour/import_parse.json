@@ -1,0 +1,523 @@
+{
+ "Synthetic CheckList_2026-11-15.xlsx": {
+  "alarms": [
+   {
+    "category": "Physical Devices",
+    "description": "Device unreachable",
+    "device_name": "ONS-STORE-01",
+    "false_alarm": "N",
+    "item": "1.1.3",
+    "note": "",
+    "reason": "Power supply replaced"
+   },
+   {
+    "category": "Software",
+    "description": "Chart not updating",
+    "device_name": "",
+    "false_alarm": "Y",
+    "item": "1.2",
+    "note": "False alarm",
+    "reason": "Service restarted"
+   },
+   {
+    "category": "Virtual Machines",
+    "description": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "device_name": "CFXD_Cluster",
+    "false_alarm": "N",
+    "item": "1.2",
+    "note": "Not officially launched",
+    "reason": "Known issue"
+   }
+  ],
+  "author": "Golden Author",
+  "contractor_doc_no": "RT230018-CFXD SLA-RP-000808",
+  "counts": {
+   "physical": {
+    "F": 1,
+    "N": 13,
+    "W": 1,
+    "blank": 0,
+    "matched": 15,
+    "rows": 16
+   },
+   "pi": {
+    "F": 0,
+    "N": 4,
+    "W": 1,
+    "blank": 0,
+    "matched": 5,
+    "rows": 6
+   },
+   "software": {
+    "F": 0,
+    "N": 9,
+    "W": 1,
+    "blank": 0,
+    "matched": 10,
+    "rows": 11
+   },
+   "vm": {
+    "F": 0,
+    "N": 13,
+    "W": 1,
+    "blank": 1,
+    "matched": 15,
+    "rows": 16
+   }
+  },
+  "doc_no": "CFXD-SCA-RLY-DPR-000908",
+  "errors": [
+   "承包商文件編號錯誤：2026-11-15 應為 RT230018-CFXD SLA-RP-000808，但 Excel 填的是 RT230018-CFXD SLA-RP-000813（Alarm Summary!F3）"
+  ],
+  "inspection_time": "09:15 AM",
+  "report_date": "2026-11-15",
+  "results": {
+   "physical|1.1.1|100": [
+    "N",
+    ""
+   ],
+   "physical|1.1.2|101": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "physical|1.1.3|102": [
+    "F",
+    "Device unreachable"
+   ],
+   "physical|1.1.4|103": [
+    "N",
+    ""
+   ],
+   "physical|1.2.1|104": [
+    "N",
+    "Not officially launched"
+   ],
+   "physical|1.2.2|105": [
+    "N",
+    ""
+   ],
+   "physical|1.2.3|106": [
+    "N",
+    ""
+   ],
+   "physical|1.2.4|107": [
+    "N",
+    ""
+   ],
+   "physical|2.1.1|108": [
+    "N",
+    ""
+   ],
+   "physical|2.1.2|109": [
+    "N",
+    ""
+   ],
+   "physical|2.1.3|110": [
+    "N",
+    ""
+   ],
+   "physical|2.1.4|111": [
+    "N",
+    ""
+   ],
+   "physical|2.1.5|112": [
+    "N",
+    ""
+   ],
+   "physical|2.1.6|113": [
+    "N",
+    ""
+   ],
+   "physical|2.2.1|114": [
+    "N",
+    ""
+   ],
+   "pi|1.1|681": [
+    "N",
+    ""
+   ],
+   "pi|1.2|682": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "pi|1.3|683": [
+    "N",
+    ""
+   ],
+   "pi|2.1|684": [
+    "N",
+    ""
+   ],
+   "pi|2.2|685": [
+    "N",
+    ""
+   ],
+   "software|1.1|90": [
+    "N",
+    ""
+   ],
+   "software|1.2|91": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "software|2.1|92": [
+    "N",
+    ""
+   ],
+   "software|2.2|93": [
+    "N",
+    ""
+   ],
+   "software|2.3|94": [
+    "N",
+    ""
+   ],
+   "software|2.4|95": [
+    "N",
+    ""
+   ],
+   "software|3.1|96": [
+    "N",
+    ""
+   ],
+   "software|4.1|97": [
+    "N",
+    ""
+   ],
+   "software|5.1|98": [
+    "N",
+    ""
+   ],
+   "software|6.1|99": [
+    "N",
+    ""
+   ],
+   "vm|1.1|1": [
+    "N",
+    ""
+   ],
+   "vm|1.2|2": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "vm|1.3|3": [
+    "N",
+    ""
+   ],
+   "vm|1.4|4": [
+    null,
+    ""
+   ],
+   "vm|2.1|5": [
+    "N",
+    ""
+   ],
+   "vm|2.2|6": [
+    "N",
+    ""
+   ],
+   "vm|2.3|7": [
+    "N",
+    ""
+   ],
+   "vm|2.4|8": [
+    "N",
+    ""
+   ],
+   "vm|3.1|9": [
+    "N",
+    ""
+   ],
+   "vm|3.2|10": [
+    "N",
+    ""
+   ],
+   "vm|3.3|11": [
+    "N",
+    ""
+   ],
+   "vm|3.4|12": [
+    "N",
+    ""
+   ],
+   "vm|4.1|13": [
+    "N",
+    ""
+   ],
+   "vm|4.2|14": [
+    "N",
+    ""
+   ],
+   "vm|4.3|15": [
+    "N",
+    ""
+   ]
+  },
+  "revision": 0,
+  "sha256": "528199ed0a187f31b604118e9e97163153a61f1c5d0193f8548641d901ca4fc3",
+  "warnings": [
+   "Virtual Machines：1 列對應不到系統的檢查項目，未匯入（例：第 20 列 16 / Spare Device / 99.1 / Spare / Row without a matching item）",
+   "Virtual Machines：系統有 74 個項目這份 Excel 沒有（當時還沒有這些項目），結果留空",
+   "Virtual Machines：1 項沒有勾選",
+   "Software：1 列對應不到系統的檢查項目，未匯入（例：第 15 列 11 / Spare Device / 99.1 / Spare / Row without a matching item）",
+   "Physical devices：1 列對應不到系統的檢查項目，未匯入（例：第 20 列 16 / Spare Device / 99.1 / Spare / Row without a matching item）",
+   "Physical devices：系統有 566 個項目這份 Excel 沒有（當時還沒有這些項目），結果留空",
+   "PI：1 列對應不到系統的檢查項目，未匯入（例：第 10 列 6 / Spare Device / 99.1 / Spare / Row without a matching item）"
+  ]
+ },
+ "Synthetic CheckList_2026-11-16.xlsx": {
+  "alarms": [
+   {
+    "category": "Physical Devices",
+    "description": "Device unreachable",
+    "device_name": "ONS-STORE-01",
+    "false_alarm": "N",
+    "item": "1.1.3",
+    "note": "",
+    "reason": "Power supply replaced"
+   },
+   {
+    "category": "Software",
+    "description": "Chart not updating",
+    "device_name": "",
+    "false_alarm": "Y",
+    "item": "1.2",
+    "note": "False alarm",
+    "reason": "Service restarted"
+   }
+  ],
+  "author": "Imported Writer",
+  "contractor_doc_no": "RT230018-CFXD SLA-RP-000809",
+  "counts": {
+   "physical": {
+    "F": 1,
+    "N": 13,
+    "W": 1,
+    "blank": 0,
+    "matched": 15,
+    "rows": 16
+   },
+   "pi": {
+    "F": 0,
+    "N": 4,
+    "W": 1,
+    "blank": 0,
+    "matched": 5,
+    "rows": 6
+   },
+   "software": {
+    "F": 0,
+    "N": 9,
+    "W": 1,
+    "blank": 0,
+    "matched": 10,
+    "rows": 11
+   },
+   "vm": {
+    "F": 0,
+    "N": 13,
+    "W": 1,
+    "blank": 1,
+    "matched": 15,
+    "rows": 16
+   }
+  },
+  "doc_no": "CFXD-SCA-RLY-DPR-000909",
+  "errors": [],
+  "inspection_time": "09:15 AM",
+  "report_date": "2026-11-16",
+  "results": {
+   "physical|1.1.1|100": [
+    "N",
+    ""
+   ],
+   "physical|1.1.2|101": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "physical|1.1.3|102": [
+    "F",
+    "Device unreachable"
+   ],
+   "physical|1.1.4|103": [
+    "N",
+    ""
+   ],
+   "physical|1.2.1|104": [
+    "N",
+    "Not officially launched"
+   ],
+   "physical|1.2.2|105": [
+    "N",
+    ""
+   ],
+   "physical|1.2.3|106": [
+    "N",
+    ""
+   ],
+   "physical|1.2.4|107": [
+    "N",
+    ""
+   ],
+   "physical|2.1.1|108": [
+    "N",
+    ""
+   ],
+   "physical|2.1.2|109": [
+    "N",
+    ""
+   ],
+   "physical|2.1.3|110": [
+    "N",
+    ""
+   ],
+   "physical|2.1.4|111": [
+    "N",
+    ""
+   ],
+   "physical|2.1.5|112": [
+    "N",
+    ""
+   ],
+   "physical|2.1.6|113": [
+    "N",
+    ""
+   ],
+   "physical|2.2.1|114": [
+    "N",
+    ""
+   ],
+   "pi|1.1|681": [
+    "N",
+    ""
+   ],
+   "pi|1.2|682": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "pi|1.3|683": [
+    "N",
+    ""
+   ],
+   "pi|2.1|684": [
+    "N",
+    ""
+   ],
+   "pi|2.2|685": [
+    "N",
+    ""
+   ],
+   "software|1.1|90": [
+    "N",
+    ""
+   ],
+   "software|1.2|91": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "software|2.1|92": [
+    "N",
+    ""
+   ],
+   "software|2.2|93": [
+    "N",
+    ""
+   ],
+   "software|2.3|94": [
+    "N",
+    ""
+   ],
+   "software|2.4|95": [
+    "N",
+    ""
+   ],
+   "software|3.1|96": [
+    "N",
+    ""
+   ],
+   "software|4.1|97": [
+    "N",
+    ""
+   ],
+   "software|5.1|98": [
+    "N",
+    ""
+   ],
+   "software|6.1|99": [
+    "N",
+    ""
+   ],
+   "vm|1.1|1": [
+    "N",
+    ""
+   ],
+   "vm|1.2|2": [
+    "W",
+    "Fan speed high\nchecked on site"
+   ],
+   "vm|1.3|3": [
+    "N",
+    ""
+   ],
+   "vm|1.4|4": [
+    null,
+    ""
+   ],
+   "vm|2.1|5": [
+    "N",
+    ""
+   ],
+   "vm|2.2|6": [
+    "N",
+    ""
+   ],
+   "vm|2.3|7": [
+    "N",
+    ""
+   ],
+   "vm|2.4|8": [
+    "N",
+    ""
+   ],
+   "vm|3.1|9": [
+    "N",
+    ""
+   ],
+   "vm|3.2|10": [
+    "N",
+    ""
+   ],
+   "vm|3.3|11": [
+    "N",
+    ""
+   ],
+   "vm|3.4|12": [
+    "N",
+    ""
+   ],
+   "vm|4.1|13": [
+    "N",
+    ""
+   ],
+   "vm|4.2|14": [
+    "N",
+    ""
+   ],
+   "vm|4.3|15": [
+    "N",
+    ""
+   ]
+  },
+  "revision": 0,
+  "sha256": "f1bc1ddc69b0409d536381fcc8fac98ab9310d1ada0a6eee6729154acebcde6c",
+  "warnings": [
+   "Virtual Machines：1 列對應不到系統的檢查項目，未匯入（例：第 20 列 16 / Spare Device / 99.1 / Spare / Row without a matching item）",
+   "Virtual Machines：系統有 74 個項目這份 Excel 沒有（當時還沒有這些項目），結果留空",
+   "Virtual Machines：1 項沒有勾選",
+   "Software：1 列對應不到系統的檢查項目，未匯入（例：第 15 列 11 / Spare Device / 99.1 / Spare / Row without a matching item）",
+   "Physical devices：1 列對應不到系統的檢查項目，未匯入（例：第 20 列 16 / Spare Device / 99.1 / Spare / Row without a matching item）",
+   "Physical devices：系統有 566 個項目這份 Excel 沒有（當時還沒有這些項目），結果留空",
+   "PI：1 列對應不到系統的檢查項目，未匯入（例：第 10 列 6 / Spare Device / 99.1 / Spare / Row without a matching item）"
+  ]
+ }
+}

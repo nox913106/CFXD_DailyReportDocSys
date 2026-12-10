@@ -12,12 +12,15 @@
             instance.tar.gz v4.44.0 以前的格式（files/ 的壓縮檔），仍可還原
             env             設定檔 app.env（含 SECRET_KEY；AI 金鑰、用戶端密碼以它加密，換主機還原時需要）
             install.conf    主機指令 rallydrs backup 的備份才有：主機上的專案設定（連接埠、記憶體上限等）
+            profile/        外部文件格式設定檔（/etc/rallydrs/<專案>/profile 的 profile.toml 與種子檔）；內建設定檔不複製
             VERSION         程式版本（git commit）
-            meta.json       誰、何時、手動或排程；專案 project、系統實例 install_id、db_format、alembic_rev、pg_version
+            meta.json       誰、何時、手動或排程；專案 project、系統實例 install_id、db_format、alembic_rev、pg_version、
+                            文件格式設定檔 profile（id、version、sha256、source）
             SHA256SUMS      檢查碼（sha256sum -c 格式）
 
 只處理 meta.json 的 project 與 install_id 都與本系統相同的備份（以及沒有 project 的 v4 舊備份）；
 其他的列為「其他專案的備份，已略過」，不會被刪除（保留份數）、還原或下載。
+還原時備份的文件格式設定檔必須與目前載入的相同（v5.1.0 以前的備份：專案 cfxd 與 v4 舊備份視為 cfxd）。
 """
 
 import fcntl
@@ -35,6 +38,7 @@ import tarfile
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import PurePosixPath
 
 from flask import current_app
 from sqlalchemy import text
@@ -48,6 +52,7 @@ DUMP = "database.dump"  # v5：pg_dump -Fc
 LEGACY_DB = "dailyreport.db"  # v4：SQLite
 DOWNLOADABLE = (DUMP, LEGACY_DB, "instance.tar.gz")  # env 含 SECRET_KEY，不提供下載
 EXCLUDE_DIRS = {"pdf_cache", "tls_request", "upgrade_request"}
+PROFILE_TREE = "profile"  # 外部文件格式設定檔在備份中的位置
 MARKER = ".rallydrs-project"  # 備份位置屬於哪個專案
 PG_BIN_DIR = "/usr/lib/postgresql/{major}/bin"  # Debian / Ubuntu 各版本 PostgreSQL 用戶端的位置
 RESTORE_LOCK_TIMEOUT = "60s"  # 還原時等其他連線釋放資料表的上限；超過就放棄（資料庫維持原狀）
@@ -368,6 +373,7 @@ def create(trigger="manual", user=None, prune=True, db_only=False, mode="full", 
                 for fn, data in extra.items():
                     with open(os.path.join(dest, fn), "wb") as fh:
                         fh.write(data)
+                prof_meta, prof_sums = _archive_profile(dest)
                 with open(os.path.join(dest, "VERSION"), "w") as fh:
                     fh.write(version() + "\n")
                 kind = "db" if db_only else ("incr" if stats["base"] else "full")
@@ -379,7 +385,7 @@ def create(trigger="manual", user=None, prune=True, db_only=False, mode="full", 
                         # v5：只有同一個專案、同一個系統實例的備份才會列出與還原
                         "project": project(), "install_id": iid, "db_format": "pg_dump", "database": info["database"],
                         "alembic_rev": info["alembic_rev"], "pg_version": info["pg_version"],
-                        "pg_dump_version": dump_major, "audit_max_id": info["audit_max_id"]}
+                        "pg_dump_version": dump_major, "audit_max_id": info["audit_max_id"], "profile": prof_meta}
                 with open(os.path.join(dest, "meta.json"), "w") as fh:
                     json.dump(meta, fh, ensure_ascii=False)
                 files = sorted(f for f in os.listdir(dest) if f != "SHA256SUMS" and os.path.isfile(os.path.join(dest, f)))
@@ -388,6 +394,8 @@ def create(trigger="manual", user=None, prune=True, db_only=False, mode="full", 
                         fh.write(f"{_sha256(os.path.join(dest, f))}  ./{f}\n")
                     for digest, rel in sums:
                         fh.write(f"{digest}  ./files/{rel}\n")
+                    for digest, rel in prof_sums:
+                        fh.write(f"{digest}  ./{PROFILE_TREE}/{rel}\n")
             except Exception:
                 shutil.rmtree(dest, ignore_errors=True)
                 raise
@@ -399,6 +407,37 @@ def create(trigger="manual", user=None, prune=True, db_only=False, mode="full", 
             else:
                 _prune(root, int(sysconf.get("backup_incr_keep") or 14), protect={name}, kind="incr")
         return name, _size(dest)
+
+
+def _archive_profile(dest):
+    """meta.json 的 profile（id、version、sha256、source）。外部設定檔另外複製到 dest/profile/：profile.toml 與
+    設定檔列出的種子檔（與計算 sha256 的檔案相同）。回傳 (meta, [(檔案 sha256, profile/ 之下的相對路徑)])。"""
+    from . import profile as profile_mod
+
+    P = profile_mod.current()
+    meta = {"id": P.id, "version": P.version, "sha256": P.sha256, "source": P.source}
+    if not P.external:
+        return meta, []
+    files = {}
+    for rel in ("profile.toml", P.seed.checklist, P.seed.screenshot_sections):
+        rel = PurePosixPath(rel).as_posix()
+        try:
+            with open(os.path.join(P.source, rel), "rb") as fh:
+                files[rel] = fh.read()
+        except OSError as e:
+            raise BackupError(f"無法讀取文件格式設定檔 {os.path.join(P.source, rel)}：{e.strerror or e}") from None
+    sha = profile_mod.profile_sha256(files)
+    if sha != P.sha256:  # 服務啟動後設定檔被修改：備份記錄實際複製的內容
+        log.warning("文件格式設定檔 %s 在服務啟動後被修改（%s ≠ %s），備份記錄目前的檔案", P.source, sha[:12], P.sha256[:12])
+        meta["sha256"] = sha
+    sums = []
+    for rel, data in sorted(files.items()):
+        dst = os.path.join(dest, PROFILE_TREE, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as fh:
+            fh.write(data)
+        sums.append((hashlib.sha256(data).hexdigest(), rel))
+    return meta, sums
 
 
 def _dump_db(path, exe):
@@ -622,7 +661,7 @@ def verify(path):
             digest, _, f = line.strip().partition("  ")
             f = f.removeprefix("./")
             parts = f.split("/")
-            if not f or f.startswith("/") or ".." in parts or ("/" in f and parts[0] != "files"):
+            if not f or f.startswith("/") or ".." in parts or ("/" in f and parts[0] not in ("files", PROFILE_TREE)):
                 raise BackupError("SHA256SUMS 格式不正確")
             fp = os.path.join(path, f)
             if not os.path.isfile(fp) or _sha256(fp) != digest:
@@ -721,6 +760,47 @@ def check_revision(path, restore_exe=None):
     return rev
 
 
+# ---------------------------------------------------------------- 文件格式設定檔
+
+
+def backup_profile_id(meta, legacy=False):
+    """備份所屬的文件格式設定檔代號（meta.json 的 profile.id）。v5.1.0 以前的備份沒有記錄：專案 cfxd 的備份與
+    v4（SQLite）舊備份（v4 只有這一種格式）視為 cfxd；其他為 None（無法確認）。"""
+    from .profile import LEGACY_PROFILE
+
+    meta = meta or {}
+    prof = meta.get("profile")
+    if isinstance(prof, dict) and isinstance(prof.get("id"), str) and prof["id"]:
+        return prof["id"]
+    if legacy or meta.get("project") == LEGACY_PROFILE:
+        return LEGACY_PROFILE
+    return None
+
+
+def check_profile(src_dir, legacy=False):
+    """還原前確認備份與目前載入的文件格式設定檔是同一個；不同時 BackupError（在任何變更之前）。
+    回傳要提醒的事項（v5.1.0 以前的其他專案備份、備份中的外部設定檔與目前的不同）。"""
+    from . import naming
+    from .profile import current
+
+    P = current()
+    meta = _meta(src_dir) or {}
+    bid = backup_profile_id(meta, legacy)
+    notes = []
+    if bid is None:
+        notes.append(f"備份沒有記錄文件格式設定檔（v5.1.0 以前的備份）：還原後資料庫若不是設定檔「{P.id}」的資料，"
+                     "服務會拒絕啟動")
+    elif bid != P.id:
+        raise BackupError(f"備份屬於文件格式設定檔「{bid}」，此專案是「{P.id}」（資料庫沒有任何變更）")
+    prof = meta.get("profile") if isinstance(meta.get("profile"), dict) else {}
+    tree = os.path.join(src_dir, PROFILE_TREE)
+    if os.path.isfile(os.path.join(tree, "profile.toml")) and prof.get("sha256") and prof["sha256"] != P.sha256:
+        notes.append(f"備份中的文件格式設定檔（{prof.get('version') or '?'}，{str(prof['sha256'])[:12]}）與目前使用的"
+                     f"（{P.version}，{P.sha256[:12]}）不同：目前的設定檔不變；要改用備份中的，請由主機管理員執行 "
+                     + naming.host_cmd(f"profile install {tree}"))
+    return notes
+
+
 # ---------------------------------------------------------------- 還原
 
 
@@ -787,15 +867,20 @@ def _restore_sqlite(src_dir):
     log.warning("還原舊版（SQLite）備份 %s：\n%s", os.path.basename(src_dir), "\n".join(lines))
 
 
-def restore(name, user=None, allow_other_install=False):
+def restore(name, user=None, allow_other_install=False, notes=None):
     """還原：檢查碼與資料庫檢查 → 自動備份目前資料 → 替換資料庫（單一交易）→ 升級結構 → 解開檔案。
     回傳還原前備份的名稱。不需要停服務：其他服務的連線會被結束，之後自動重新連線並看到還原後的資料。
     install_id（系統實例識別碼）不隨資料換回，還原後本系統的備份仍可辨識。備份位置（backup_dir）也不隨資料換回：
     要還原的備份與還原前備份都在目前的位置；換回舊值（例如 v4 舊備份的 /var/backups/dailyreport，轉換時已搬走）
-    會讓之後的備份失敗、備份還原頁也看不到任何備份。"""
+    會讓之後的備份失敗、備份還原頁也看不到任何備份。
+    備份的文件格式設定檔與目前的不同時拒絕（check_profile）；notes（list）收集要提醒的事項。"""
+    notes = [] if notes is None else notes
     src_dir = path_of(name, allow_other_install)
     verify(src_dir)
     legacy = db_name(src_dir) == LEGACY_DB
+    for n in check_profile(src_dir, legacy):
+        log.warning("還原 %s：%s", name, n)
+        notes.append(n)
     server = server_major()
     if legacy:
         from .sqlite_migrate import ConvertError, open_source
@@ -856,9 +941,15 @@ def restore(name, user=None, allow_other_install=False):
     if (sysconf.get("backup_dir") or "") != bdir:
         sysconf.put("backup_dir", bdir)
     db.session.commit()
+    from .profile import ProfileMismatch
     from .seed import run_seed
 
-    run_seed()
+    try:
+        run_seed()
+    except ProfileMismatch as e:  # v5.1.0 以前、其他專案的備份：資料已還原，啟動時的綁定檢查會拒絕
+        db.session.rollback()
+        log.warning("還原 %s 後：%s", name, e)
+        notes.append(str(e))
     return pre
 
 

@@ -32,6 +32,104 @@ def _item(out, group, name, status, detail="", fix=""):
     out.append({"group": group, "name": name, "status": status, "detail": detail, "fix": fix})
 
 
+def _profile_item(out, g):
+    """文件格式設定檔：代號、版本、sha256、來源；外部設定檔的權限；資料庫綁定；資料庫中設定檔沒有的工作表。"""
+    from .models import ChecklistItem
+    from .profile import LEGACY_PROFILE, current, db_profile_id
+
+    name = "文件格式設定檔"
+    try:
+        P = current()
+    except RuntimeError as e:
+        _item(out, g, name, "fail", str(e))
+        return
+    status, notes, fixes = "ok", [], []
+    detail = f"{P.id} {P.version}（{P.sha256[:12]}），" + ("內建" if not P.external else f"外部 {P.source}")
+    if P.external:
+        paths = [P.source, os.path.join(P.source, "profile.toml"),
+                 os.path.join(P.source, P.seed.checklist), os.path.join(P.source, P.seed.screenshot_sections)]
+        unreadable = [p for p in paths if not os.access(p, os.R_OK)]
+        writable = [p for p in paths if os.path.exists(p) and os.access(p, os.W_OK)] if os.geteuid() != 0 else []
+        if unreadable:
+            status = "fail"
+            notes.append("無法讀取 " + "、".join(unreadable))
+        if writable:
+            status = "fail"
+            notes.append("服務帳號可以寫入 " + "、".join(writable))
+            fixes.append(f"sudo chown -R root:{naming.os_user()} {P.source}；目錄 chmod 0750、檔案 chmod 0640")
+    try:
+        bound = db_profile_id()
+        if bound is None:
+            notes.append("資料庫尚未記錄設定檔" + ("（v5.1.0 以前的資料庫，下次 flask seed 時記錄）"
+                                                    if P.id == LEGACY_PROFILE else ""))
+            if P.id != LEGACY_PROFILE and ChecklistItem.query.first() is not None:
+                status = "fail"
+                fixes.append(naming.host_cmd("profile adopt"))
+        elif bound != P.id:
+            status = "fail"
+            notes.append(f"資料庫屬於「{bound}」，與載入的「{P.id}」不同")
+            fixes.append("確認 app.env 的 DR_PROFILE 與資料庫是同一個專案")
+        else:
+            notes.append("資料庫綁定相符")
+        keys = {k for (k,) in db.session.query(ChecklistItem.sheet).distinct()}
+        extra = sorted(keys - {s.key for s in P.sheets})
+        if extra:
+            status = "warn" if status == "ok" else status
+            notes.append("檢查項目中有設定檔沒有的工作表：" + "、".join(extra) + "（這些項目不會顯示也不會列入 PDF）")
+            fixes.append("確認文件格式設定檔的 sheets，或在檢查項目頁刪除這些項目")
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        status = "fail"
+        notes.append(f"無法讀取資料庫綁定：{str(e)[:160]}")
+    _item(out, g, name, status, detail + "；" + "；".join(notes), "；".join(fixes))
+
+
+def _ocr_items(out, g, now):
+    from . import sysconf
+    from .models import ReportImage
+
+    pending = ReportImage.query.filter_by(ocr_status="pending").count()
+    stuck = ReportImage.query.filter(ReportImage.ocr_status == "running",
+                                     ReportImage.ocr_started_at < now - timedelta(minutes=10)).count()
+    old = ReportImage.query.filter(ReportImage.ocr_status == "pending", ReportImage.created_at < now - timedelta(minutes=15)).count()
+    never = ReportImage.query.filter(ReportImage.kind.in_(("screenshot", "staged")), ReportImage.ocr_status.is_(None)).count()
+    hb = sysconf.get("ocr_heartbeat") or {}
+    try:
+        hb_age = (now - datetime.fromisoformat(hb["at"])).total_seconds() if hb.get("at") else None
+    except (TypeError, ValueError):
+        hb_age = None
+    alive = hb_age is not None and hb_age < 180
+    status = "fail" if stuck or old or ((pending or never) and not alive) else ("warn" if pending > 200 else "ok")
+    detail = f"等待 {pending} 張、卡住 {stuck} 張、等超過 15 分鐘 {old} 張"
+    if never:
+        detail += f"、尚未排入 {never} 張（服務會自動排入）"
+    detail += "；服務心跳 " + (f"{int(hb_age)} 秒前" if hb_age is not None else "沒有（服務沒有在執行，或是舊版）")
+    _item(out, g, "截圖 OCR 佇列", status, detail,
+          "" if status == "ok" else f"sudo systemctl restart {naming.unit('ocr')}；sudo journalctl -u {naming.unit('ocr')} -n 50"
+                                    "（每張辨識完成都會記一行：結果、秒數、佇列剩幾張）")
+    failed = ReportImage.query.filter_by(ocr_status="error").count()
+    if failed:
+        _item(out, g, "截圖 OCR 失敗", "warn", f"{failed} 張辨識失敗", "在日報的截圖分頁按「全部重新辨識」")
+
+
+def _ai_items(out, g, prov, AIProvider, CheckReport):
+    s = prov.settings()
+    providers = AIProvider.query.count()
+    usable = len(prov.available_providers())
+    if not s["ai_enabled"]:
+        _item(out, g, "AI 建議", "ok", f"未啟用（已設定 {providers} 個服務）")
+    else:
+        ai_wait = CheckReport.query.filter_by(ai_status="pending").count()
+        _item(out, g, "AI 建議", "ok" if usable else "fail", f"可用服務 {usable}/{providers}、等待產生 {ai_wait} 份",
+              "" if usable else "系統設定 → AI 建議：新增或啟用 AI 服務，並按「測試連線」")
+    md_dir = s["check_md_dir"]
+    if md_dir:
+        writable = os.path.isdir(md_dir) and os.access(md_dir, os.W_OK)
+        _item(out, g, "檢查結果.md 匯出", "ok" if writable else "warn", md_dir,
+              "" if writable else f"系統設定 → AI 建議：改成可寫入的位置，或 sudo mkdir -p {md_dir} && sudo chown {naming.os_user()}:{naming.os_user()} {md_dir}")
+
+
+
 def pg_dump_version(major=None):
     """備份實際會用的 pg_dump 的主版本（例如 16；見 backup.pg_tool）；沒有安裝時為 None。"""
     from .backup import pg_tool, tool_major
@@ -139,7 +237,7 @@ def _storage_checks(out):
 def run(system=False):
     from . import ai_providers as prov
     from . import sysconf
-    from .models import AIProvider, CheckReport, Report, ReportImage, User
+    from .models import AIProvider, CheckReport, Report, User
 
     out = []
     cfg = current_app.config
@@ -198,6 +296,7 @@ def run(system=False):
         db.session.rollback()
         _item(out, g, "連線", "fail", str(e)[:200], "檢查 app.env 的 DATABASE_URL 與 PostgreSQL 服務（systemctl status postgresql）")
         return out
+    _profile_item(out, g)
 
     # ---------------------------------------------------------------- PDF
     g = "PDF 輸出"
@@ -224,7 +323,7 @@ def run(system=False):
             _item(out, g, "範本與檢查項目", "warn", f"無法比對：{str(e)[:160]}")
     else:
         _item(out, g, "CheckList 範本", "fail", "尚未上傳，無法產生 PDF",
-              "系統設定 → PDF 與上傳 → 上傳「CFXD SLA - SCADA Daily Inspection CheckList.xlsx」")
+              f"系統設定 → PDF 與上傳 → 上傳「{current_app.extensions['profile'].workbook.template_display_name}」")
     fonts = _fonts()
     missing = [f for f in ("Carlito", "Liberation Sans", "DejaVu Sans") if f not in fonts]
     font_dir = cfg.get("FONT_DIR")
@@ -280,42 +379,13 @@ def run(system=False):
     # ---------------------------------------------------------------- 背景工作
     g = "背景工作"
     now = datetime.now()
-    pending = ReportImage.query.filter_by(ocr_status="pending").count()
-    stuck = ReportImage.query.filter(ReportImage.ocr_status == "running",
-                                     ReportImage.ocr_started_at < now - timedelta(minutes=10)).count()
-    old = ReportImage.query.filter(ReportImage.ocr_status == "pending", ReportImage.created_at < now - timedelta(minutes=15)).count()
-    never = ReportImage.query.filter(ReportImage.kind.in_(("screenshot", "staged")), ReportImage.ocr_status.is_(None)).count()
-    hb = sysconf.get("ocr_heartbeat") or {}
-    try:
-        hb_age = (now - datetime.fromisoformat(hb["at"])).total_seconds() if hb.get("at") else None
-    except (TypeError, ValueError):
-        hb_age = None
-    alive = hb_age is not None and hb_age < 180
-    status = "fail" if stuck or old or ((pending or never) and not alive) else ("warn" if pending > 200 else "ok")
-    detail = f"等待 {pending} 張、卡住 {stuck} 張、等超過 15 分鐘 {old} 張"
-    if never:
-        detail += f"、尚未排入 {never} 張（服務會自動排入）"
-    detail += "；服務心跳 " + (f"{int(hb_age)} 秒前" if hb_age is not None else "沒有（服務沒有在執行，或是舊版）")
-    _item(out, g, "截圖 OCR 佇列", status, detail,
-          "" if status == "ok" else f"sudo systemctl restart {naming.unit('ocr')}；sudo journalctl -u {naming.unit('ocr')} -n 50"
-                                    "（每張辨識完成都會記一行：結果、秒數、佇列剩幾張）")
-    failed = ReportImage.query.filter_by(ocr_status="error").count()
-    if failed:
-        _item(out, g, "截圖 OCR 失敗", "warn", f"{failed} 張辨識失敗", "在日報的截圖分頁按「全部重新辨識」")
-    s = prov.settings()
-    providers = AIProvider.query.count()
-    usable = len(prov.available_providers())
-    if not s["ai_enabled"]:
-        _item(out, g, "AI 建議", "ok", f"未啟用（已設定 {providers} 個服務）")
+    from .ocr import enabled as ocr_enabled
+
+    if not ocr_enabled():
+        _item(out, g, "截圖 OCR 佇列", "ok", "文件格式設定檔不做截圖時間辨識（OCR 背景服務閒置）")
     else:
-        ai_wait = CheckReport.query.filter_by(ai_status="pending").count()
-        _item(out, g, "AI 建議", "ok" if usable else "fail", f"可用服務 {usable}/{providers}、等待產生 {ai_wait} 份",
-              "" if usable else "系統設定 → AI 建議：新增或啟用 AI 服務，並按「測試連線」")
-    md_dir = s["check_md_dir"]
-    if md_dir:
-        writable = os.path.isdir(md_dir) and os.access(md_dir, os.W_OK)
-        _item(out, g, "檢查結果.md 匯出", "ok" if writable else "warn", md_dir,
-              "" if writable else f"系統設定 → AI 建議：改成可寫入的位置，或 sudo mkdir -p {md_dir} && sudo chown {naming.os_user()}:{naming.os_user()} {md_dir}")
+        _ocr_items(out, g, now)
+    _ai_items(out, g, prov, AIProvider, CheckReport)
 
     # ---------------------------------------------------------------- 儲存空間（80% 事件、85% 注意、90% 告警、95% 危險）
     _storage_checks(out)

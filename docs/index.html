@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CFXD 日報系統</title>
-<meta name="description" content="CFXD SLA 每日維運日報系統：線上填寫、自動檢查、截圖日期辨識、AI 建議，輸出與原範本相同排版的 PDF。一行指令完成部署。">
+<title>Rally_DailyReportSys 日報系統</title>
+<meta name="description" content="Rally_DailyReportSys 每日維運日報系統：線上填寫、自動檢查、截圖日期辨識、AI 建議，輸出與客戶範本相同排版的 PDF。一台主機可放多個客戶專案，一行指令完成部署。">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <style>
   :root{
@@ -92,7 +92,7 @@
 <body class="lang-zh">
 <nav>
   <div class="wrap nav-in">
-    <a class="brand" href="#top"><span class="dot"></span>CFXD 日報系統</a>
+    <a class="brand" href="#top"><span class="dot"></span>Rally_DailyReportSys</a>
     <div class="nav-links">
       <a class="opt" href="#features"><span class="zh">特色</span><span class="en">Features</span></a>
       <a class="opt" href="#checks"><span class="zh">檢查</span><span class="en">Checks</span></a>
@@ -108,8 +108,8 @@
 <header class="hero" id="top">
   <div class="wrap">
     <h1><span class="zh">日報交給系統核對，<br>人只負責判斷</span><span class="en">Let the system check the daily report.<br>People only make the call.</span></h1>
-    <p class="lead zh">CFXD SLA 每日維運日報系統：線上填寫檢查表與告警，送審時自動比對前一份已核准日報、辨識截圖上的系統日期、計算告警持續天數，並由 AI 依檢查結果提出建議。核准後輸出與原 Word / Excel 範本完全相同排版的 PDF。</p>
-    <p class="lead en">The CFXD SLA daily operations report, online: fill in the checklist and alarms, and on submission the system compares with the last approved report, reads the system date on every screenshot, tracks how long each alarm has lasted, and lets AI suggest what to fix. Approved reports export to a PDF laid out exactly like the original Word / Excel templates.</p>
+    <p class="lead zh">每日維運日報系統：線上填寫檢查表與告警，送審時自動比對前一份已核准日報、辨識截圖上的系統日期、計算告警持續天數，並由 AI 依檢查結果提出建議。核准後輸出與客戶 Word / Excel 範本完全相同排版的 PDF。每個客戶專案是獨立的系統（自己的網址、資料庫、帳號與備份），日報格式由各專案的文件格式設定檔決定。</p>
+    <p class="lead en">Daily operations reports, online: fill in the checklist and alarms, and on submission the system compares with the last approved report, reads the system date on every screenshot, tracks how long each alarm has lasted, and lets AI suggest what to fix. Approved reports export to a PDF laid out exactly like the customer's Word / Excel templates. Each customer project is an isolated system (its own address, database, accounts and backups), and its document format comes from a per-project profile.</p>
     <ul class="badges">
       <li><span class="zh">自架、資料不離開公司</span><span class="en">Self-hosted, data stays in-house</span></li>
       <li><span class="zh">AD 帳號登入</span><span class="en">Active Directory login</span></li>
@@ -117,7 +117,7 @@
       <li><span class="zh">一行指令部署</span><span class="en">One-line install</span></li>
     </ul>
     <div class="cmdbox" data-copy><div class="cmd"><span class="c"># <span class="zh">全新主機，一行完成安裝（所有步驟自動進行）</span><span class="en">Fresh server, one line installs everything</span></span>
-curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash</div><button type="button">Copy</button></div>
+curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- --project cfxd install</div><button type="button">Copy</button></div>
     <div class="cta">
       <a class="btn btn-primary" href="#deploy"><span class="zh">部署說明</span><span class="en">Deployment guide</span></a>
       <a class="btn btn-ghost" href="#screens"><span class="zh">看畫面</span><span class="en">See the screens</span></a>
@@ -342,50 +342,51 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
     <h3><span class="zh">1. 安裝</span><span class="en">1. Install</span></h3>
     <div class="cmdbox" data-copy><div class="cmd"><span class="c"># <span class="zh">最小化系統先裝 curl</span><span class="en">minimal systems need curl first</span></span>
 sudo apt-get update &amp;&amp; sudo apt-get install -y curl
-curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash</div><button type="button">Copy</button></div>
+curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- --project cfxd install</div><button type="button">Copy</button></div>
     <p class="zh">也可以一次帶入 AD 與範本（都可以之後再補）：</p><p class="en">Or pass AD settings and the template up front (both can be added later):</p>
-    <div class="cmdbox" data-copy><div class="cmd">curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- install \
-  --hostname report.corp.local \
+    <div class="cmdbox" data-copy><div class="cmd">curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- --project cfxd install --profile cfxd \
   --ldap-url ldaps://dc01.corp.local:636 --ad-domain corp.local --base-dn DC=corp,DC=local \
-  --template "/tmp/CFXD SLA - SCADA Daily Inspection CheckList.xlsx"</div><button type="button">Copy</button></div>
+  --template /tmp/checklist.xlsx</div><button type="button">Copy</button></div>
     <div class="two" style="margin-top:18px">
       <div class="card"><b class="zh">腳本自動完成</b><b class="en">The script does</b>
         <ul class="check zh">
-          <li>檢查作業系統、記憶體、磁碟</li><li>安裝 Python、nginx、SQLite、字型與相依套件</li><li>時間同步優先使用 Google 時間伺服器（<code>--ntp</code> 可改）</li>
-          <li>建立系統帳號與虛擬環境、下載 OCR 模型</li><li>產生 .env 與隨機 SECRET_KEY</li>
+          <li>檢查作業系統、記憶體、磁碟</li><li>安裝 Python、nginx、PostgreSQL、字型與相依套件</li><li>時間同步優先使用 Google 時間伺服器（<code>--ntp</code> 可改）</li>
+          <li>建立系統帳號與虛擬環境、下載 OCR 模型</li><li>產生 app.env 與這個專案專用的隨機 SECRET_KEY</li>
           <li>建立本機緊急帳號；首次安裝時詢問帳號名稱與密碼（Enter 沿用隨機密碼）</li><li>自簽 HTTPS 憑證（可換公司憑證）、HTTP 轉 HTTPS</li>
           <li>網頁、OCR、AI、維護（備份 / 健康檢查）四個服務</li><li>啟動後自動執行健檢</li>
         </ul>
         <ul class="check en">
-          <li>Checks OS, memory and disk</li><li>Installs Python, nginx, SQLite, fonts and dependencies</li><li>Prefers Google time servers for NTP (change with <code>--ntp</code>)</li>
-          <li>Creates the service account and venv, downloads OCR models</li><li>Writes .env with a random SECRET_KEY</li>
+          <li>Checks OS, memory and disk</li><li>Installs Python, nginx, PostgreSQL, fonts and dependencies</li><li>Prefers Google time servers for NTP (change with <code>--ntp</code>)</li>
+          <li>Creates the service account and venv, downloads OCR models</li><li>Writes app.env with a per-project random SECRET_KEY</li>
           <li>Creates the break-glass admin; a first install asks for its name and password (Enter keeps a random one)</li><li>Self-signed HTTPS (or your CA certificate), HTTP → HTTPS</li>
           <li>Web, OCR, AI and maintenance (backup / health) services</li><li>Runs the doctor when done</li>
         </ul></div>
       <div class="card"><b class="zh">可以重跑</b><b class="en">Safe to re-run</b>
-        <p class="zh">中途失敗時修正問題後重跑同一行即可；已存在的 .env、資料庫、憑證與緊急帳號密碼都不會被覆蓋。</p>
-        <p class="en">If a step fails, fix it and run the same line again; an existing .env, database, certificate and admin password are never overwritten.</p>
+        <p class="zh">中途失敗時修正問題後重跑同一行即可；已存在的 app.env、資料庫、憑證與緊急帳號密碼都不會被覆蓋。</p>
+        <p class="en">If a step fails, fix it and run the same line again; an existing app.env, database, certificate and admin password are never overwritten.</p>
         <p class="note zh">安裝後用緊急帳號登入「系統設定」：AD 驗證、上傳 CheckList 範本、指派系統管理員、確認備份位置、換 HTTPS 憑證。</p>
         <p class="note en">Then sign in with the break-glass account and open Settings: AD, CheckList template, admin grants, backup target and HTTPS certificate.</p></div>
     </div>
 
     <h3 style="margin-top:28px"><span class="zh">2. 檢查部署結果</span><span class="en">2. Check the deployment</span></h3>
-    <div class="cmdbox" data-copy><div class="cmd">curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- doctor</div><button type="button">Copy</button></div>
+    <div class="cmdbox" data-copy><div class="cmd">curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- doctor --project cfxd</div><button type="button">Copy</button></div>
     <p class="zh">逐項檢查系統、程式版本、權限、設定、資料庫、PDF 範本與字型、背景工作、服務、HTTPS 與備份。沒過的項目下一行直接印出修正指令；有失敗時結束代碼為 1，可放進監控。</p>
     <p class="en">Checks the system, version, permissions, settings, database, PDF template and fonts, background jobs, services, HTTPS and backups. Every failing item prints the command that fixes it; exits 1 on failure so monitoring can use it.</p>
-    <div class="doctor"><span class="dim">CFXD 日報系統健檢  2026-11-03 16:17:10  report.corp.local</span>
+    <div class="doctor"><span class="dim">Rally_DailyReportSys 健檢：專案 cfxd  2026-11-03 16:17:10  report.corp.local</span>
 
 資料庫
-  <span class="ok">✔</span> 完整性           ok（/opt/dailyreport/instance/dailyreport.db，0.3 MB）
-  <span class="ok">✔</span> WAL 模式         wal
+  <span class="ok">✔</span> 資料庫           rallydrs_cfxd（C 定序）
+  <span class="ok">✔</span> 連線權限         只有 rallydrs_cfxd 能連線（PUBLIC 已撤銷）
+文件格式設定檔
+  <span class="ok">✔</span> 文件格式設定檔   cfxd 1.0.0（…），內建；資料庫綁定相符
   <span class="wa">!</span> 系統管理員       本機緊急帳號 1 個、指派 0 個
       <span class="dim">→ AD 帳號登入一次後，在「系統設定 → 帳號管理」指派檔案管理員或二線管理員為系統管理員</span>
 服務
-  <span class="ok">✔</span> dailyreport      執行中
-  <span class="fa">✘</span> dailyreport-ocr  inactive
-      <span class="dim">→ sudo systemctl restart dailyreport-ocr；sudo journalctl -u dailyreport-ocr -n 50</span>
+  <span class="ok">✔</span> rallydrs-web@cfxd 執行中
+  <span class="fa">✘</span> rallydrs-ocr@cfxd inactive
+      <span class="dim">→ sudo systemctl restart rallydrs-ocr@cfxd；sudo journalctl -u rallydrs-ocr@cfxd -n 50</span>
 網路
-  <span class="ok">✔</span> 登入頁           https://report.corp.local/login（HTTP 200）
+  <span class="ok">✔</span> 登入頁           https://cfxd.drs.example.internal/login（HTTP 200）
   <span class="ok">✔</span> 憑證             自簽，剩 824 天到期
 
 結果：<span class="ok">正常 31</span>、<span class="wa">注意 3</span>、<span class="fa">失敗 1</span></div>
@@ -418,21 +419,23 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
     <div class="tablewrap">
     <table class="t zh">
       <tr><th>指令</th><th>做什麼</th></tr>
-      <tr><td>… | sudo bash -s -- upgrade</td><td>先備份，再更新程式、相依套件、重啟服務，最後 doctor 驗證</td></tr>
-      <tr><td>… | sudo bash -s -- doctor</td><td>以 root 做完整的部署檢查</td></tr>
-      <tr><td>dailyreport.sh restore &lt;資料夾&gt;</td><td>網頁無法開啟時，停止服務後從備份還原</td></tr>
-      <tr><td>dailyreport.sh restart / status</td><td>重新啟動 / 查看服務狀態</td></tr>
+      <tr><td>sudo rallydrs --project &lt;專案&gt; pdf-verify</td><td>升級前用新舊兩版程式重新產生已結案日報的正式 PDF 並比對（只讀）</td></tr>
+      <tr><td>sudo rallydrs --project &lt;專案&gt; upgrade</td><td>先備份，再更新程式、相依套件、資料庫結構、重啟服務，最後 doctor 驗證</td></tr>
+      <tr><td>sudo rallydrs doctor</td><td>以 root 檢查主機與所有專案</td></tr>
+      <tr><td>sudo rallydrs --project &lt;專案&gt; restore &lt;資料夾&gt;</td><td>網頁無法開啟時，停止服務後從備份還原</td></tr>
+      <tr><td>sudo rallydrs --project &lt;專案&gt; restart / status</td><td>重新啟動 / 查看服務狀態</td></tr>
     </table>
     <table class="t en">
       <tr><th>Command</th><th>What it does</th></tr>
-      <tr><td>… | sudo bash -s -- upgrade</td><td>Backs up, updates code and dependencies, restarts, then verifies with the doctor</td></tr>
-      <tr><td>… | sudo bash -s -- doctor</td><td>Full deployment check as root</td></tr>
-      <tr><td>dailyreport.sh restore &lt;dir&gt;</td><td>Restore with services stopped, when the web UI is down</td></tr>
-      <tr><td>dailyreport.sh restart / status</td><td>Restart / show service status</td></tr>
+      <tr><td>sudo rallydrs --project &lt;p&gt; pdf-verify</td><td>Before upgrading: re-render closed reports with the old and new code and compare the official PDFs (read-only)</td></tr>
+      <tr><td>sudo rallydrs --project &lt;p&gt; upgrade</td><td>Backs up, updates code, dependencies and schema, restarts, then verifies with the doctor</td></tr>
+      <tr><td>sudo rallydrs doctor</td><td>Full check of the host and every project as root</td></tr>
+      <tr><td>sudo rallydrs --project &lt;p&gt; restore &lt;dir&gt;</td><td>Restore with services stopped, when the web UI is down</td></tr>
+      <tr><td>sudo rallydrs --project &lt;p&gt; restart / status</td><td>Restart / show service status</td></tr>
     </table>
     </div>
-    <p class="note zh">dailyreport.sh 位於 /opt/dailyreport/scripts/，以 sudo bash 執行。</p>
-    <p class="note en">dailyreport.sh lives in /opt/dailyreport/scripts/; run it with sudo bash.</p>
+    <p class="note zh">rallydrs 安裝在 /usr/local/sbin/；完整說明見 GitHub 上的 docs/deploy.md 與 docs/profiles.md。</p>
+    <p class="note en">rallydrs is installed in /usr/local/sbin/; see docs/deploy.md and docs/profiles.md on GitHub.</p>
   </div>
 </section>
 
@@ -457,7 +460,7 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
 </section>
 
 <footer>
-  <div class="wrap">CFXD 日報系統 · <a href="https://github.com/nox913106/CFXD_DailyReportDocSys">GitHub</a> ·
+  <div class="wrap">Rally_DailyReportSys · <a href="https://github.com/nox913106/CFXD_DailyReportDocSys">GitHub</a> ·
     <span class="zh">以 DDoc_compare 的檢查規則為基礎</span><span class="en">built on the DDoc_compare rule set</span></div>
 </footer>
 

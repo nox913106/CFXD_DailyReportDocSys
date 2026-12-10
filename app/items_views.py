@@ -12,7 +12,7 @@ from flask import Blueprint, Response, abort, flash, redirect, render_template, 
 from flask_login import current_user, login_required
 
 from . import db
-from .helpers import SHEETS
+from .helpers import sheet_titles
 from .models import REVIEWER_ROLES, AuditLog, ChecklistItem, ChecklistResult, Report
 
 bp = Blueprint("items", __name__, url_prefix="/checklist-items")
@@ -43,37 +43,43 @@ def _guard():
 
 
 def _sheet_or_404(sheet):
-    if sheet not in SHEETS:
+    from .profile import current
+
+    try:
+        return current().sheet(sheet)
+    except KeyError:
         abort(404)
-    return sheet
 
 
 @bp.route("/")
 def index():
-    return redirect(url_for("items.sheet", sheet="vm"))
+    from .profile import current
+
+    return redirect(url_for("items.sheet", sheet=current().sheets[0].key))
 
 
 @bp.route("/<sheet>", methods=["GET"])
 def sheet(sheet):
     from .checklist_template import diff_rows, template_status
 
-    _sheet_or_404(sheet)
+    spec = _sheet_or_404(sheet)
     items = ChecklistItem.query.filter_by(sheet=sheet, active=True).order_by(ChecklistItem.order, ChecklistItem.id).all()
     deleted = ChecklistItem.query.filter_by(sheet=sheet, active=False).order_by(ChecklistItem.item_no).all()
     st = template_status()
     diffs = diff_rows(st)
-    counts = {s: ChecklistItem.query.filter_by(sheet=s, active=True).count() for s in SHEETS}
+    sheets = sheet_titles()
+    counts = {s: ChecklistItem.query.filter_by(sheet=s, active=True).count() for s in sheets}
     open_reports = Report.query.filter(Report.status.in_(EDITABLE_STATUSES)).count()
-    return render_template("checklist_items.html", sheet=sheet, sheets=SHEETS, items=items, deleted=deleted,
-                           fields=FIELDS, show_location=sheet == "physical", status=st, diffs=diffs,
+    return render_template("checklist_items.html", sheet=sheet, sheets=sheets, items=items, deleted=deleted,
+                           fields=FIELDS, show_location=spec.show_location, status=st, diffs=diffs,
                            sheet_diffs=[d for d in diffs if d[0] == _sheet_name(sheet)], counts=counts,
                            open_reports=open_reports)
 
 
 def _sheet_name(sheet):
-    from .checklist_template import CHECK_COLS
+    from .profile import current
 
-    return CHECK_COLS[sheet][0]
+    return current().sheet(sheet).workbook_sheet
 
 
 @bp.route("/<sheet>", methods=["POST"])

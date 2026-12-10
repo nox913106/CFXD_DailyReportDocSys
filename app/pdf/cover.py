@@ -1,8 +1,11 @@
-"""Daily Inspection Coverpage（原 Word 範本）的重現。
+"""日報封面（原 Word 範本）的重現。
 
 所有座標取自原始 Word 輸出的 PDF（A4，單位 pt，自頁面頂端起算的 top）。
 Calibri 基線 = top + 0.75 × 字級。
 記錄筆數變多時表格會自動換頁，目錄頁碼與「Page x of N」跟著更新。
+
+文字（標題、表頭、欄位名稱與每列高度）來自文件格式設定檔（profile.cover、profile.records）；
+版面座標仍寫在這裡。
 """
 
 from dataclasses import dataclass, field
@@ -18,6 +21,13 @@ LINE_W = 0.48
 ROW_H = 15.12
 TEXT_DY = 2.64  # 列上框線到文字 top
 CELL_PAD = 5.4
+TITLE_TOPS = (223.5, 274.8)  # 封面標題各行的 top（多於兩行時再往下 51.3）
+COUNT_TOPS = (132.86, 147.5, 162.14)  # New / Known / False Alarm 各行的 top（多於三行時再往下 14.64）
+
+
+def _nth(tops, i, pitch):
+    """第 i 行的 top：先用量測值，超出時依最後一行加上固定間距。"""
+    return tops[i] if i < len(tops) else tops[-1] + pitch * (i - len(tops) + 1)
 
 
 def F(bold=False):
@@ -97,14 +107,46 @@ class Page:
     kind: str = "body"  # cover / body
 
 
-class CoverDoc:
-    """data 欄位見 build_cover_data()。"""
+def format_fields(data, profile):
+    """封面文字範本可用的欄位（fmt.TEXT_FIELDS）：cover_data() 的值加上設定檔的專案名稱等。"""
+    ident = profile.identity
+    return {
+        "doc_no": data["doc_no"],
+        "contractor_doc_no": data["contractor_doc_no"],
+        "issue_purpose": data["issue_purpose"],
+        "revision": data["revision"],
+        "date_dot": data["date_dot"],
+        "author": data["author"],
+        "approver": data["approver"],
+        "month_label": data["month_label"],
+        "month_label_upper": data["month_label"].upper(),
+        "project_title": ident.project_title,
+        "document_title": ident.document_title,
+        "contractor": ident.contractor,
+        "alarm_new": data["alarm_new"],
+        "alarm_known": data["alarm_known"],
+        "alarm_false": data["alarm_false"],
+    }
 
-    def __init__(self, data, logo_path):
+
+class CoverDoc:
+    """data 欄位見 report_pdf.cover_data()。profile 為 None 時用目前程式的設定檔。"""
+
+    def __init__(self, data, logo_path, profile=None):
+        if profile is None:
+            from ..profile import current
+
+            profile = current()
         self.d = data
         self.logo = logo_path
+        self.P = profile
+        self.C = profile.cover
+        self.f = format_fields(data, profile)
         self.pages = []
         self.toc = {}  # key -> page number
+
+    def fmt(self, template):
+        return self.P.fmt(template, **self.f)
 
     # ------------------------------------------------------------ 共用
     def _header_footer(self, cv, n, total, first):
@@ -113,8 +155,8 @@ class CoverDoc:
             cv.drawImage(self.logo, 384.75, PAGE_H - 25.65 - 45.05, 149.32, 45.05, mask="auto")
             return
         cv.drawImage(self.logo, 383.25, PAGE_H - 24.85 - 45.05, 149.32, 45.05, mask="auto")
-        text(cv, "CFXD SLA Project", 54.0, 37.53, 9.96, color=GRAY_TEXT)
-        text(cv, "Daily Work Report" + d["doc_no"], 54.0, 49.77, 9.96, color=GRAY_TEXT)
+        text(cv, self.fmt(self.C.header_line1), 54.0, 37.53, 9.96, color=GRAY_TEXT)
+        text(cv, self.fmt(self.C.header_line2), 54.0, 49.77, 9.96, color=GRAY_TEXT)
         top = 782.02
         text(cv, d["doc_no"], 59.42, top)
         text(cv, f"Rev. {d['revision']}", 247.01, top)
@@ -150,22 +192,13 @@ class CoverDoc:
         self._true_alarm()
 
     def _cover(self):
-        d = self.d
         p = self.new_page("cover")
+        titles = [self.fmt(t) for t in self.C.title_lines]
+        rows = [(r.label, self.fmt(r.value)) for r in self.C.identity_rows]
 
         def op(cv, n, total):
-            ctext(cv, "CFXD SLA Project", PAGE_W / 2, 223.5, 27.96)
-            ctext(cv, "Daily Work Report", PAGE_W / 2, 274.8, 27.96)
-            rows = [
-                ("Document No.", d["doc_no"]),
-                ("Contractor", "Rally Technology Co., Ltd."),
-                ("Contractor Doc No.", d["contractor_doc_no"]),
-                ("Issue Purpose", d["issue_purpose"]),
-                ("Revision", f"Rev. {d['revision']}"),
-                ("Date", d["date_dot"]),
-                ("Author", d["author"]),
-                ("Approval", d["approver"]),
-            ]
+            for i, title in enumerate(titles):
+                ctext(cv, title, PAGE_W / 2, _nth(TITLE_TOPS, i, 51.3), 27.96)
             y = 397.49
             for label, value in rows:
                 text(cv, label, 79.94, y + 3.84)
@@ -194,18 +227,12 @@ class CoverDoc:
 
     def _contents(self):
         p = self.new_page()
-        entries = [
-            (None, "LIST OF TABLES", "lot"),
-            (None, "REVISION CONTROL", "rev"),
-            ("1", f"REPORTS CONTROL ({self.d['month_label'].upper()})", "s1"),
-            ("2", "INSPECTION RECORD", "s2"),
-            ("3", "ON-SITE RECORD/SYSTEM UPDATE RECORD", "s3"),
-            ("4", "DAILY ALARM INSPECTION (TRUE ALARM)", "s4"),
-        ]
+        entries = [(e.prefix, self.fmt(e.title), e.key) for e in self.C.contents]
         tops = [107.57, 130.61, 153.77, 176.81, 199.85, 223.01]
+        heading = self.C.contents_title
 
         def op(cv, n, total):
-            text(cv, "Contents", 54.0, 77.93, 15.96, True)
+            text(cv, heading, 54.0, 77.93, 15.96, True)
             for (prefix, title, key), top in zip(entries, tops):
                 self._toc_line(cv, top, prefix, title, key, 14.04, True, 494.86, 504.14)
 
@@ -214,15 +241,11 @@ class CoverDoc:
     def _list_of_tables(self):
         p = self.toc_page_lot = self.new_page()
         self.toc["lot"] = len(self.pages)
-        items = [
-            (f"Table 1 Reports Control ({self.d['month_label']})", "t1"),
-            ("Table 2 Shift Record and Issue Record", "t2"),
-            ("Table 3 On-site Record and System Update Record", "t3"),
-            ("Table 4 Daily Alarm Inspection (True Alarm)", "t4"),
-        ]
+        items = [(self.fmt(t), f"t{i}") for i, t in enumerate(self.C.tables, 1)]
+        heading = self.C.tables_title
 
         def op(cv, n, total):
-            text(cv, "List of Tables", 54.0, 94.49, 15.96, True)
+            text(cv, heading, 54.0, 94.49, 15.96, True)
             for i, (title, key) in enumerate(items):
                 self._toc_line(cv, 119.06 + 14.68 * i, None, title, key, 12, False, 498.12, 505.14)
 
@@ -234,10 +257,10 @@ class CoverDoc:
         d = self.d
         xs = [54.24, 107.18, 194.21, 236.09, 383.83, 462.1, 541.18]
         rows = d["revisions"]
+        heading, heads, bullet = self.C.revision_title, self.C.revision_heads, self.C.revision_bullet
 
         def op(cv, n, total):
-            text(cv, "Revision Control", 54.0, 94.49, 15.96, True)
-            heads = ["Revision", "Date", "Status", "Changes", "Author", "Approval"]
+            text(cv, heading, 54.0, 94.49, 15.96, True)
             y = 138.14
             for i, h in enumerate(heads):
                 ctext(cv, h, (xs[i] + xs[i + 1]) / 2, y + 2.64, bold=True)
@@ -247,7 +270,7 @@ class CoverDoc:
                 for i, v in enumerate(vals):
                     if v is not None:
                         ctext(cv, v, (xs[i] + xs[i + 1]) / 2, y + 2.96)
-                text(cv, "•", 242.2, y + 2.1, 12)
+                text(cv, bullet, 242.2, y + 2.1, 12)
                 text(cv, r["changes"], 255.65, y + 2.96)
             bottom = 138.14 + 16.32 * (len(rows) + 1)
             for i in range(len(rows) + 2):
@@ -268,12 +291,14 @@ class CoverDoc:
                 15.12, 15.12, 15.12, 15.24, 15.14, 15.12, 15.12, 15.24, 15.12, 15.12, 15.12, 15.12, 15.24, 15.12,
                 15.12, 15.24]
         pitches = [base[i] if i < len(base) else 15.15 for i in range(n_rows)]
+        heading, heads = self.fmt(self.C.headings[0]), self.C.reports_control_heads
+        caption = self.fmt(self.C.tables[0])
 
         def op(cv, n, total):
-            self._heading_draw(cv, 1, f"Reports Control ({d['month_label']})", 98.48)
+            self._heading_draw(cv, 1, heading, 98.48)
             top = 128.06
             shade(cv, xs[0] + 0.24, top + 0.24, xs[-1] - 0.24, top + 29.16 - 0.24)
-            for i, h in enumerate(["No.", "Date", "Author", "Report ID"]):
+            for i, h in enumerate(heads):
                 ctext(cv, h, (xs[i] + xs[i + 1]) / 2, 137.78)
             y = top + 29.16
             lines = [top, y]
@@ -288,7 +313,7 @@ class CoverDoc:
                 hline(cv, ly, xs[0] + 0.24 - 0.24, xs[-1] + 0.24 - 0.24)
             for x in xs:
                 vline(cv, x, top, y)
-            ctext(cv, f"Table 1 Reports Control ({d['month_label']})", PAGE_W / 2, y + 2.91)
+            ctext(cv, caption, PAGE_W / 2, y + 2.91)
 
         p.ops.append(op)
 
@@ -350,7 +375,7 @@ class CoverDoc:
                         text(cv, row[1], x0 + label_pad, (y0 + y1) / 2 - 4.91)
                         imgs = row[2]
                         if not imgs:
-                            text(cv, "N/A", split + CELL_PAD, y0 + TEXT_DY)
+                            text(cv, self.C.na_text, split + CELL_PAD, y0 + TEXT_DY)
                         else:
                             _draw_images(cv, imgs, split + CELL_PAD, y0 + 3, x1 - split - 2 * CELL_PAD, y1 - y0 - 6)
                     hline(cv, y0, x0 + 0.24 - 0.24, x1)
@@ -366,69 +391,72 @@ class CoverDoc:
             pg.ops.append(op)
         return last_page
 
-    def _inspection_record(self):
-        d = self.d
+    def _narrative_page(self, key, num, top, summary):
+        """章節標題（與報告說明文字）的頁面；回傳 (頁面, 表格開始的 top)。
+        report.narrative = false 時不畫說明文字，表格從 cover.layout.record_table_top_without_narrative 開始。"""
         p = self.new_page()
-        self.toc["s2"] = len(self.pages)
+        self.toc[key] = len(self.pages)
+        heading = self.fmt(self.C.headings[num - 1])
+        narrative = self.P.report.narrative
 
         def op(cv, n, total):
-            self._heading_draw(cv, 2, "Inspection Record", 99.32)
-            for i, s in enumerate(wrap(d["inspection_summary"], 487.18)):
-                text(cv, s, 54.0, 131.06 + 14.64 * i)
+            self._heading_draw(cv, num, heading, top)
+            if narrative:
+                for i, s in enumerate(wrap(summary, 487.18)):
+                    text(cv, s, 54.0, 131.06 + 14.64 * i)
 
         p.ops.append(op)
-        extra = 14.64 * (len(wrap(d["inspection_summary"], 487.18)) - 1)
-        rows = [
-            ("section", "Shift Record", 15.12),
-            ("row", "First Line Duty officer", d["first_line_officer"], 15.12),
-            ("row", "Second Line Backup Support", d["second_line_support"], 15.12),
-            ("row", "Document Approved", d["approver"], 15.24),
-            ("row", "Document Prepared", d["author"], 15.12),
-        ]
-        issue_h = [15.15, 15.24, 15.12, 15.12, 15.12, 15.24, 15.84, 15.12, 15.12, 15.24]
-        issues = d["issues"] or [None]
-        for issue in issues:
-            rows.append(("section", "Issue Record ", 15.12))
-            for (key, label), h in zip(ISSUE_FIELDS, issue_h):
-                rows.append(("row", label, (issue or {}).get(key) or "N/A", h))
-        self._flow_table(p, 158.18 + extra, 67.46, 216.05, 527.98, rows,
-                         "Table 2 Shift Record and Issue Record", "t2")
+        if not narrative:
+            return p, self.C.layout.record_table_top_without_narrative
+        extra = 14.64 * (len(wrap(summary, 487.18)) - 1)
+        return p, 158.18 + extra
+
+    def _record_rows(self, block, records, photo=None):
+        """一個紀錄區塊（每筆一個區段標題 + 各欄位）的表格列；沒有紀錄時畫一筆全部 N/A。
+        photo(i)：第 i 筆的照片清單（kind = "photo" 的欄位）。"""
+        na = self.C.na_text
+        rows = []
+        for i, rec in enumerate(records or [None]):
+            rows.append(("section", block.section_title, block.section_height))
+            for f in block.fields:
+                if f.kind == "photo":
+                    imgs = photo(i) if photo else []
+                    if imgs:
+                        rows.append(("image", f.label, imgs, f.image_height))
+                    else:
+                        rows.append(("row", f.label, na, f.height))
+                    continue
+                rows.append(("row", f.label, (rec or {}).get(f.key) or na, f.height))
+        return rows
+
+    def _inspection_record(self):
+        d = self.d
+        p, start = self._narrative_page("s2", 2, 99.32, d["inspection_summary"])
+        shift = self.P.records.shift
+        rows = [("section", shift.section_title, shift.section_height)]
+        rows += [("row", r.label, d[r.value], r.height) for r in shift.rows]
+        rows += self._record_rows(self.P.records.issue, d["issues"])
+        self._flow_table(p, start, 67.46, 216.05, 527.98, rows, self.fmt(self.C.tables[1]), "t2")
 
     def _onsite_record(self):
         d = self.d
-        p = self.new_page()
-        self.toc["s3"] = len(self.pages)
-
-        def op(cv, n, total):
-            self._heading_draw(cv, 3, "On-site Record/System Update Record", 99.32)
-            for i, s in enumerate(wrap(d["onsite_summary"], 487.18)):
-                text(cv, s, 54.0, 131.06 + 14.64 * i)
-
-        p.ops.append(op)
-        extra = 14.64 * (len(wrap(d["onsite_summary"], 487.18)) - 1)
-        rows = []
-        onsite_h = [15.12, 15.12, 15.24, 15.12, 15.12, 15.15, 15.24, 15.12]
-        for i, rec in enumerate(d["onsite"] or [None]):
-            rows.append(("section", "On-site Record", 15.12))
-            for (key, label), h in zip(ONSITE_FIELDS, onsite_h):
-                if key == "photo":
-                    imgs = d["onsite_images"] if i == 0 else []
-                    if imgs:
-                        rows.append(("image", label, imgs, 260))
-                    else:
-                        rows.append(("row", label, "N/A", h))
-                    continue
-                rows.append(("row", label, (rec or {}).get(key) or "N/A", h))
-        sys_h = [15.12, 15.12, 15.24, 15.12, 15.12, 15.12, 15.24]
-        for rec in d["system_updates"] or [None]:
-            rows.append(("section", "System Update Record", sys_h[0]))
-            for (key, label), h in zip(SYSUPDATE_FIELDS, sys_h[1:]):
-                rows.append(("row", label, (rec or {}).get(key) or "N/A", h))
-        self._flow_table(p, 158.18 + extra, 70.94, 184.1, 524.38, rows,
-                         "Table 3 On-site Record and System Update Record", "t3")
+        p, start = self._narrative_page("s3", 3, 99.32, d["onsite_summary"])
+        # 照片只放在第一筆現場作業；沒有照片時是一列 N/A
+        rows = self._record_rows(self.P.records.onsite, d["onsite"],
+                                 photo=lambda i: d["onsite_images"] if i == 0 else [])
+        rows += self._record_rows(self.P.records.system_update, d["system_updates"])
+        self._flow_table(p, start, 70.94, 184.1, 524.38, rows, self.fmt(self.C.tables[2]), "t3")
 
     def _true_alarm(self):
         d = self.d
+        block = self.P.records.true_alarm
+        na = self.C.na_text
+        heading = self.fmt(self.C.headings[3])
+        count_lines = [self.fmt(s) for s in self.C.alarm_count_lines]
+        if self.P.report.alarm_counts:
+            first_top = 174.62
+        else:  # 沒有 New / Known / False 計數：表格從 cover.layout 指定的位置開始
+            first_top = self.C.layout.true_alarm_table_top_without_counts
         records = d["true_alarms"] or [None]
         first = True
         for idx, rec in enumerate(records):
@@ -438,25 +466,22 @@ class CoverDoc:
 
             def op(cv, n, total, first=first):
                 if first:
-                    self._heading_draw(cv, 4, "Daily Alarm Inspection (True Alarm)", 101.12)
-                    text(cv, f"New Alarm: {d['alarm_new']}", 54.0, 132.86)
-                    text(cv, f"Known Alarm: {d['alarm_known']}", 54.0, 147.5)
-                    text(cv, f"False Alarm: {d['alarm_false']}", 54.0, 162.14)
+                    self._heading_draw(cv, 4, heading, 101.12)
+                    for i, s in enumerate(count_lines):
+                        text(cv, s, 54.0, _nth(COUNT_TOPS, i, 14.64))
 
             p.ops.append(op)
             r = rec or {}
+            # 截圖列一定畫（只有第一筆放圖，其餘 N/A）
             imgs = d["alarm_images"] if idx == 0 else []
-            rows = [("section", "True Alarm Record", 15.12),
-                    ("row", "Alarm Item", r.get("alarm_item") or "N/A", 15.24),
-                    ("row", "Alarm Start Time", r.get("start_time") or "N/A", 17.28),
-                    ("row", "Alarm End Time", r.get("end_time") or "N/A", 17.28),
-                    ("row", "Issue Checked By", r.get("checked_by") or "N/A", 16.92),
-                    ("row", "Recorded By", r.get("recorded_by") or "N/A", 17.31),
-                    ("row", "Status", r.get("status") or "N/A", 15.24),
-                    ("image", "Screenshot", imgs, 395.29),
-                    ("row", "Follow Up", r.get("follow_up") or "N/A", 14.92)]
-            caption = "Table 4 Daily Alarm Inspection (True Alarm)" if idx == len(records) - 1 else ""
-            self._flow_table(p, 174.62 if first else 76.1, 54.24, 153.26, 541.18, rows, caption, "t4")
+            rows = [("section", block.section_title, block.section_height)]
+            for f in block.fields:
+                if f.kind == "photo":
+                    rows.append(("image", f.label, imgs, f.image_height))
+                else:
+                    rows.append(("row", f.label, r.get(f.key) or na, f.height))
+            caption = self.fmt(self.C.tables[3]) if idx == len(records) - 1 else ""
+            self._flow_table(p, first_top if first else 76.1, 54.24, 153.26, 541.18, rows, caption, "t4")
             first = False
 
     # ------------------------------------------------------------ 輸出
@@ -464,15 +489,14 @@ class CoverDoc:
         self.layout()
         self.layout()  # 第二次：目錄頁碼已知
         total = len(self.pages)
-        names = [("Contents", 2), ("List of Tables", self.toc.get("lot")), ("Revision Control", self.toc.get("rev")),
-                 (f"1 Reports Control ({self.d['month_label']})", self.toc.get("s1")),
-                 ("2 Inspection Record", self.toc.get("s2")),
-                 ("3 On-site Record / System Update Record", self.toc.get("s3")),
-                 ("4 Daily Alarm Inspection (True Alarm)", self.toc.get("s4"))]
+        # PDF 書籤：目錄、表目錄、修訂紀錄與第 1–4 章（順序與 cover.outline 相同）
+        pages = [2] + [self.toc.get(k) for k in ("lot", "rev", "s1", "s2", "s3", "s4")]
+        names = list(zip((self.fmt(t) for t in self.C.outline), pages, strict=True))
+        root = self.fmt(self.C.outline_root)
         for i, p in enumerate(self.pages, 1):
             cv.bookmarkPage(f"cov{i}")
             if i == 1:
-                cv.addOutlineEntry("Daily Work Report", "cov1", level=0)
+                cv.addOutlineEntry(root, "cov1", level=0)
             for title, page in names:
                 if page == i:
                     cv.addOutlineEntry(title, f"cov{i}", level=1)
@@ -502,34 +526,3 @@ def _draw_images(cv, paths, x, top, w, h):
         cv.drawImage(img, x, PAGE_H - y - dh, dw, dh)
         y += dh + 4
 
-
-ISSUE_FIELDS = [
-    ("received_by", "Received By"),
-    ("received_from", "Received From"),
-    ("received_time", "Received Time"),
-    ("report_by", "Report By"),
-    ("reporter_phone", "Reporter Phone No."),
-    ("issue_type", "Issue Type"),
-    ("description", "Issue Description"),
-    ("status", "Status"),
-    ("further_action", "Further Action"),
-    ("jira", "Issue on Jira"),
-]
-ONSITE_FIELDS = [
-    ("personnel", "On-site Personnel"),
-    ("recorded_by", "Recorded By"),
-    ("time", "Time"),
-    ("title", "Work Title"),
-    ("status", "Work Status"),
-    ("photo", "Work Photo"),
-    ("further_action", "Further Action"),
-    ("jira", "Work on Jira"),
-]
-SYSUPDATE_FIELDS = [
-    ("system_name", "System Name"),
-    ("update_personnel", "Update Personnel"),
-    ("backup_support", "Backup Support"),
-    ("time_period", "Time Period"),
-    ("risk_info", "Risk Information"),
-    ("logbook_updated", "Log Book Updated"),
-]

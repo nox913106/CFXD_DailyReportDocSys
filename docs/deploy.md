@@ -8,6 +8,7 @@ v5.0.0 起，一台主機可以放多個專案（例如 `cfxd`、`te`）。每�
 | 系統帳號 | `rallydrs_<p>`（服務以這個帳號執行，讀不到其他專案的檔案） |
 | 程式 | `/opt/rallydrs/<p>`（root 擁有，含自己的 `.venv`） |
 | 設定 | `/etc/rallydrs/<p>/app.env`（640 root:rallydrs_<p>，含 SECRET_KEY）、`install.conf`（600，連接埠、記憶體上限等） |
+| 文件格式設定檔 | 內建（`app/profile/builtin/<代號>/`，例如 `cfxd`）或客戶自有的 `/etc/rallydrs/<p>/profile/`（root:rallydrs_<p>，0750 / 0640，會一起備份），見 [profiles.md](profiles.md) |
 | 資料 | `/var/lib/rallydrs/<p>/instance`（700） |
 | 備份 | `/var/backups/rallydrs/<p>`（700；備份內記錄專案代號與系統實例，不會還原到別的專案） |
 | 資料庫 | PostgreSQL 資料庫與角色 `rallydrs_<p>`（peer 驗證，`REVOKE CONNECT … FROM PUBLIC`，C 定序） |
@@ -32,8 +33,13 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
 同一台主機再加一個專案（連接埠從 8101 起自動分配，不重複）：
 
 ```bash
-sudo rallydrs --project te install --name "TotalEnergies"
+sudo rallydrs --project te install --name "TotalEnergies" --profile te --profile-dir /root/te-profile
 ```
+
+`--profile` 指定文件格式設定檔：省略時用與專案同名的內建設定檔（`cfxd` 專案就是 `cfxd`），沒有同名的內建設定檔時停止並說明。
+客戶自有（不公開）的設定檔加 `--profile-dir <目錄>`：只複製其中的 `.toml` 與 `.json` 到 `/etc/rallydrs/<p>/profile/`，
+以服務帳號檢查通過後才停止服務、換檔；有錯誤時停止，不做任何變更。設定檔寫在 `install.conf`（`PROFILE`、`PROFILE_DIR`）
+與 `app.env`（`DR_PROFILE`、`DR_PROFILE_DIR`），之後的 `install`、`upgrade` 沿用。
 
 DNS：`drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向這台主機。安裝新專案前會先查 `<p>.drs.rallytech.com.tw`
 （`getent ahosts`，還沒做任何變更前）：完全查不到就停止，避免裝好後使用者連不到；查到的位址都不是這台主機的
@@ -56,6 +62,8 @@ sudo rallydrs doctor                            # 主機與所有專案的健康
 sudo rallydrs --project <p> upgrade             # 備份 → 更新程式 → 套件 → flask db upgrade + flask seed → 重啟 → 健檢
 sudo rallydrs --project <p> backup | restore <備份> | restart | status | template <xlsx>
 sudo rallydrs --project <p> flask <指令…>         # 以專案帳號執行 flask（例如 create-admin）
+sudo rallydrs --project <p> profile show         # 文件格式設定檔（代號、版本、sha256、資料庫綁定）
+sudo rallydrs --project <p> pdf-verify           # 升級前比對新舊程式產生的正式 PDF（見下方「升級前的 PDF 比對」）
 sudo rallydrs host-setup                        # 重新套用主機層設定（套件、PostgreSQL、nginx 入口頁、時間同步）
 ```
 
@@ -64,6 +72,86 @@ sudo rallydrs host-setup                        # 重新套用主機層設定（
   只會動到這個專案的程式、資料庫結構、服務與 nginx 檔；主機層的變更只在 `host-setup` 執行（主機層鎖）。
 - 記憶體 / CPU 上限：`/etc/rallydrs/<p>/install.conf` 的 `MEM_WEB`（預設 1G）、`MEM_OCR`（1536M）、`MEM_AI`（512M）、
   `MEM_MAINT`（2G）與 `CPU_*`（預設不限制），修改後重跑 `rallydrs --project <p> install`。
+
+## 文件格式設定檔
+
+格式與鍵值見 [profiles.md](profiles.md)。主機指令：
+
+```bash
+sudo rallydrs --project <p> profile show                       # 目前的設定檔與資料庫綁定（JSON）
+sudo rallydrs --project <p> profile check <目錄>                # 只檢查，不變更任何東西（專案尚未安裝也可以）
+sudo rallydrs --project <p> profile install <目錄>              # 更新客戶自有的設定檔（同一個代號）：檢查 → 停止服務 → 換檔 → 重新啟動
+sudo rallydrs --project <p> profile adopt --profile <代號> [--profile-dir <目錄>]
+                                                                # 還沒有任何日報時改用另一個設定檔（會詢問；--yes 不詢問）
+```
+
+- 資料庫記錄所屬的設定檔（`app_setting` 的 `profile_id`），與載入的設定檔不同時服務拒絕啟動；
+  `install` 要換成不同的設定檔時，在停止服務之前就停止並說明。已有日報的專案不能更換設定檔。
+- `profile adopt` 刪除檢查項目與截圖章節，改寫入新設定檔的主檔，並記錄在稽核紀錄；已有日報或讀不到資料庫時拒絕。
+  `profile install` / `adopt` 在新設定檔無法載入或改寫失敗時，放回原本的設定檔目錄、app.env 與 install.conf 後重新啟動服務。
+- **設定檔會改變 PDF 的內容**：修改後執行 `sudo rallydrs --project <p> pdf-verify --archive-only --limit 10`，
+  確認已發出的正式 PDF 仍「相同」（不同的要確認是預期的變更）。
+- 備份含外部設定檔（備份的 `profile/`）。`restore` 時 `/etc/rallydrs/<p>/profile/` 不存在就從備份放回；已存在時不覆蓋，
+  與備份中的不同時提醒（要改用備份中的：`profile install <備份>/profile`）。還原其他設定檔的備份會被拒絕。
+- 健康檢查的「文件格式設定檔」一項顯示代號、版本、sha256、來源與資料庫綁定，外部設定檔另外檢查權限。
+
+## 升級前的 PDF 比對（pdf-verify）
+
+```bash
+sudo rallydrs --project <p> pdf-verify [--base <commit>] [--candidate <版本>] [--since YYYY-MM-DD] [--limit N | --all] [--archive-only] [--keep]
+```
+
+用目前部署的程式（`--base`，預設 `HEAD`）與新版（`--candidate`，預設 `origin/<分支>`，先 `git fetch`）在這台主機、
+同一個資料庫、同一份 CheckList 範本與字型，重新產生已結案日報的正式 PDF（預設最新 30 份，`--all` 全部），正規化產生時間與檔案識別碼後逐位元比對：
+
+- 兩版程式以 `git archive` 匯出到 `/var/tmp/rallydrs-verify-<p>-<時間>/`（700，專案帳號），以專案帳號、專案的 venv 與 `app.env` 執行
+  新版的 `scripts/pdf_verify.py`；每份日報、每個版本各一個子程序，取得該版本的 PDF 產生鎖，不會與線上的產生重疊。
+- 資料庫連線一律唯讀（任何寫入都會失敗並回報）；除了 `instance/pdf_render.lock` 只寫入暫存資料夾，結束時刪除（`--keep` 保留，內含正式 PDF，看完請刪除）。
+- logo 一律用目前部署的路徑字串 `--assets-path /opt/rallydrs/<p>/app/pdf/assets`（PDF 以路徑字串命名圖片物件，否則每份與已發出的 PDF 比對都會不同）。
+- 結果表：日期 / 文件編號 / 程式比對（相同、不同：第 n 頁起）/ 與已發出 PDF（相同、不同、內容已變更）。
+  最後一行「新舊程式產生的 PDF：相同 N 份、不同 M 份；…」。結束代碼 0 = 全部相同、1 = 有不同、2 = 無法比對
+  （例如兩版的 `requirements.txt` 或 `migrations/versions/` 不同，不能在同一個環境比對）。
+- 「與已發出 PDF」只供參考（舊的 PDF 可能由更舊的版本、字型或範本產生）；「內容已變更」表示結案後範本或圖片被換過。
+- `--archive-only`：只用一個版本（預設目前部署的）與已發出的正式 PDF 比對，例如升級後或修改設定檔後。
+
+### v5.0.x → v5.1.0（CFXD）
+
+v5.1.0 把 CFXD 的文件格式移到內建設定檔 `cfxd`，PDF 內容不變。升級步驟：
+
+```bash
+sudo rallydrs --project cfxd backup
+# 1. 升級前（目前仍是 v5.0.x）比對：必須是「不同 0 份」
+#    v5.0.x 的 rallydrs 指令還沒有 pdf-verify：用新版的指令執行（只讀，不會變更程式或資料）
+sudo git -C /opt/rallydrs/cfxd fetch -q origin main
+sudo git -C /opt/rallydrs/cfxd show origin/main:scripts/rallydrs.sh | sudo tee /root/rallydrs-next.sh > /dev/null
+sudo bash /root/rallydrs-next.sh --project cfxd pdf-verify --candidate origin/main --all
+# 2. 升級（install.conf 沒有 PROFILE：用內建的 cfxd，寫入 install.conf 與 app.env；flask seed 記錄資料庫綁定）
+sudo rallydrs --project cfxd upgrade
+# 3. 健康檢查：「文件格式設定檔  cfxd 1.0.0（…），內建；資料庫綁定相符」
+sudo rallydrs --project cfxd doctor
+# 4. 選擇性：升級後的程式與已發出的正式 PDF 比對（v5.0.x 在這台主機結案的應為「相同」）
+sudo rallydrs --project cfxd pdf-verify --archive-only --limit 10
+```
+
+升級時新版先以新的 `app.env` 載入設定檔（`flask profile show`），失敗時程式退回原本的版本並重新啟動服務，資料庫不變。
+預覽 PDF 的快取鍵含設定檔的 sha256，升級後每份預覽第一次開啟時重新產生一次。
+
+### 不用 rallydrs 指令的比對（手動）
+
+以 root 執行（`<p>` = 專案代號；`<舊>`、`<新>` = commit）：
+
+```bash
+W=/var/tmp/rallydrs-verify-<p>-$(date +%Y%m%d-%H%M%S)
+install -d -o rallydrs_<p> -g rallydrs_<p> -m 700 $W
+runuser -u rallydrs_<p> -- mkdir $W/base $W/cand
+git -C /opt/rallydrs/<p> archive <舊> | runuser -u rallydrs_<p> -- tar -C $W/base -xf -
+git -C /opt/rallydrs/<p> archive <新> | runuser -u rallydrs_<p> -- tar -C $W/cand -xf -
+cd $W
+set -a; . /etc/rallydrs/<p>/app.env; set +a     # 與服務相同的環境（值有引號或特殊字元時改用 rallydrs pdf-verify）
+runuser -p -u rallydrs_<p> -- /opt/rallydrs/<p>/.venv/bin/python -I $W/cand/scripts/pdf_verify.py run \
+  --base $W/base --cand $W/cand --out $W/out --assets-path /opt/rallydrs/<p>/app/pdf/assets --all
+cd / && rm -rf $W
+```
 
 ## 舊版（v4，/opt/dailyreport）轉換
 

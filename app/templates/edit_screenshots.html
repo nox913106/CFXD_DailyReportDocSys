@@ -3,16 +3,16 @@
 {% block tab %}
 <section class="card">
   <div class="row-between">
-    <h3>CFXD SLA Daily Report_Screenshot</h3>
+    <h3>{{ PROFILE.screenshots.ui_title }}</h3>
     {% if report.editable %}<a class="button" href="{{ url_for('editors.shot_batch', report_id=report.id) }}">批次上傳（依檔名自動對應章節）</a>{% endif %}
   </div>
   {% set nstaged = report.images|selectattr('kind', 'equalto', 'staged')|list|length %}
   {% if nstaged %}<div class="flash">批次上傳的暫存區還有 {{ nstaged }} 張還沒放入報告。
     <a href="{{ url_for('editors.shot_batch', report_id=report.id) }}">前往確認</a></div>{% endif %}
-  <p class="hint">圖片上傳後立即儲存，不需要按儲存。可用 ◀ ▶ 調整同一章節內的順序。
-    上傳後系統會在背景辨識截圖右下角 / 右上角的系統時間（每張約 1–2 秒），確認是 {{ report.report_date }} 當天的畫面。</p>
+  <p class="hint">圖片上傳後立即儲存，不需要按儲存。可用 ◀ ▶ 調整同一章節內的順序。{% if PROFILE.ocr.enabled %}
+    上傳後系統會在背景辨識截圖{{ ocr_regions_text() }}的系統時間（每張約 1–2 秒），確認是 {{ report.report_date }} 當天的畫面。{% endif %}</p>
   {% set shots = report.images|selectattr('kind', 'equalto', 'screenshot')|list %}
-  {% if shots %}
+  {% if shots and PROFILE.ocr.enabled %}
   <div class="ocr-summary">
     {% for code, label in [('ok', '日期正確'), ('mismatch', '日期不符'), ('unreadable', '無法辨識'), ('time_only', '只有時間'), ('no_clock', '沒有時鐘'), ('pending', '等待辨識'), ('running', '辨識中'), ('error', '辨識失敗')] %}
       {% set n = shots|select('ocr_is', code, report.report_date.isoformat())|list|length %}

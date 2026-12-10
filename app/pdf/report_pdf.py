@@ -13,20 +13,19 @@ from reportlab.pdfgen import canvas
 
 from .. import db
 from ..models import OFFICIAL_STATUSES, Report, ScreenshotSection
+from ..profile import current
 from . import fonts
-from .cover import CoverDoc
+from .cover import CoverDoc, format_fields
 from .screenshot import ScreenshotDoc
 from .xlsx_print import Workbook, render_sheets
 
 PAGE = (595.32, 841.92)
 ASSETS = os.path.join(os.path.dirname(__file__), "assets")
-SHEETS = ["Alarm Summary", "Summary", "Virtual Machines", "Software", "Physical devices", "PI"]
-from ..checklist_template import CHECK_COLS  # noqa: E402  各檢查表工作表：(Normal, Warning, Failed, Note) 欄
-ALARM_FIRST_ROW = 7
-ALARM_LINE_H = 15.5
-# 第二層章節在原範本中有手動換頁者
-SCREENSHOT_PAGE_BREAKS = {"4.2", "4.3", "4.4", "5.2", "14.2", "14.3", "15.3", "17.3", "17.5", "18.3", "19.3", "19.5"}
-SCREENSHOT_ZWSP = {"4.2", "4.3"}  # 原範本標題含零寬空白（目錄編號以 Times New Roman 呈現）
+
+
+def print_sheets():
+    """PDF 依序印出的範本工作表（也是書籤順序），來自文件格式設定檔 workbook.print_sheets。"""
+    return list(current().workbook.print_sheets)
 
 
 class TemplateMissing(RuntimeError):
@@ -37,14 +36,16 @@ def template_path():
     path = current_app.config["PDF_TEMPLATE_XLSX"]
     if not os.path.exists(path):
         raise TemplateMissing(
-            f"找不到 CheckList 範本：{path}。請把「CFXD SLA - SCADA Daily Inspection CheckList.xlsx」複製到該位置。"
+            f"找不到 CheckList 範本：{path}。請把「{current().workbook.template_display_name}」複製到該位置。"
         )
     return path
 
 
 def pdf_filename(report):
-    purpose = (report.issue_purpose or "IFI").split(" ")[0]
-    return f"{report.doc_no}_{report.revision}_{purpose}_{report.report_date.isoformat()}_CFXD_SLA_Daily_Work_Report.pdf"
+    P = current()
+    purpose = (report.issue_purpose or P.pdf.purpose_fallback).split(" ")[0]
+    return P.fmt(P.pdf.filename, doc_no=report.doc_no, contractor_doc_no=getattr(report, "contractor_doc_no", "") or "",
+                 revision=report.revision, purpose=purpose, date=report.report_date.isoformat())
 
 
 def _image_path(report, img):
@@ -62,7 +63,7 @@ def month_reports_of(report):
 def cache_key(report):
     imgs = ",".join(f"{i.id}:{i.order}:{i.section_id}" for i in report.images)
     month = ",".join(f"{r.id}:{r.doc_no}:{r.author_name}" for r in month_reports_of(report))  # 補匯入前幾天時預覽要更新
-    raw = f"{report.id}|{report.updated_at}|{report.status}|{report.approver_name}|{imgs}|{month}|{report.alarm_new}|{report.alarm_known}|preview-v3"
+    raw = f"{report.id}|{report.updated_at}|{report.status}|{report.approver_name}|{imgs}|{month}|{report.alarm_new}|{report.alarm_known}|preview-v4|{current().sha256[:12]}"
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
@@ -77,7 +78,7 @@ def imported_mark_lines(report, today=None):
     m = report.import_info
     issued = (today or dt.date.today()).isoformat()
     return (IMPORTED_MARK,
-            f"Re-issued {issued} by CFXD Daily Report System - not the originally issued PDF",
+            f"Re-issued {issued} by {current().pdf.reissued_by} - not the originally issued PDF",
             f"Source: {m.get('file', '')}",
             f"SHA-256 {m.get('sha256', '')}")
 
@@ -259,6 +260,7 @@ def render_official(report):
 
 
 def render_pdf(report, preview=False, stamp=None):
+    P = current()
     fonts.configure(current_app.config.get("FONT_DIR"))
     buf = io.BytesIO()
     cv = _Canvas(buf, pagesize=PAGE)
@@ -268,20 +270,23 @@ def render_pdf(report, preview=False, stamp=None):
     if stamp:
         cv.setSubject(f"{CLASSIFICATION_EN}; generated {stamp['generated']}; content SHA-256 {stamp['sha256']}")
     cv.showOutline()
-    cv.setTitle(f"{report.doc_no} CFXD SLA Daily Work Report")
+    cv.setTitle(P.fmt(P.pdf.title, doc_no=report.doc_no, contractor_doc_no=report.contractor_doc_no or ""))
     cv.setAuthor(report.author_name)
     logo = os.path.join(ASSETS, "logo_word.png")
 
-    CoverDoc(cover_data(report), logo).render(cv)
+    data = cover_data(report)
+    CoverDoc(data, logo).render(cv)
+    sheets = print_sheets()
+    outline = P.workbook.checklist_outline
     if report.imported:
         # Excel 匯入的過去日報：CheckList 直接畫原始 Excel（儲存格值與版面都不經過系統範本，內容與原檔完全相同）
         book = original_workbook(report)
-        render_sheets(book, [s for s in SHEETS if s in book.wb.sheetnames], cv, PAGE, outline="CheckList")
+        render_sheets(book, [s for s in sheets if s in book.wb.sheetnames], cv, PAGE, outline=outline)
     else:
         book = fill_workbook(report)
-        render_sheets(book, SHEETS, cv, PAGE, outline="CheckList")
+        render_sheets(book, sheets, cv, PAGE, outline=outline)
     if not (report.imported and not report.images):  # 匯入的沒有截圖，不印空白的截圖章節
-        ScreenshotDoc(screenshot_sections(report), logo).render(cv)
+        ScreenshotDoc(screenshot_sections(report), logo, fields=format_fields(data, P)).render(cv)
     cv.save()
     return buf.getvalue()
 
@@ -292,7 +297,7 @@ def render_pdf(report, preview=False, stamp=None):
 def cover_data(report):
     d = report.report_date
     author = report.author_name
-    purpose = report.issue_purpose or "IFI - Issue for Information"
+    purpose = report.issue_purpose or current().report.default_issue_purpose
     status, _, changes = purpose.partition(" - ")
     month_start = d.replace(day=1)
     month_reports = month_reports_of(report)
@@ -347,37 +352,42 @@ def original_workbook(report):
 
 
 def fill_workbook(report):
+    W = current().workbook
+    AS = W.alarm_summary
     book = Workbook(template_path(), recalc=True)
     author = report.author_name
     t = _parse_time(report.inspection_time)
     d = dt.datetime.combine(report.report_date, dt.time())
 
-    book.set("Alarm Summary", "I2", d)
-    book.set("Alarm Summary", "I3", t)
-    book.set("Alarm Summary", "I4", report.revision)
-    book.set("Alarm Summary", "I5", author)
-    for name in SHEETS:
+    book.set(AS.sheet, AS.date_cell, d)
+    book.set(AS.sheet, AS.time_cell, t)
+    book.set(AS.sheet, AS.revision_cell, report.revision)
+    book.set(AS.sheet, AS.author_cell, author)
+    rev_label = W.header_labels["revision"]
+    labels = (rev_label, W.header_labels["inspection_time"])
+    for name in print_sheets():
         ws = book.wb[name]
         for row in ws.iter_rows():
             for c in row:
                 label = c.value if isinstance(c.value, str) else ""
-                if not label.startswith(("Revision Number", "Inspection Time")):
+                if not label.startswith(labels):
                     continue
-                target = _value_cell_right_of(ws, c)
+                target = _value_cell_right_of(ws, c, W.header_value_span)
                 if target is None:
                     continue
                 raw = ws[target].value
                 if isinstance(raw, str) and raw.startswith("="):
                     continue
-                book.set(name, target, report.revision if label.startswith("Revision") else t)
+                book.set(name, target, report.revision if label.startswith(rev_label) else t)
 
     _fill_alarm_rows(book, report)
     _fill_checklist(book, report)
     return book
 
 
-def _value_cell_right_of(ws, cell):
-    for col in range(cell.column + 1, min(cell.column + 6, ws.max_column + 1)):
+def _value_cell_right_of(ws, cell, span=5):
+    """標籤右邊 span 欄內第一個有值、不在合併儲存格中的儲存格。"""
+    for col in range(cell.column + 1, min(cell.column + 1 + span, ws.max_column + 1)):
         target = ws.cell(row=cell.row, column=col)
         if target.coordinate in ws.merged_cells:
             continue
@@ -387,55 +397,57 @@ def _value_cell_right_of(ws, cell):
 
 
 def _parse_time(s):
-    for fmt in ("%I:%M %p", "%H:%M", "%I:%M%p"):
-        try:
-            return dt.datetime.strptime((s or "").strip(), fmt).time()
-        except ValueError:
-            continue
-    return dt.time(10, 0)
+    r = current().report
+    for text in ((s or "").strip(), r.default_inspection_time):  # 讀不懂時用設定檔的預設檢查時間
+        for fmt in r.inspection_time_formats:
+            try:
+                return dt.datetime.strptime(text, fmt).time()
+            except ValueError:
+                continue
+    return dt.time(0, 0)  # 不會發生：設定檔載入時已確認預設時間可以解析
 
 
 def _fill_alarm_rows(book, report):
-    ws = book.wb["Alarm Summary"]
+    from openpyxl.utils import column_index_from_string
+
+    AS = current().workbook.alarm_summary
+    sheet = AS.sheet
+    first = AS.first_row
+    cols = [AS.no_column, *AS.columns.values()]  # 寫入與清除的欄位順序：編號欄，再依 columns 的順序
+    last_col = max(cols, key=column_index_from_string)
+    ws = book.wb[sheet]
     rows = list(report.alarm_rows)
     template_last = ws.max_row
-    style_row = ALARM_FIRST_ROW + 1
+    style_row = first + AS.style_row_offset
     # 範本的列印範圍固定到最後一列：資料較少時其餘列留白但保留框線
-    n = max(len(rows), template_last - ALARM_FIRST_ROW + 1)
+    n = max(len(rows), template_last - first + 1)
     for k in range(n):
-        r = ALARM_FIRST_ROW + k
+        r = first + k
         if r > template_last:
             for col in range(1, ws.max_column + 1):
                 src = ws.cell(row=style_row, column=col)
                 dst = ws.cell(row=r, column=col)
                 dst._style = copy.copy(src._style)
         row = rows[k] if k < len(rows) else None
-        values = {
-            "B": k + 1 if row else None,
-            "C": row.category if row else None,
-            "D": row.item if row else None,
-            "E": row.device_name if row else None,
-            "F": row.description if row else None,
-            "G": row.reason if row else None,
-            "H": row.false_alarm if row else None,
-            "I": row.note if row else None,
-        }
+        values = {AS.no_column: k + 1 if row else None}
+        for key, col in AS.columns.items():
+            values[col] = getattr(row, key) if row else None
         lines = 1
         for col, v in values.items():
-            book.set("Alarm Summary", f"{col}{r}", v or None)
-            if col in ("F", "G", "I") and v:
+            book.set(sheet, f"{col}{r}", v or None)
+            if col in AS.wrap_columns and v:
                 lines = max(lines, _line_count(ws, col, r, str(v)))
-        tpl = book.cached["Alarm Summary"]
+        tpl = book.cached[sheet]
         same = row is not None and r <= template_last and all(
-            (tpl[f"{c}{r}"].value or "") == (values[c] or "") for c in ("E", "F", "G"))
+            (tpl[f"{c}{r}"].value or "") == (values[c] or "") for c in AS.same_text_columns)
         if not (same and ws.row_dimensions[r].height):
             # 範本中同一列內容相同時沿用其（可能手動調整過的）列高，否則依換行行數計算
-            ws.row_dimensions[r].height = lines * ALARM_LINE_H
-    last = ALARM_FIRST_ROW + n - 1
+            ws.row_dimensions[r].height = lines * AS.line_height
+    last = first + n - 1
     for r in range(last + 1, template_last + 1):
-        for col in "BCDEFGHI":
-            book.set("Alarm Summary", f"{col}{r}", None)
-    ws.print_area = f"A2:I{last}"
+        for col in cols:
+            book.set(sheet, f"{col}{r}", None)
+    ws.print_area = f"{AS.print_area_start}:{last_col}{last}"
 
 
 def _line_count(ws, col, row, text):
@@ -450,7 +462,7 @@ def _line_count(ws, col, row, text):
 def _fill_checklist(book, report):
     """依每一列的文字找出是哪個檢查項目（見 checklist_template），不是第 N 列 = 第 N 項；
     範本還沒依「檢查項目」頁的修改改版時，已存在的項目照樣填在正確的列，範本沒有的項目不會出現在 PDF。"""
-    from ..checklist_template import active_items, map_workbook
+    from ..checklist_template import active_items, check_cols, map_workbook
 
     results = {res.item_id: res for res in report.results}
     items = active_items()
@@ -460,7 +472,7 @@ def _fill_checklist(book, report):
     for sheet, items_ in items.items():
         items_.sort(key=lambda i: (i.order, i.id))
     maps = map_workbook(book.wb, items)
-    for sheet, (name, cn, cw, cf, cnote) in CHECK_COLS.items():
+    for sheet, (name, cn, cw, cf, cnote) in check_cols().items():
         ws = book.wb[name]
         pairs = maps[sheet].pairs
         for r in range(1, ws.max_row + 1):
@@ -491,14 +503,16 @@ def screenshot_sections(report):
     for img in sorted(report.images, key=lambda i: (i.order, i.id)):
         if img.kind == "screenshot":
             by_section.setdefault(img.section_id, []).append(_image_path(report, img))
+    S = current().screenshots
+    zwsp, breaks = set(S.legacy_zwsp), set(S.page_breaks)  # 原範本標題含零寬空白（目錄編號以 Times New Roman 呈現）
     out = []
     for sec in ScreenshotSection.query.order_by(ScreenshotSection.order):
-        title = sec.title + (" ​" if sec.code in SCREENSHOT_ZWSP else "")
+        title = sec.title + (" ​" if sec.code in zwsp else "")
         out.append({
             "code": sec.code,
             "title": title,
             "level": sec.level,
-            "page_break": sec.code in SCREENSHOT_PAGE_BREAKS,
+            "page_break": sec.code in breaks,  # 第二層章節在原範本中有手動換頁者
             "images": by_section.get(sec.id, []),
         })
     return out

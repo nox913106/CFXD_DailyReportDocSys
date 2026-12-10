@@ -31,7 +31,6 @@ TYPES = {  # 代碼: (名稱, 說明)
     "true_alarm": ("真實告警", "True Alarm 沒有結束時間的"),
     "onsite": ("現場待辦", "現場紀錄有 Further Action 的"),
 }
-DEFAULT_KNOWN = ["Not officially launched", "end-of-life", "EOL", "Certificate Error"]
 HISTORY_REPORTS = 120  # 最多往回看幾份日報
 STRIP_DAYS = 14
 TREND_DAYS = 30
@@ -52,8 +51,19 @@ def thresholds():
 
 
 def known_keywords():
+    """已知狀態關鍵字：設定頁儲存的值，沒有儲存過時用文件格式設定檔的預設（sysconf.default）。"""
     v = sysconf.get("warroom_known_keywords")
-    return [k.strip() for k in v if k and k.strip()] if isinstance(v, list) else list(DEFAULT_KNOWN)
+    if not isinstance(v, (list, tuple)):
+        v = sysconf.default("warroom_known_keywords") or []
+    return [k.strip() for k in v if k and k.strip()]
+
+
+def launched_keyword():
+    """預設關鍵字中代表「尚未正式上線」的那一個（符合設定檔的未上線規則）；沒有時為 None。設定頁說明用。"""
+    from .profile import current
+
+    rx = current().checks.not_launched_re
+    return next((k for k in sysconf.default("warroom_known_keywords") or [] if rx.search(k)), None)
 
 
 def _keyword_re(words):

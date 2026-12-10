@@ -19,6 +19,7 @@ import sys
 from flask import current_app
 
 TEMPLATE_MISSING_EXIT = 3
+PROFILE_CHANGED_EXIT = 4  # 子程序載入的文件格式設定檔與服務啟動時不同（設定檔在服務啟動後被修改）
 
 
 @contextlib.contextmanager
@@ -54,10 +55,18 @@ def _run(report_id, out_path, kind, timeout):
     root = os.path.dirname(current_app.root_path)
     if os.path.exists(out_path):
         os.remove(out_path)
+    # 子程序載入與服務相同的文件格式設定檔，並以 SHA-256 確認內容沒有在服務啟動後被修改
+    from .. import profile
+
+    P = profile.current()
+    env = {**os.environ, "DR_PROFILE": P.id, "DR_PROFILE_DIR": P.source if P.external else "",
+           "DR_PROFILE_EXPECT_SHA": P.sha256}
     r = subprocess.run([sys.executable, "-m", "app.pdf.render_proc", str(report_id), out_path, kind],
-                       cwd=root, capture_output=True, text=True, timeout=timeout)
+                       cwd=root, capture_output=True, text=True, timeout=timeout, env=env)
     if r.returncode == TEMPLATE_MISSING_EXIT:
         raise TemplateMissing(r.stderr.strip())
+    if r.returncode == PROFILE_CHANGED_EXIT:
+        raise RuntimeError(f"{label} PDF 產生失敗：{r.stderr.strip()}")
     if r.returncode != 0 or not os.path.isfile(out_path):
         tail = "\n".join((r.stderr or "").strip().splitlines()[-5:])
         raise RuntimeError(f"{label} PDF 產生失敗（代碼 {r.returncode}）：{tail}")
@@ -86,6 +95,11 @@ def _main(report_id, out_path, kind="preview"):
     from .report_pdf import TemplateMissing, render_official, render_pdf
 
     app = create_app()
+    expect = os.environ.get("DR_PROFILE_EXPECT_SHA") or ""
+    got = app.config["DR_PROFILE_SHA"]
+    if expect and expect != got:
+        print(f"文件格式設定檔在服務啟動後被修改（{expect[:12]} ≠ {got[:12]}）：請重新啟動服務", file=sys.stderr)
+        return PROFILE_CHANGED_EXIT
     stamp = None
     with app.app_context():
         report = db.session.get(Report, report_id)

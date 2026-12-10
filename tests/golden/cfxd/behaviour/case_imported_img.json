@@ -1,0 +1,6938 @@
+{
+ "checks": {
+  "baseline": "CFXD-SCA-RLY-DPR-000908",
+  "changed_alarms": [],
+  "cleared_alarms": [
+   {
+    "category": "Virtual Machines",
+    "description": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "device_name": "CFXD_Cluster",
+    "false_alarm": "N",
+    "item": "1.2",
+    "note": "Not officially launched",
+    "order": 3,
+    "reason": "Known issue"
+   }
+  ],
+  "continued": 2,
+  "counts": {
+   "提醒": 1,
+   "警告": 5,
+   "錯誤": 645
+  },
+  "gap_days": 1,
+  "history": [
+   [
+    1,
+    "2026-11-15",
+    2,
+    false,
+    null,
+    ""
+   ],
+   [
+    2,
+    "2026-11-15",
+    2,
+    false,
+    null,
+    ""
+   ]
+  ],
+  "issues": [
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2.2",
+    "OM-NAS-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2.3",
+    "OM-NAS-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2.4",
+    "OM-NAS-01 Windows",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2.5",
+    "OM-NAS-01 ApexOne",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2.6",
+    "OM-NAS-01 iLO",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "3.1.1",
+    "Camera Camera",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "4.1.1",
+    "OMSRVZ-NAS Vestas",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "4.1.2",
+    "OMSRVZ-NAS Backup",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.1",
+    "ONS-CCTV-NVR-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.2",
+    "ONS-CCTV-NVR-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.3",
+    "ONS-CCTV-NVR-01 Windows",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.4",
+    "ONS-CCTV-NVR-01 ApexOne",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.5",
+    "ONS-CCTV-NVR-01 MileStone",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.6",
+    "ONS-CCTV-NVR-01 MileStone Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.1",
+    "ONS-CCTV-NVR-02 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.2",
+    "ONS-CCTV-NVR-02 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.3",
+    "ONS-CCTV-NVR-02 Windows",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.4",
+    "ONS-CCTV-NVR-02 ApexOne",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.5",
+    "ONS-CCTV-NVR-02 MileStone",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.6",
+    "ONS-CCTV-NVR-02 MileStone Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1.1",
+    "ONS-WAN-FW-01 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1.2",
+    "ONS-WAN-FW-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1.3",
+    "ONS-WAN-FW-01 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1.4",
+    "ONS-WAN-FW-01 SD WAN",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1.5",
+    "ONS-WAN-FW-01 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.2.1",
+    "ONS-WAN-FW-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.2.2",
+    "ONS-WAN-FW-02 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.2.3",
+    "ONS-WAN-FW-02 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.2.4",
+    "ONS-WAN-FW-02 SD WAN",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.2.5",
+    "ONS-WAN-FW-02 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.1.1",
+    "ONS-INT-UTM-01 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.1.2",
+    "ONS-INT-UTM-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.1.3",
+    "ONS-INT-UTM-01 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.1.4",
+    "ONS-INT-UTM-01 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.2.1",
+    "ONS-INT-UTM-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.2.2",
+    "ONS-INT-UTM-02 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.2.3",
+    "ONS-INT-UTM-02 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.2.4",
+    "ONS-INT-UTM-02 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.1.1",
+    "ONS-WAN-UTM-01 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.1.2",
+    "ONS-WAN-UTM-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.1.3",
+    "ONS-WAN-UTM-01 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.1.4",
+    "ONS-WAN-UTM-01 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2.1",
+    "ONS-WAN-UTM-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2.2",
+    "ONS-WAN-UTM-02 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2.3",
+    "ONS-WAN-UTM-02 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2.4",
+    "ONS-WAN-UTM-02 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1.1",
+    "OM-WAN-FW-01 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1.2",
+    "OM-WAN-FW-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1.3",
+    "OM-WAN-FW-01 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1.4",
+    "OM-WAN-FW-01 SD WAN",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1.5",
+    "OM-WAN-FW-01 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2.1",
+    "OM-WAN-FW-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2.2",
+    "OM-WAN-FW-02 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2.3",
+    "OM-WAN-FW-02 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2.4",
+    "OM-WAN-FW-02 SD WAN",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2.5",
+    "OM-WAN-FW-02 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.1.1",
+    "OM-WAN-UTM-01 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.1.2",
+    "OM-WAN-UTM-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.1.3",
+    "OM-WAN-UTM-01 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.1.4",
+    "OM-WAN-UTM-01 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2.1",
+    "OM-WAN-UTM-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2.2",
+    "OM-WAN-UTM-02 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2.3",
+    "OM-WAN-UTM-02 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2.4",
+    "OM-WAN-UTM-02 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.1",
+    "ONS-CCTV-A01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.2",
+    "ONS-CCTV-A02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.3",
+    "ONS-CCTV-A03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.4",
+    "ONS-CCTV-B01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.5",
+    "ONS-CCTV-B02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.6",
+    "ONS-CCTV-B03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.7",
+    "ONS-CCTV-B04",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.8",
+    "ONS-CCTV-B05",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.9",
+    "ONS-CCTV-B06",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.10",
+    "ONS-CCTV-B07",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.11",
+    "ONS-CCTV-C01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.12",
+    "ONS-CCTV-C02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.13",
+    "ONS-CCTV-C03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.14",
+    "ONS-CCTV-C04",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.15",
+    "ONS-CCTV-C05",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.16",
+    "ONS-CCTV-C06",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.17",
+    "ONS-CCTV-C07",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.18",
+    "ONS-CCTV-C08",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.19",
+    "ONS-CCTV-C09",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.20",
+    "ONS-CCTV-C10",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.21",
+    "ONS-CCTV-C11",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.22",
+    "ONS-CCTV-C12",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.23",
+    "ONS-CCTV-C13",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.24",
+    "ONS-CCTV-C14",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.25",
+    "ONS-CCTV-D01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.26",
+    "ONS-CCTV-D02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.27",
+    "ONS-CCTV-D03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.28",
+    "ONS-CCTV-E01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.29",
+    "ONS-CCTV-E02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.30",
+    "ONS-CCTV-E03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "12.1",
+    "ONS-CCTV-NVR-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "12.2",
+    "ONS-CCTV-NVR-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.1",
+    "ONS-INT-UTM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.2",
+    "ONS-INT-UTM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.3",
+    "ONS-WAN-FW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.4",
+    "ONS-WAN-FW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.5",
+    "ONS-WAN-UTM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.6",
+    "ONS-WAN-UTM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.7",
+    "ONS-OMSRVZ-FW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.1",
+    "ONS-ATS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.2",
+    "ONS-ATS-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.3",
+    "ONS-PDU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.4",
+    "ONS-PDU-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.5",
+    "ONS-PDU-03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.6",
+    "ONS-PDU-04",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.7",
+    "ONS-PDU-05",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.8",
+    "ONS-PDU-06",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.9",
+    "ONS-PDU-07",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.10",
+    "ONS-PDU-08",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.1",
+    "ONS-ZN-RADIOLINK-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.2",
+    "ONS-ZN-RADIOLINK-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.3",
+    "ONS-CFXD-RADIOLINK-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.4",
+    "OM-ZN-RADIOLINK-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.5",
+    "OM-ZN-RADIOLINK-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.6",
+    "OM-CFXD-RADIOLINK-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.1",
+    "ONS-ESXi-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.2",
+    "ONS-ESXi-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.3",
+    "ONS-ESXi-03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.4",
+    "ONS-ESXi-04",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.5",
+    "ONS-ESXi-05",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.6",
+    "ONS-ESXi-06",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "17.1",
+    "ONS-NAS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "17.2",
+    "ONS-STORE-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "17.3",
+    "ONS-STORE-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.1",
+    "ONS-CCTV-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.2",
+    "ONS-DMZ3-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.3",
+    "ONS-INT-HA-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.4",
+    "ONS-INT-HA-SW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.5",
+    "ONS-ITMGMT-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.6",
+    "ONS-RTU-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.7",
+    "ONS-SAN-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.8",
+    "ONS-SAN-SW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.9",
+    "ONS-SAN-SW-03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.10",
+    "ONS-SAN-SW-04",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.11",
+    "ONS-SVRFARM-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.12",
+    "ONS-WAN-HA-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.13",
+    "ONS-WAN-HA-SW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.14",
+    "ONS-ISP-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.15",
+    "ONS-ISP-SW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.16",
+    "ONS-WIFI-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "19.1",
+    "ONS-GPS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "19.2",
+    "ONS-GPS-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "20",
+    "ONS-TPC-GW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.1",
+    "ONS-WIFI-AP-A01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.2",
+    "ONS-WIFI-AP-A02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.3",
+    "ONS-WIFI-AP-B01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.4",
+    "ONS-WIFI-AP-B02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.5",
+    "ONS-WIFI-AP-C01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.6",
+    "ONS-WIFI-AP-C02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.7",
+    "ONS-WIFI-AP-C03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.8",
+    "ONS-WIFI-AP-C04",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.9",
+    "ONS-WIFI-AP-D01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.10",
+    "ONS-WiFi-CTRL",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "22.1",
+    "OM-WAN-FW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "22.2",
+    "OM-WAN-FW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "22.3",
+    "OM-WAN-UTM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "22.4",
+    "OM-WAN-UTM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.1",
+    "OM-ATS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.2",
+    "OM-PDU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.3",
+    "OM-PDU-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.4",
+    "OM-PDU-03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.5",
+    "OM-UPS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.6",
+    "OM-UPS-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.7",
+    "OM-UPS-03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "24",
+    "OM-NAS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "25.1",
+    "OM-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "25.2",
+    "OM-WAN-HA-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "25.3",
+    "OM-WAN-HA-SW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "26.1",
+    "OM-AD-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "26.2",
+    "OM-AD-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.1",
+    "OMSRVZ2-SRV",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.2",
+    "OMSRVZ2-Switch",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.3",
+    "SHM-VM",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.4",
+    "SHM-RTU-CF-001",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.5",
+    "SHM-RTU-CF-003",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.6",
+    "SHM-RTU-CF-014",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.7",
+    "SHM-RTU-CF-023",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.8",
+    "SHM-RTU-CF-026",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.9",
+    "SHM-RTU-CF-042",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.10",
+    "SHM-RTU-CF-044",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.11",
+    "SHM-RTU-CF-046",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.12",
+    "SHM-RTU-CF-051",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.13",
+    "SHM-RTU-XD-459",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "28",
+    "(No Device Name for now)",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.1",
+    "TP01-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.2",
+    "TP01-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.3",
+    "TP02-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.4",
+    "TP03-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.5",
+    "TP04-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.6",
+    "TP05-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.7",
+    "TP06-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.8",
+    "TP07-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.9",
+    "TP08-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.10",
+    "TP08-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.11",
+    "TP09-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.12",
+    "TP10-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.13",
+    "TP11-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.14",
+    "TP12-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.15",
+    "TP13-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.16",
+    "TP14-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.17",
+    "TP15-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.18",
+    "TP16-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.19",
+    "TP17-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.20",
+    "TP18-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.21",
+    "TP19-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.22",
+    "TP20-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.23",
+    "TP21-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.24",
+    "TP22-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.25",
+    "TP23-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.26",
+    "TP24-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.27",
+    "TP25-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.28",
+    "TP26-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.29",
+    "TP27-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.30",
+    "TP28-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.31",
+    "TP29-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.32",
+    "TP30-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.33",
+    "TP31-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.34",
+    "TP32-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.35",
+    "TP33-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.36",
+    "TP34-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.37",
+    "TP35-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.38",
+    "TP39-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.39",
+    "TP40-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.40",
+    "TP40-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.41",
+    "TP42-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.42",
+    "TP43-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.43",
+    "TP44-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.44",
+    "TP45-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.45",
+    "TP46-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.46",
+    "TP47-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.47",
+    "TP48-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.48",
+    "TP50-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.49",
+    "TP50-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.50",
+    "TP51-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.51",
+    "TP52-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.52",
+    "TP53-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.53",
+    "TP54-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.54",
+    "TP55-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.55",
+    "TP56-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.56",
+    "TP59-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.57",
+    "TP60-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.58",
+    "TP61-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.59",
+    "TP62-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.60",
+    "TP63-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.61",
+    "TP64-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.62",
+    "TP64-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.63",
+    "TP458-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.64",
+    "TP458-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.65",
+    "TP459-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.66",
+    "TP460-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.67",
+    "TP461-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.68",
+    "TP462-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.1",
+    "TP01-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.2",
+    "TP02-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.3",
+    "TP03-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.4",
+    "TP04-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.5",
+    "TP05-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.6",
+    "TP06-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.7",
+    "TP07-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.8",
+    "TP08-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.9",
+    "TP09-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.10",
+    "TP10-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.11",
+    "TP11-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.12",
+    "TP12-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.13",
+    "TP13-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.14",
+    "TP14-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.15",
+    "TP15-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.16",
+    "TP16-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.17",
+    "TP17-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.18",
+    "TP18-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.19",
+    "TP19-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.20",
+    "TP20-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.21",
+    "TP21-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.22",
+    "TP22-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.23",
+    "TP23-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.24",
+    "TP24-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.25",
+    "TP25-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.26",
+    "TP26-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.27",
+    "TP27-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.28",
+    "TP28-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.29",
+    "TP29-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.30",
+    "TP30-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.31",
+    "TP31-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.32",
+    "TP32-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.33",
+    "TP33-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.34",
+    "TP34-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.35",
+    "TP35-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.36",
+    "TP39-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.37",
+    "TP40-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.38",
+    "TP42-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.39",
+    "TP43-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.40",
+    "TP44-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.41",
+    "TP45-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.42",
+    "TP46-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.43",
+    "TP47-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.44",
+    "TP48-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.45",
+    "TP50-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.46",
+    "TP51-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.47",
+    "TP52-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.48",
+    "TP53-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.49",
+    "TP54-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.50",
+    "TP55-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.51",
+    "TP56-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.52",
+    "TP59-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.53",
+    "TP60-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.54",
+    "TP61-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.55",
+    "TP62-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.56",
+    "TP63-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.57",
+    "TP64-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.58",
+    "TP458-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.59",
+    "TP459-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.60",
+    "TP460-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.61",
+    "TP461-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.62",
+    "TP462-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.1",
+    "TP01-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.2",
+    "TP02-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.3",
+    "TP03-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.4",
+    "TP04-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.5",
+    "TP05-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.6",
+    "TP06-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.7",
+    "TP07-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.8",
+    "TP08-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.9",
+    "TP09-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.10",
+    "TP10-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.11",
+    "TP11-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.12",
+    "TP12-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.13",
+    "TP13-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.14",
+    "TP14-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.15",
+    "TP15-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.16",
+    "TP16-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.17",
+    "TP17-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.18",
+    "TP18-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.19",
+    "TP19-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.20",
+    "TP20-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.21",
+    "TP21-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.22",
+    "TP22-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.23",
+    "TP23-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.24",
+    "TP24-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.25",
+    "TP25-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.26",
+    "TP26-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.27",
+    "TP27-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.28",
+    "TP28-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.29",
+    "TP29-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.30",
+    "TP30-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.31",
+    "TP31-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.32",
+    "TP32-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.33",
+    "TP33-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.34",
+    "TP34-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.35",
+    "TP35-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.36",
+    "TP39-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.37",
+    "TP40-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.38",
+    "TP42-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.39",
+    "TP43-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.40",
+    "TP44-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.41",
+    "TP45-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.42",
+    "TP46-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.43",
+    "TP47-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.44",
+    "TP48-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.45",
+    "TP50-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.46",
+    "TP51-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.47",
+    "TP52-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.48",
+    "TP53-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.49",
+    "TP54-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.50",
+    "TP55-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.51",
+    "TP56-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.52",
+    "TP59-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.53",
+    "TP60-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.54",
+    "TP61-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.55",
+    "TP62-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.56",
+    "TP63-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.57",
+    "TP64-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.58",
+    "TP458-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.59",
+    "TP459-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.60",
+    "TP460-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.61",
+    "TP461-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.62",
+    "TP462-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.1",
+    "TP01-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.2",
+    "TP02-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.3",
+    "TP03-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.4",
+    "TP04-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.5",
+    "TP05-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.6",
+    "TP06-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.7",
+    "TP07-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.8",
+    "TP08-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.9",
+    "TP09-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.10",
+    "TP10-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.11",
+    "TP11-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.12",
+    "TP12-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.13",
+    "TP13-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.14",
+    "TP14-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.15",
+    "TP15-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.16",
+    "TP16-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.17",
+    "TP17-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.18",
+    "TP18-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.19",
+    "TP19-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.20",
+    "TP20-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.21",
+    "TP21-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.22",
+    "TP22-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.23",
+    "TP23-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.24",
+    "TP24-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.25",
+    "TP25-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.26",
+    "TP26-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.27",
+    "TP27-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.28",
+    "TP28-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.29",
+    "TP29-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.30",
+    "TP30-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.31",
+    "TP31-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.32",
+    "TP32-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.33",
+    "TP33-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.34",
+    "TP34-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.35",
+    "TP35-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.36",
+    "TP39-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.37",
+    "TP40-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.38",
+    "TP42-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.39",
+    "TP43-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.40",
+    "TP44-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.41",
+    "TP45-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.42",
+    "TP46-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.43",
+    "TP47-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.44",
+    "TP48-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.45",
+    "TP50-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.46",
+    "TP51-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.47",
+    "TP52-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.48",
+    "TP53-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.49",
+    "TP54-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.50",
+    "TP55-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.51",
+    "TP56-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.52",
+    "TP59-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.53",
+    "TP60-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.54",
+    "TP61-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.55",
+    "TP62-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.56",
+    "TP63-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.57",
+    "TP64-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.58",
+    "TP458-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.59",
+    "TP459-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.60",
+    "TP460-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.61",
+    "TP461-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.62",
+    "TP462-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.1",
+    "TP01-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.2",
+    "TP02-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.3",
+    "TP03-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.4",
+    "TP04-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.5",
+    "TP05-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.6",
+    "TP06-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.7",
+    "TP07-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.8",
+    "TP08-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.9",
+    "TP09-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.10",
+    "TP10-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.11",
+    "TP11-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.12",
+    "TP12-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.13",
+    "TP13-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.14",
+    "TP14-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.15",
+    "TP15-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.16",
+    "TP16-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.17",
+    "TP17-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.18",
+    "TP18-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.19",
+    "TP19-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.20",
+    "TP20-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.21",
+    "TP21-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.22",
+    "TP22-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.23",
+    "TP23-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.24",
+    "TP24-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.25",
+    "TP25-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.26",
+    "TP26-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.27",
+    "TP27-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.28",
+    "TP28-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.29",
+    "TP29-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.30",
+    "TP30-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.31",
+    "TP31-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.32",
+    "TP32-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.33",
+    "TP33-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.34",
+    "TP34-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.35",
+    "TP35-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.36",
+    "TP39-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.37",
+    "TP40-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.38",
+    "TP42-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.39",
+    "TP43-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.40",
+    "TP44-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.41",
+    "TP45-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.42",
+    "TP46-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.43",
+    "TP47-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.44",
+    "TP48-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.45",
+    "TP50-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.46",
+    "TP51-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.47",
+    "TP52-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.48",
+    "TP53-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.49",
+    "TP54-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.50",
+    "TP55-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.51",
+    "TP56-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.52",
+    "TP59-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.53",
+    "TP60-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.54",
+    "TP61-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.55",
+    "TP62-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.56",
+    "TP63-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.57",
+    "TP64-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.58",
+    "TP458-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.59",
+    "TP459-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.60",
+    "TP460-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.61",
+    "TP461-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.62",
+    "TP462-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.1",
+    "TP01-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.2",
+    "TP02-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.3",
+    "TP03-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.4",
+    "TP04-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.5",
+    "TP05-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.6",
+    "TP06-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.7",
+    "TP07-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.8",
+    "TP08-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.9",
+    "TP09-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.10",
+    "TP10-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.11",
+    "TP11-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.12",
+    "TP12-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.13",
+    "TP13-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.14",
+    "TP14-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.15",
+    "TP15-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.16",
+    "TP16-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.17",
+    "TP17-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.18",
+    "TP18-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.19",
+    "TP19-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.20",
+    "TP20-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.21",
+    "TP21-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.22",
+    "TP22-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.23",
+    "TP23-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.24",
+    "TP24-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.25",
+    "TP25-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.26",
+    "TP26-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.27",
+    "TP27-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.28",
+    "TP28-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.29",
+    "TP29-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.30",
+    "TP30-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.31",
+    "TP31-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.32",
+    "TP32-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.33",
+    "TP33-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.34",
+    "TP34-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.35",
+    "TP35-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.36",
+    "TP39-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.37",
+    "TP40-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.38",
+    "TP42-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.39",
+    "TP43-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.40",
+    "TP44-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.41",
+    "TP45-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.42",
+    "TP46-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.43",
+    "TP47-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.44",
+    "TP48-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.45",
+    "TP50-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.46",
+    "TP51-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.47",
+    "TP52-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.48",
+    "TP53-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.49",
+    "TP54-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.50",
+    "TP55-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.51",
+    "TP56-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.52",
+    "TP59-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.53",
+    "TP60-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.54",
+    "TP61-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.55",
+    "TP62-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.56",
+    "TP63-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.57",
+    "TP64-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.58",
+    "TP458-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.59",
+    "TP459-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.60",
+    "TP460-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.61",
+    "TP461-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.62",
+    "TP462-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "1.4",
+    "CFXD_Cluster Cluster status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "4.4",
+    "ons-esxi-03.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1",
+    "ons-esxi-04.cfxd.local HA/FT/DRS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2",
+    "ons-esxi-04.cfxd.local Event Logs",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.3",
+    "ons-esxi-04.cfxd.local Storage space",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.4",
+    "ons-esxi-04.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1",
+    "ons-esxi-05.cfxd.local HA/FT/DRS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.2",
+    "ons-esxi-05.cfxd.local Event Logs",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.3",
+    "ons-esxi-05.cfxd.local Storage space",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.4",
+    "ons-esxi-05.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.1",
+    "ons-esxi-06.cfxd.local HA/FT/DRS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.2",
+    "ons-esxi-06.cfxd.local Event Logs",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.3",
+    "ons-esxi-06.cfxd.local Storage space",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.4",
+    "ons-esxi-06.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.1",
+    "VMs System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2",
+    "VMs Windows Update",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.3",
+    "VMs Event Logs",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.4",
+    "VMs Apex AntiVirus",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1",
+    "ONS-AD-01 (primary) DNS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2",
+    "ONS-AD-01 (primary) NPS (Radius)",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.3",
+    "ONS-AD-01 (primary) CA",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.4",
+    "ONS-AD-01 (primary) System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.5",
+    "ONS-AD-01 (primary) Domain",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.1",
+    "ONS-AD-02 DNS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2",
+    "ONS-AD-02 NPS (Radius)",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.3",
+    "ONS-AD-02 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.4",
+    "ONS-AD-02 Domain",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.1",
+    "ONS-DEV-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "12.1",
+    "ONS-GBSVC-01 WSUS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "12.2",
+    "ONS-GBSVC-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.1",
+    "ONS-HAPROXY-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.1",
+    "ONS-HAPROXY-02 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.1",
+    "ONS-JH-CCTV System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.1",
+    "ONS-JH-MGMT System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "17.1",
+    "ONS-JH-SCADA System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.1",
+    "ONS-JH-SCADA-02 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "19.1",
+    "ONS-RSA-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "20.1",
+    "ONS-RSA-02 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.1",
+    "ONS-SCADA-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "22.1",
+    "ONS-SCADA-02 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.1",
+    "ONS-VSP-01 QW Connection",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "24.1",
+    "ONS-VSP-02 QW Connection",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "25.1",
+    "ONS-WEB-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "26.1",
+    "ONS-WEB-02 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.1",
+    "ONS-WHATSUP-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "28.1",
+    "PI Server System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "28.2",
+    "PI Server System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.1",
+    "TPC-GW System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.2",
+    "TPC-GW System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.3",
+    "TPC-GW System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.4",
+    "TPC-GW System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30",
+    "CFXD-QW-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31",
+    "ONS-AD-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32",
+    "ONS-AD-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33",
+    "ONS-DEV-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34",
+    "ONS-GBSVC-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "35",
+    "ONS-HAPROXY-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "36",
+    "ONS-HAPROXY-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "37",
+    "ONS-HIST-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "38",
+    "ONS-JH-CCTV.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "39",
+    "ONS-JH-MGMT.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "40",
+    "ONS-JH-SCADA.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "41",
+    "ONS-JH-SCADA-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "42",
+    "ONS-OMSRVZ-HIST System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "43",
+    "ONS-RSA-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "44",
+    "ONS-RSA-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "45",
+    "ONS-SCADA-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "46",
+    "ONS-SCADA-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "47",
+    "ONS-VCSA-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "48",
+    "ONS-VSP-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "49",
+    "ONS-VSP-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "50",
+    "ONS-WEB-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "51",
+    "ONS-WEB-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "52",
+    "ONS-WEB-Cluster.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "53",
+    "ONS-WHATSUP-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "告警表",
+    "缺 Alarm Category 或 Device Name",
+    "告警#2",
+    "Chart not updating",
+    "",
+    "",
+    "alarms"
+   ],
+   [
+    "警告",
+    "告警 vs 備註",
+    "告警 Reason 與檢查表 Note 不一致",
+    "告警#1",
+    "ONS-STORE-01 Device unreachable",
+    "Reason「Power supply replaced」",
+    "檢查表 Note「Device unreachable」",
+    "alarms"
+   ],
+   [
+    "警告",
+    "告警 vs 備註",
+    "告警 Reason 與檢查表 Note 不一致",
+    "告警#2",
+    "Chart not updating",
+    "Reason「Service restarted」",
+    "檢查表 Note「Fan speed high\nchecked on site」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "勾選 vs 告警",
+    "檢查表勾選 Warning/Failed，但 Alarm Summary 沒有列出",
+    "1.1.2",
+    "ONS-STORE-01 Event log",
+    "勾選「Warning」 Note「Fan speed high\nchecked on site」",
+    "Alarm Summary「沒有」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "勾選 vs 告警",
+    "檢查表勾選 Warning/Failed，但 Alarm Summary 沒有列出",
+    "1.2",
+    "ONS-HIST-01 PI Data Collection Manager",
+    "勾選「Warning」 Note「Fan speed high\nchecked on site」",
+    "Alarm Summary「沒有」",
+    "alarms"
+   ],
+   [
+    "錯誤",
+    "勾選 vs 告警",
+    "檢查表勾選 Warning/Failed，但 Alarm Summary 沒有列出",
+    "1.2",
+    "CFXD_Cluster Event Logs",
+    "勾選「Warning」 Note「Fan speed high\nchecked on site」",
+    "Alarm Summary「沒有」",
+    "alarms"
+   ],
+   [
+    "警告",
+    "Shift Record",
+    "Second Line Backup Support 空白",
+    "",
+    "",
+    "",
+    "",
+    "basic"
+   ],
+   [
+    "警告",
+    "核准人",
+    "未指定核准人（文件 Approval 欄會是空白）",
+    "",
+    "",
+    "",
+    "",
+    "basic"
+   ],
+   [
+    "警告",
+    "截圖",
+    "38 個章節沒有上傳截圖",
+    "",
+    "1 vCenter、2 WhatsUp Gold VM Monitor、3 PI System、4.1 ACC、4.2 AI、4.3 DI、4.4 Frame Sent、5.1 Veeam Backup、5.2 ONS-OMSRVZ-NAS Vestas VM Backup、6 Apex One、7 Tripwire、8 Kiwi Syslog…",
+    "",
+    "",
+    "screenshots"
+   ],
+   [
+    "提醒",
+    "跨日比對",
+    "1 項告警已解除（前一份有、這份沒有），請確認確實已排除",
+    "",
+    "CFXD_Cluster The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "",
+    "",
+    ""
+   ]
+  ],
+  "new_alarms": [],
+  "status_changes": [],
+  "summary_diff": []
+ },
+ "content_fingerprint": "f8432eaf44793b3b1e4a0b4c65e3430b24c3673bfdd13a7f47534a581d481b9e",
+ "cover_data": {
+  "alarm_false": 1,
+  "alarm_images": [],
+  "alarm_known": 1,
+  "alarm_new": 0,
+  "approver": "",
+  "author": "Imported Writer",
+  "contractor_doc_no": "RT230018-CFXD SLA-RP-000809",
+  "date_dot": "2026.11.16",
+  "doc_no": "CFXD-SCA-RLY-DPR-000909",
+  "first_line_officer": "Imported Writer",
+  "inspection_summary": "There was no issue record reported today.",
+  "issue_purpose": "IFI - Issue for Information",
+  "issues": [],
+  "month_label": "November 2026",
+  "onsite": [],
+  "onsite_images": [],
+  "onsite_summary": "There was no on-site work or system update performed today.",
+  "reports": [
+   [
+    "2026-11-03",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000896"
+   ],
+   [
+    "2026-11-15",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000908"
+   ],
+   [
+    "2026-11-16",
+    "Imported Writer",
+    "CFXD-SCA-RLY-DPR-000909"
+   ]
+  ],
+  "revision": 0,
+  "revisions": [
+   {
+    "approval": "",
+    "author": "Imported Writer",
+    "changes": "Issue for Information",
+    "date": "2026-11-16",
+    "rev": 0,
+    "status": "IFI"
+   }
+  ],
+  "second_line_support": "",
+  "system_updates": [],
+  "true_alarms": []
+ },
+ "pdf_filename": "CFXD-SCA-RLY-DPR-000909_0_IFI_2026-11-16_CFXD_SLA_Daily_Work_Report.pdf",
+ "screenshot_sections": [
+  {
+   "code": "1",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'vCenter'"
+  },
+  {
+   "code": "2",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'WhatsUp Gold VM Monitor'"
+  },
+  {
+   "code": "3",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'PI System'"
+  },
+  {
+   "code": "4",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'TPC Gateway'"
+  },
+  {
+   "code": "4.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'ACC'"
+  },
+  {
+   "code": "4.2",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'AI \\u200b'"
+  },
+  {
+   "code": "4.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'DI \\u200b'"
+  },
+  {
+   "code": "4.4",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'Frame Sent'"
+  },
+  {
+   "code": "5",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Veeam'"
+  },
+  {
+   "code": "5.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Veeam Backup'"
+  },
+  {
+   "code": "5.2",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'ONS-OMSRVZ-NAS Vestas VM Backup'"
+  },
+  {
+   "code": "6",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Apex One'"
+  },
+  {
+   "code": "7",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Tripwire'"
+  },
+  {
+   "code": "8",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Kiwi Syslog'"
+  },
+  {
+   "code": "9",
+   "images": [
+    "UPLOAD_DIR/3/imp1.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'Record TS'"
+  },
+  {
+   "code": "10",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'3PAR Store Server'"
+  },
+  {
+   "code": "11",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'HPE Store'"
+  },
+  {
+   "code": "12",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'NVR'"
+  },
+  {
+   "code": "13",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'SCADA'"
+  },
+  {
+   "code": "14",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-WAN-FW'"
+  },
+  {
+   "code": "14.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status'"
+  },
+  {
+   "code": "14.2",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "14.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'Security Events'"
+  },
+  {
+   "code": "15",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'OM-WAN-FW'"
+  },
+  {
+   "code": "15.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status'"
+  },
+  {
+   "code": "15.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "15.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'Security Events'"
+  },
+  {
+   "code": "16",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-OMSRVZ-FW'"
+  },
+  {
+   "code": "17",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-WAN-UTM'"
+  },
+  {
+   "code": "17.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "17.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "17.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "17.4",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "17.5",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'System Log'"
+  },
+  {
+   "code": "18",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-INT-UTM'"
+  },
+  {
+   "code": "18.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "18.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "18.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "18.4",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "18.5",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'System Log'"
+  },
+  {
+   "code": "19",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'OM-WAN-UTM'"
+  },
+  {
+   "code": "19.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "19.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "19.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "19.4",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "19.5",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'System Log'"
+  }
+ ],
+ "subject": "unspecified",
+ "title": "CFXD-SCA-RLY-DPR-000909 CFXD SLA Daily Work Report"
+}

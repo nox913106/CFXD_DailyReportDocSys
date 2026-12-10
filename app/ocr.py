@@ -1,8 +1,9 @@
 """截圖系統時間辨識（OCR）。規則沿用 RLY-ITO_DDoc_compare 的 screenshot_clocks / check_clocks：
 
-每張截圖都帶有拍攝當下的系統時鐘：一般是右下角 Windows 工作列（"8:11 AM / 10/10/2026"），
-全螢幕程式（SCADA HMI）在右上角（"9:07:25 AM 2026/10/10"）。只辨識這兩個區域，
-避免把畫面內容（告警清單、日誌）裡的日期誤認為截圖時間。
+每張截圖都帶有拍攝當下的系統時鐘，例如右下角的 Windows 工作列（"8:11 AM / 10/10/2026"），
+或全螢幕監控程式右上角的時鐘（"9:07:25 AM 2026/10/10"）。只辨識文件格式設定檔 ocr.regions 列出的區域，
+避免把畫面內容（告警清單、日誌）裡的日期誤認為截圖時間。設定檔 ocr.enabled = false 時不排入、不辨識，
+送審與核准也不等待辨識。
 
 OCR 引擎（rapidocr + onnxruntime）約佔 1 GB 記憶體、一張 1–2 秒，因此不在網頁程序裡執行，
 而是由背景服務 `flask --app wsgi ocr-worker` 依序處理上傳後排隊的截圖。
@@ -14,8 +15,8 @@ import re
 import time
 from datetime import datetime, timedelta
 
-CLOCK_REGIONS = [("taskbar", (0.85, 0.94, 1.0, 1.0)), ("top-right", (0.55, 0.0, 1.0, 0.07))]
-# 不要放寬工作列的裁切範圍：SCADA 截圖工作列正上方是告警清單，裡面的日期會被誤認為截圖日期。
+# 時鐘區域（名稱, (x0, y0, x1, y1) 佔畫面寬高的比例）在文件格式設定檔 ocr.regions。
+# 不要放寬工作列的裁切範圍：監控畫面的工作列正上方常是告警清單，裡面的日期會被誤認為截圖日期。
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
 # OCR 常把 ':' 讀成 '.'，也會把欄位黏在一起（"9.14.22AM2026/10/11"）
 TIME_RE = re.compile(r"(?<!\d)(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?\s*([AP]M)|(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?", re.I)
@@ -43,15 +44,53 @@ log = logging.getLogger(__name__)
 _ENGINE = None
 
 
-def find_dates(txt):
-    """OCR 文字中的日期（M/D/YYYY、YYYY/MM/DD、YYYY.MM.DD、YYYY-MM-DD、'Oct 10, 2026'），回傳 ISO 日期。"""
+def enabled():
+    """這個專案的文件格式設定檔是否做截圖時間辨識。"""
+    from .profile import current
+
+    return current().ocr.enabled
+
+
+def profile_regions():
+    """[(名稱, (x0, y0, x1, y1)), …]：設定檔 ocr.regions。"""
+    from .profile import current
+
+    return [(r.name, r.box) for r in current().ocr.regions]
+
+
+def region_label(box):
+    """時鐘區域在畫面上的位置（說明文字用），例如右下角、右上角。"""
+    x0, y0, x1, y1 = box
+    v = "上" if y1 <= 0.5 else ("下" if y0 >= 0.5 else "")
+    h = "右" if x0 >= 0.5 else ("左" if x1 <= 0.5 else "")
+    if v and h:
+        return f"{h}{v}角"
+    return f"{v}方" if v else (f"{h}側" if h else "中間")
+
+
+def regions_text():
+    """「右下角 / 右上角」：截圖分頁的說明文字。"""
+    out = []
+    for _, box in profile_regions():
+        label = region_label(box)
+        if label not in out:
+            out.append(label)
+    return " / ".join(out)
+
+
+def find_dates(txt, order="MDY"):
+    """OCR 文字中的日期（M/D/YYYY 或 D/M/YYYY、YYYY/MM/DD、YYYY.MM.DD、YYYY-MM-DD、'Oct 10, 2026'），回傳 ISO 日期。
+    order：a/b/YYYY 兩個數字都可能是月份時的解讀（"MDY" 月/日，"DMY" 日/月；設定檔 ocr.date_order）。"""
     out = []
     t = txt.replace("O", "0") if re.search(r"\d", txt) else txt
     for m in re.finditer(r"(?<!\d)(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})(?!\d)", t):
         out.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
     for m in re.finditer(r"(?<![\d.:])(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})(?!\d)", t):
         a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        out.append((y, a, b) if a <= 12 else (y, b, a))  # Windows en-US：M/D/YYYY
+        if order == "DMY":
+            out.append((y, b, a) if b <= 12 else (y, a, b))  # D/M/YYYY
+        else:
+            out.append((y, a, b) if a <= 12 else (y, b, a))  # Windows en-US：M/D/YYYY
     for m in re.finditer(r"\b([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})", txt):
         mo = MONTHS.get(m.group(1).lower())
         if mo:
@@ -92,8 +131,10 @@ def warm_up():
     return time.time() - t
 
 
-def read_clock(path, ocr=None):
-    """辨識一張截圖的系統時鐘。ocr(np.ndarray) -> 文字清單；預設使用 rapidocr。"""
+def read_clock(path, ocr=None, regions=None, order="MDY"):
+    """辨識一張截圖的系統時鐘。ocr(np.ndarray) -> 文字清單；預設使用 rapidocr。
+    regions：[(名稱, (x0, y0, x1, y1))]，None = 目前設定檔的 ocr.regions（需在 app context 中）；
+    order：日期順序（設定檔 ocr.date_order）。"""
     import numpy as np
     from PIL import Image
 
@@ -103,16 +144,18 @@ def read_clock(path, ocr=None):
         def ocr(arr):
             return list(eng(arr).txts or [])
 
+    if regions is None:
+        regions = profile_regions()
     img = Image.open(path).convert("RGB")
     W, H = img.size
     rec = {"region": None, "text": "", "dates": [], "time": "", "status": "no_clock", "ocr": {}}
-    for name, (x0, y0, x1, y1) in CLOCK_REGIONS:
+    for name, (x0, y0, x1, y1) in regions:
         c = img.crop((int(W * x0), int(H * y0), int(W * x1), int(H * y1)))
         sc = max(1, min(4, int(1200 / max(1, c.size[0]))))
         c = c.resize((c.size[0] * sc, c.size[1] * sc), Image.LANCZOS)
         txt = " ".join(ocr(np.array(c)))
         rec["ocr"][name] = txt
-        ds = find_dates(txt)
+        ds = find_dates(txt, order)
         tm = TIME_RE.search(txt)
         if ds and tm:  # 時鐘一定同時顯示時間與日期
             rec.update(region=name, text=txt, dates=sorted(set(ds)), time=tm.group(0), status="ok")
@@ -149,7 +192,8 @@ def status_for(img, doc_date_iso):
 
 
 def queue_image(img):
-    if img.kind in ("screenshot", "staged"):
+    """截圖排入背景辨識；設定檔不做辨識（ocr.enabled = false）時什麼都不做。"""
+    if img.kind in ("screenshot", "staged") and enabled():
         img.ocr_status = "pending"
         img.ocr_result = None
         img.ocr_error = None
@@ -185,6 +229,10 @@ def process_one(db, ReportImage, path_of, ocr=None):
     img = claim_next(db, ReportImage)
     if img is None:
         return False
+    from .profile import current
+
+    order = current().ocr.date_order  # 在 app context 中取得（辨識期間不再讀設定檔）
+    clock_regions = profile_regions()
     t = time.time()
     iid = img.id
     _current.update(id=iid, since=t)
@@ -192,7 +240,7 @@ def process_one(db, ReportImage, path_of, ocr=None):
     try:
         path = path_of(img)
         db.session.rollback()  # 只讀了這張截圖：結束交易，辨識（數秒～數十秒）期間不閒置在交易中、不擋還原等 DDL
-        rec = read_clock(path, ocr=ocr)
+        rec = read_clock(path, ocr=ocr, regions=clock_regions, order=order)
     except Exception as e:  # 單張失敗不影響其他截圖
         log.exception("截圖 %s 辨識失敗", iid)
         err, rec = str(e)[:500], {"status": "error"}
@@ -260,6 +308,16 @@ def run_worker(app, once=False, idle_seconds=5):
         return os.path.join(app.config["UPLOAD_DIR"], str(img.report_id), img.filename)
 
     with app.app_context():
+        if not enabled():
+            # 這個專案的文件格式設定檔不做截圖時間辨識：不載入模型（約 1 GB 記憶體），只寫心跳
+            log.warning("文件格式設定檔 %s 不做截圖時間辨識，OCR 背景服務閒置", app.config.get("DR_PROFILE"))
+            while True:
+                heartbeat({"done": 0, "pid": os.getpid(), "disabled": True})
+                db.session.commit()
+                if once:
+                    return
+                db.session.remove()
+                time.sleep(HEARTBEAT_EVERY)
         sec = warm_up()  # 先載入模型，失敗就直接結束並顯示原因
         log.warning("OCR 背景服務啟動（模型載入 %.1f 秒）", sec)
         if not once:

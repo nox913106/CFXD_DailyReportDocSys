@@ -141,7 +141,7 @@ def warroom():
         return redirect(url_for("settings.warroom"))
     warn, alert = wr.thresholds()
     return render_template("admin_warroom.html", tab="warroom", types=wr.TYPES, enabled=wr.enabled_types(),
-                           warn=warn, alert=alert, keywords=wr.known_keywords())
+                           warn=warn, alert=alert, keywords=wr.known_keywords(), launched_kw=wr.launched_keyword())
 
 
 @bp.route("/sysinfo")
@@ -183,7 +183,7 @@ def ai():
     recent = AIUsage.query.order_by(AIUsage.id.desc()).limit(30).all()
     return render_template("settings.html", tab="ai", s=s, rows=rows, recent=recent, presets=prov.PRESETS,
                            groups=prov.GROUP_LABELS, billing=prov.BILLING, kinds=prov.KINDS,
-                           default_prompt=prov.DEFAULT_SYSTEM_PROMPT, usable=sum(1 for *_, b in rows if not b))
+                           default_prompt=prov.default_system_prompt(), usable=sum(1 for *_, b in rows if not b))
 
 
 def _int(name, lo, hi, default):
@@ -232,7 +232,7 @@ def general():
 def prompt():
     text = request.form.get("ai_system_prompt", "").strip()
     if request.form.get("reset") == "1" or not text:
-        text = prov.DEFAULT_SYSTEM_PROMPT
+        text = prov.default_system_prompt()
     prov.set_setting("ai_system_prompt", text, current_user)
     _audit("ai_settings", "提示詞", f"{len(text)} 字")
     db.session.commit()

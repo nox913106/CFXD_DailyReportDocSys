@@ -286,7 +286,7 @@ def test_restore_legacy_sqlite_backup(app, tmp_path):
         assert 0 < newer_x < 15
     legacy = os.path.join(root, "20251231-235959-v4ab")
     os.makedirs(os.path.join(legacy, "files", "fonts"))
-    make_legacy_sqlite(os.path.join(legacy, "dailyreport.db"))
+    make_legacy_sqlite(os.path.join(legacy, "dailyreport.db"), app)
     con = sqlite3.connect(os.path.join(legacy, "dailyreport.db"))
     con.execute("PRAGMA journal_mode=WAL")  # 與 v4 相同
     con.execute("INSERT INTO app_setting (key, value) VALUES ('backup_dir', ?)",  # v4 設定頁明確填的位置（轉換時已搬走）
@@ -460,3 +460,100 @@ def test_restore_refuses_backup_from_newer_schema(app):
         assert len(os.listdir(root)) == n_before  # 沒有產生還原前備份
         nrev = _clone(root, name, "20990101-000000-nrev", alembic_rev=None)
         assert backup.dump_revision(nrev) == head_revision()
+
+
+def test_backup_records_profile_and_restore_refuses_other_profile(app):
+    """meta.json 記錄文件格式設定檔；內建設定檔不複製檔案。備份屬於其他設定檔時在任何變更之前拒絕還原；
+    v5.1.0 以前的備份沒有記錄：專案 cfxd 與 v4 舊備份視為 cfxd，其他提醒後繼續還原。"""
+    from app import backup, profile, sysconf
+
+    with app.app_context():
+        P = profile.current()
+        name, _ = backup.create("manual")
+        root = sysconf.backup_dir()
+        meta = json.load(open(os.path.join(root, name, "meta.json")))
+        assert meta["profile"] == {"id": "cfxd", "version": P.version, "sha256": P.sha256, "source": "builtin"}
+        assert not os.path.exists(os.path.join(root, name, backup.PROFILE_TREE))
+
+        other = dict(meta["profile"], id="demo")
+        _clone(root, name, "20200101-000000-demo", profile=other)
+        n_before = len(os.listdir(root))
+        with pytest.raises(backup.BackupError, match="備份屬於文件格式設定檔「demo」，此專案是「cfxd」"):
+            backup.restore("20200101-000000-demo")
+        assert len(os.listdir(root)) == n_before  # 沒有產生還原前備份
+        res = app.test_cli_runner().invoke(args=["restore-backup", "20200101-000000-demo"])
+        assert res.exit_code != 0 and "此專案是「cfxd」" in res.output
+
+        old = _clone(root, name, "20200101-000000-pre5", profile=None)
+        assert backup.backup_profile_id(backup._meta(old)) is None  # 專案 test，v5.1.0 以前：無法確認
+        notes = []
+        backup.restore("20200101-000000-pre5", notes=notes)
+        assert len(notes) == 1 and "v5.1.0 以前的備份" in notes[0]
+        assert profile.db_profile_id() == "cfxd"
+
+    assert backup.backup_profile_id({"project": "cfxd"}) == "cfxd"
+    assert backup.backup_profile_id({}, legacy=True) == "cfxd"
+    assert backup.backup_profile_id({"project": "te"}) is None
+    assert backup.backup_profile_id({"project": "cfxd", "profile": {"id": "te"}}) == "te"
+
+
+@pytest.fixture
+def demo_profile_app(monkeypatch, make_database):
+    from conftest import profile_env
+
+    from app import create_app
+
+    monkeypatch.setenv("AUTH_MODE", "dev")
+    monkeypatch.setenv("FLASK_DEBUG", "1")
+    monkeypatch.setenv("SECRET_KEY", "test")
+    monkeypatch.setenv("DATABASE_URL", make_database("demo"))
+    profile_env(monkeypatch, "demo")
+    app = create_app()
+    app.config["TESTING"] = True
+    return app
+
+
+def test_backup_archives_external_profile(demo_profile_app):
+    """外部設定檔（/etc/rallydrs/<專案>/profile）的 profile.toml 與種子檔放進備份的 profile/，列入 SHA256SUMS；
+    還原時設定檔本身不變，備份中的設定檔與目前的不同時提醒；其他設定檔的備份拒絕。"""
+    from conftest import DEMO_PROFILE_DIR
+
+    from app import backup, profile, sysconf
+
+    app = demo_profile_app
+    with app.app_context():
+        P = profile.current()
+        name, _ = backup.create("manual")
+        root = sysconf.backup_dir()
+        path = os.path.join(root, name)
+        meta = json.load(open(os.path.join(path, "meta.json")))
+        assert meta["profile"] == {"id": "demo", "version": P.version, "sha256": P.sha256, "source": DEMO_PROFILE_DIR}
+        tree = os.path.join(path, backup.PROFILE_TREE)
+        rels = sorted(os.path.relpath(os.path.join(d, f), tree) for d, _, fs in os.walk(tree) for f in fs)
+        assert rels == ["profile.toml", "seed/checklist.json", "seed/screenshot_sections.json"]
+        for rel in rels:
+            assert _sha(os.path.join(tree, rel)) == _sha(os.path.join(DEMO_PROFILE_DIR, rel))
+        sums = open(os.path.join(path, "SHA256SUMS")).read()
+        assert f"{_sha(os.path.join(tree, 'profile.toml'))}  ./profile/profile.toml" in sums
+        assert profile.profile_sha256({r: open(os.path.join(tree, r), "rb").read() for r in rels}) == P.sha256
+        backup.verify(path)
+
+        notes = []
+        backup.restore(name, notes=notes)
+        assert notes == [] and profile.db_profile_id() == "demo"
+
+        newer = _clone(root, name, "20200101-000000-prof", profile=dict(meta["profile"], sha256="0" * 64))
+        with open(os.path.join(newer, "SHA256SUMS"), "a") as fh:
+            fh.writelines(ln for ln in open(os.path.join(path, "SHA256SUMS")) if "./profile/" in ln)
+        notes = []
+        backup.restore("20200101-000000-prof", notes=notes)
+        assert len(notes) == 1 and "與目前使用的" in notes[0] and "profile install" in notes[0]
+
+        with open(os.path.join(newer, backup.PROFILE_TREE, "profile.toml"), "ab") as fh:
+            fh.write(b"\n# changed\n")
+        with pytest.raises(backup.BackupError, match="profile/profile.toml 檢查碼不符"):
+            backup.verify(newer)
+
+        _clone(root, name, "20200101-000000-cfxd", profile=dict(meta["profile"], id="cfxd"))
+        with pytest.raises(backup.BackupError, match="備份屬於文件格式設定檔「cfxd」，此專案是「demo」"):
+            backup.restore("20200101-000000-cfxd")

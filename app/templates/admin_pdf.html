@@ -12,7 +12,7 @@
   {% else %}
   <div class="flash error">尚未上傳範本，日報無法產生 PDF。</div>
   {% endif %}
-  <p class="hint">PDF 依照「CFXD SLA - SCADA Daily Inspection CheckList.xlsx」的排版產生。上傳時會檢查是否含有必要的工作表；
+  <p class="hint">PDF 依照「{{ PROFILE.workbook.template_display_name }}」的排版產生。上傳時會檢查是否含有必要的工作表；
     更新後已產生的 PDF 快取會清除，上一版範本保留一份備份。</p>
   <form method="post" action="{{ url_for('settings.pdf_template') }}" enctype="multipart/form-data" class="actions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

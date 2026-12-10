@@ -259,9 +259,10 @@ def _run_job(job):
         elif job.kind == "restore":
             username = user.username if user else ""
             newer = _audit_since(info["param"])
-            pre = backup.restore(info["param"], user)
+            notes = []
+            pre = backup.restore(info["param"], user, notes=notes)
             # 資料庫已換成備份當時的內容：這筆工作與稽核紀錄要重新寫入（原本的 job 物件已不能用）
-            msg, ok = f"已還原 {info['param']}；還原前的資料已備份為 {pre}", True
+            msg, ok = f"已還原 {info['param']}；還原前的資料已備份為 {pre}" + "".join(f"；注意：{n}" for n in notes), True
             actor = User.query.filter_by(username=username).first() if username else None
             info["requested_by_id"] = actor.id if actor else None
             end_stale_jobs()

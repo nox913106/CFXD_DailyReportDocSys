@@ -6,7 +6,7 @@
 import os
 import re
 import shutil
-from datetime import date, datetime
+from datetime import datetime
 
 from flask import abort, current_app, flash, redirect, render_template, request, send_file, url_for
 from flask_login import current_user
@@ -630,9 +630,9 @@ def pdf():
 
 def required_sheets():
     # PDF 實際讀取的工作表名稱（不是網頁上的分頁標題）
-    from .pdf.report_pdf import SHEETS
+    from .pdf.report_pdf import print_sheets
 
-    return list(SHEETS)
+    return print_sheets()
 
 
 @bp.route("/pdf/template", methods=["GET", "POST"])
@@ -757,7 +757,8 @@ AUDIT_LABELS = {"delete_report": "刪除日報", "set_role": "變更角色", "se
                 "sys_settings": "系統設定", "local_account": "本機緊急帳號", "backup": "備份", "restore": "還原",
                 "delegation": "代理權限", "checklist_items": "檢查項目", "import_report": "匯入歷史日報",
                 "delete_auth_fail": "刪除身分確認失敗", "restore_request": "要求還原", "restore_auth_fail": "還原身分確認失敗", "backup_del_auth_fail": "刪除備份身分確認失敗", "backup_dl_auth_fail": "下載備份身分確認失敗", "login_fail": "登入失敗", "login_locked": "登入暫時鎖定", "login_unlock": "解除登入鎖定", "session_revoke": "強制登出",
-                "audit_export": "匯出稽核紀錄", "sysinfo_export": "下載系統資訊", "upgrade": "升級程式", "images_export": "下載原始圖檔", "ai_backfill": "補產生 AI 分析", "audit_retention": "稽核保存天數", "audit_purge": "清除過期稽核紀錄"}
+                "audit_export": "匯出稽核紀錄", "sysinfo_export": "下載系統資訊", "upgrade": "升級程式", "images_export": "下載原始圖檔", "ai_backfill": "補產生 AI 分析", "audit_retention": "稽核保存天數", "audit_purge": "清除過期稽核紀錄",
+                "profile_adopt": "更換文件格式設定檔"}
 
 
 def recent_audit(limit=50):
@@ -773,10 +774,20 @@ LINK_SCOPES = {"organization": "公司內部（需登入公司帳號）", "anony
                "none": "不建立分享連結（沿用文件庫權限，只給檔案網址）"}
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-MAIL_SAMPLE = {"doc_no": "CFXD-SCA-RLY-DPR-000903", "contractor_doc_no": "RT230018-CFXD SLA-RP-000803",
-               "date": "2026-11-10", "yyyymmdd": "20261110", "month_range": "20261101-1130", "revision": 0, "filename": "CFXD-SCA-RLY-DPR-000903_0_IFI_2026-11-10.pdf",
-               "md5": "0123456789abcdef0123456789abcdef", "sha256": "…",
-               "link": "https://contoso.sharepoint.com/:b:/s/CFXD/xyz", "approver": "Alan Lin"}
+
+
+def mail_sample():
+    """日報 Mail 預覽與測試信的範例資料：文件編號、檔名依目前的文件格式設定檔產生（範例日期 teams.SAMPLE_DATE）。"""
+    from . import teams
+    from .graph import month_values
+    from .pdf.report_pdf import pdf_filename
+
+    r = teams.sample_report()
+    m = month_values(r.report_date)
+    return {"doc_no": r.doc_no, "contractor_doc_no": r.contractor_doc_no, "date": r.report_date.isoformat(),
+            "yyyymmdd": m["yyyymmdd"], "month_range": m["month_range"], "revision": r.revision,
+            "filename": pdf_filename(r), "md5": "0123456789abcdef0123456789abcdef", "sha256": "…",
+            "link": "https://contoso.sharepoint.com/:b:/s/DailyReport/xyz", "approver": teams.SAMPLE_NAME}
 
 
 def _teams_keys():
@@ -923,12 +934,13 @@ def _render_report_mail(c, tracking=None):
     """範例資料；tracking = (檔名, 連結) 時用實際查到的追蹤檔（測試信），否則用範例。"""
     from .delivery import _Fmt
     from .graph import _fill
+    from .teams import SAMPLE_DATE
 
     import html as _html
 
-    name = _fill(c.get("tracking_name") or "", date(2026, 11, 10))
-    values = {**MAIL_SAMPLE, "tracking_name": name,
-              "tracking_link": "https://contoso.sharepoint.com/:x:/s/CFXD/（寄出時依檔名自動查找當月檔案）"}
+    name = _fill(c.get("tracking_name") or "", SAMPLE_DATE)
+    values = {**mail_sample(), "tracking_name": name,
+              "tracking_link": "https://contoso.sharepoint.com/:x:/s/DailyReport/（寄出時依檔名自動查找當月檔案）"}
     if tracking:
         values.update(tracking_name=tracking[0], tracking_link=tracking[1])
     subject = _Fmt().format(c["mail_subject"] or "", **values)

@@ -1,17 +1,19 @@
-"""把過去已結案日報的 CheckList Excel（CFXD SLA - SCADA Daily Inspection CheckList_*.xlsx）匯入成已結案日報。
+"""把過去已結案日報的 CheckList Excel（檔名見文件格式設定檔 workbook.import_glob）匯入成已結案日報。
 
 用途：跨日比對基準、告警歷程（365 天）、檢查結果.md / RAG 的歷史資料。
+工作表名稱、Alarm Summary 的儲存格位置、文件編號格式都來自文件格式設定檔（profile）；以下的儲存格位置以內建設定檔為例。
 
 - 一個檔案 = 一天。日期取 Alarm Summary 的 Inspection Date（I2），讀不到時用檔名中的日期。
 - 內容不做任何修改：原始 Excel 逐位元保存（SHA-256 可查證），PDF 的 CheckList 部分直接用原始 Excel
   的儲存格值與版面畫出，不經過系統範本；撰寫人顯示 Excel 上的 Recorded By 原文。
 - 另外解析進資料庫（跨日比對、告警歷程、檢查結果用）：Inspection Time、Revision、Recorded By、文件編號、
-  Alarm Summary 每一列、四張檢查表每一項的 Normal / Warning / Failed 與 Note；文字原樣保存，不去空白、不截斷。
+  Alarm Summary 每一列、各檢查表每一項的 Normal / Warning / Failed 與 Note；文字原樣保存，不去空白、不截斷。
 - 匯入後由維護服務產生正式 PDF（封面 + 原始 Excel 的 CheckList），出現在「正式文件」頁；不上傳、不寄信。
 - Excel 裡沒有的（封面的值班 / 問題 / 現場 / 告警記錄、照片、截圖、核准人）不會有。
 - 檢查表依每列的文字對應到系統的檢查項目（checklist_template），舊版範本多出或少的項目列在警告中。
 - 該日期已經有日報 → 略過（不覆蓋）；同一個檔案再匯入一次也會因此略過。
-- New / Known / False Alarm：False = 標 Y 的列數；New = 前一份正式日報沒有的告警；Known = 其餘。
+- New / Known / False Alarm：False = 標 Y 的列數；New = 前一份正式日報沒有的告警；Known = 其餘
+  （設定檔 report.alarm_counts = false 時不計算，一律 0）。
 """
 
 import datetime as dt
@@ -24,8 +26,8 @@ from dataclasses import dataclass, field
 
 from flask import current_app
 
-from . import db, docno
-from .checklist_template import CHECK_COLS, align, item_key, sheet_rows
+from . import db
+from .checklist_template import align, check_cols, item_key, sheet_rows
 from .models import note_says_not_launched
 from .models import (
     OFFICIAL_STATUSES,
@@ -39,11 +41,8 @@ from .models import (
     ReviewLog,
     User,
 )
+from .profile import current
 
-REQUIRED_SHEETS = ["Alarm Summary"] + [v[0] for v in CHECK_COLS.values()]
-ALARM_FIRST_ROW = 7
-DOC_RE = re.compile(r"CFXD-SCA-RLY-DPR-\d{6}")
-CONTRACTOR_RE = re.compile(r"RT\d{6}-CFXD SLA-RP-\d{6}")
 DATE_RES = [re.compile(r"(20\d\d)[-._](\d\d)[-._](\d\d)"), re.compile(r"(20\d\d)(\d\d)(\d\d)")]
 MAX_BYTES = 30 * 1024 * 1024
 
@@ -52,12 +51,22 @@ class ImportError_(ValueError):
     pass
 
 
+def required_sheets():
+    """匯入的 Excel 必須有的工作表：Alarm Summary + 各檢查表工作表（文件格式設定檔）。"""
+    P = current()
+    return [P.workbook.alarm_summary.sheet] + [s.workbook_sheet for s in P.sheets]
+
+
+def _default_time():
+    return current().report.default_inspection_time
+
+
 @dataclass
 class Parsed:
     filename: str
     sha256: str
     report_date: dt.date = None
-    inspection_time: str = "10:00 AM"
+    inspection_time: str = field(default_factory=_default_time)
     revision: int = 0
     author: str = ""
     doc_no: str = ""
@@ -92,16 +101,17 @@ def _date_from_text(s):
 
 
 def _time(v):
+    r = current().report
     if isinstance(v, dt.datetime):
         v = v.time()
     if isinstance(v, dt.time):
-        return v.strftime("%I:%M %p")
+        return v.strftime(r.import_time_format)
     if isinstance(v, (int, float)) and 0 <= v < 1:  # Excel 時間序號
         minutes = round(v * 24 * 60)
-        return dt.time(minutes // 60 % 24, minutes % 60).strftime("%I:%M %p")
+        return dt.time(minutes // 60 % 24, minutes % 60).strftime(r.import_time_format)
     if isinstance(v, str) and v.strip():
         return v  # 原文
-    return "10:00 AM"
+    return r.default_inspection_time
 
 
 def _text(v):
@@ -128,63 +138,73 @@ def parse(filename, data):
         wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     except Exception as e:  # noqa: BLE001
         raise ImportError_(f"無法開啟：{e}") from e
-    missing = [s for s in REQUIRED_SHEETS if s not in wb.sheetnames]
+    missing = [s for s in required_sheets() if s not in wb.sheetnames]
     if missing:
         raise ImportError_("缺少工作表：" + "、".join(missing) + "（不是 CheckList 日報）")
 
+    P = current()
+    AS = P.workbook.alarm_summary
     p = Parsed(filename=filename, sha256=hashlib.sha256(data).hexdigest(), data=data)
-    ws = wb["Alarm Summary"]
-    p.report_date = _date(ws["I2"].value) or _date_from_text(filename)
+    ws = wb[AS.sheet]
+    p.report_date = _date(ws[AS.date_cell].value) or _date_from_text(filename)
     if not p.report_date:
-        raise ImportError_("讀不到日期（Alarm Summary 的 I2 或檔名中的日期）")
+        raise ImportError_(f"讀不到日期（{AS.sheet} 的 {AS.date_cell} 或檔名中的日期）")
     file_day = _date_from_text(filename)
     if file_day and file_day != p.report_date:
-        p.errors.append(f"日期不一致：檔名是 {file_day}，Alarm Summary 的 Inspection Date（I2）是 {p.report_date}")
-    p.inspection_time = _time(ws["I3"].value)
+        p.errors.append(f"日期不一致：檔名是 {file_day}，{AS.sheet} 的 Inspection Date（{AS.date_cell}）是 {p.report_date}")
+    p.inspection_time = _time(ws[AS.time_cell].value)
     try:
-        p.revision = max(0, int(float(ws["I4"].value or 0)))
+        p.revision = max(0, int(float(ws[AS.revision_cell].value or 0)))
     except (TypeError, ValueError):
         p.revision = 0
-    p.author = _text(ws["I5"].value)
-    docs, contractors = {}, {}  # 編號 -> [工作表!儲存格]
+    p.author = _text(ws[AS.author_cell].value)
+    numbers = P.doc_numbers
+    found = [{} for _ in numbers]  # 每個編號欄位：編號 -> [工作表!儲存格]
     for sheet in wb.worksheets:
-        for row in sheet.iter_rows(max_row=8):
+        for row in sheet.iter_rows(max_row=P.workbook.docno_scan_rows):
             for c in row:
                 if isinstance(c.value, str):
-                    for m in DOC_RE.finditer(c.value):
-                        docs.setdefault(m[0], []).append(f"{sheet.title}!{c.coordinate}")
-                    for m in CONTRACTOR_RE.finditer(c.value):
-                        contractors.setdefault(m[0], []).append(f"{sheet.title}!{c.coordinate}")
-    expect_doc, expect_con = docno.doc_no(p.report_date), docno.contractor_doc_no(p.report_date)
+                    for n, hits in zip(numbers, found):
+                        for m in n.import_regex.finditer(c.value):
+                            hits.setdefault(m[0], []).append(f"{sheet.title}!{c.coordinate}")
+    expect = P.doc_values(p.report_date)
 
     def where(cells):
         return "、".join(cells[:4]) + (f" 等 {len(cells)} 處" if len(cells) > 4 else "")
 
-    # 文件編號依日期固定（docno 規則）：Excel 內的編號必須等於該日期的正確編號，而且各工作表一致
-    for value, cells in docs.items():
-        if value != expect_doc:
-            p.errors.append(f"文件編號錯誤：{p.report_date} 的正確文件編號是 {expect_doc}，"
-                            f"但 Excel 填的是 {value}（{where(cells)}）")
-    for value, cells in contractors.items():
-        if value != expect_con:
-            p.errors.append(f"承包商文件編號錯誤：{p.report_date} 應為 {expect_con}，但 Excel 填的是 {value}（{where(cells)}）")
-    p.doc_no = expect_doc
-    p.contractor_doc_no = expect_con if contractors else ""
-    if not docs:
-        p.warnings.append(f"Excel 裡沒有文件編號，依日期推算為 {expect_doc}")
+    # 文件編號依日期固定（設定檔的編號規則）：Excel 內的編號必須等於該日期的正確編號，而且各工作表一致
+    for i, (n, hits) in enumerate(zip(numbers, found)):
+        want = expect[n.field]
+        for value, cells in hits.items():
+            if value == want:
+                continue
+            if i == 0:
+                p.errors.append(f"文件編號錯誤：{p.report_date} 的正確文件編號是 {want}，"
+                                f"但 Excel 填的是 {value}（{where(cells)}）")
+            else:
+                p.errors.append(f"承包商文件編號錯誤：{p.report_date} 應為 {want}，但 Excel 填的是 {value}（{where(cells)}）")
+    for n, hits in zip(numbers, found):
+        want = expect[n.field]
+        if n.import_missing == "warn":
+            setattr(p, n.field, want)
+            if not hits:
+                p.warnings.append(f"Excel 裡沒有文件編號，依日期推算為 {want}")
+        else:  # auto：Excel 沒有時留空，建立日報時依日期自動產生
+            setattr(p, n.field, want if hits else "")
 
-    for r in range(ALARM_FIRST_ROW, ws.max_row + 1):
-        vals = {c: _text(ws[f"{c}{r}"].value) for c in "CDEFGHI"}
-        if not any(vals[c].strip() for c in "CDEFG"):
+    cols = AS.columns
+    read_cols = list(dict.fromkeys([*cols.values(), *AS.presence_columns]))
+    yes = AS.false_alarm_yes.upper()
+    for r in range(AS.first_row, ws.max_row + 1):
+        vals = {c: _text(ws[f"{c}{r}"].value) for c in read_cols}
+        if not any(vals[c].strip() for c in AS.presence_columns):
             continue
-        p.alarms.append({
-            "category": vals["C"], "item": vals["D"], "device_name": vals["E"],
-            "description": vals["F"], "reason": vals["G"],
-            "false_alarm": "Y" if vals["H"].strip().upper().startswith("Y") else "N", "note": vals["I"],
-        })
+        row = {k: vals[c] for k, c in cols.items()}
+        row["false_alarm"] = "Y" if row["false_alarm"].strip().upper().startswith(yes) else "N"
+        p.alarms.append(row)
 
     items_all = ChecklistItem.query.order_by(ChecklistItem.sheet, ChecklistItem.order, ChecklistItem.id).all()
-    for sheet, (name, cn, cw, cf, cnote) in CHECK_COLS.items():
+    for sheet, (name, cn, cw, cf, cnote) in check_cols().items():
         sws = wb[name]
         active = [i for i in items_all if i.sheet == sheet and i.active]
         inactive = {}
@@ -286,6 +306,8 @@ def import_one(filename, data, user, dry_run=False):
         return out
 
     # 撰寫人顯示 Excel 的 Recorded By 原文（Report.author_name）；author_id 只是資料庫需要的關聯
+    P = current()
+    counts = P.report.alarm_counts
     author = _match_author(p.author)
     now = dt.datetime.now()
     rel = os.path.join("imported_xlsx", f"{p.report_date:%Y}", f"{p.sha256}.xlsx")
@@ -294,10 +316,10 @@ def import_one(filename, data, user, dry_run=False):
     with open(full + ".part", "wb") as fh:
         fh.write(p.data)
     os.replace(full + ".part", full)
-    new, known, false = _counts(p.report_date, p.alarms)
+    new, known, false = _counts(p.report_date, p.alarms) if counts else (0, 0, 0)
+    docs = {f: getattr(p, f) or auto for f, auto in P.doc_values(p.report_date).items()}
     report = Report(
-        report_date=p.report_date, doc_no=p.doc_no,
-        contractor_doc_no=p.contractor_doc_no or docno.contractor_doc_no(p.report_date),
+        report_date=p.report_date, **docs,
         revision=p.revision, inspection_time=p.inspection_time, author_id=(author or user).id,
         first_line_officer=p.author, status="closed", updated_by_id=user.id,
         alarm_new=new, alarm_known=known, alarm_false=false,
@@ -327,13 +349,13 @@ def import_one(filename, data, user, dry_run=False):
     db.session.add(AuditLog(action="import_report", actor_id=user.id, target=p.doc_no,
                             detail=f"{p.report_date} 從 {filename} 匯入"))
     db.session.flush()
-    nxt = _recount_next(p.report_date)
+    nxt = _recount_next(p.report_date) if counts else None
     regen = _regenerate_later(p.report_date, nxt, user, filename)
     db.session.commit()
     if regen:
         p.warnings.append(f"已排入重新產生正式 PDF（Reports Control 與告警統計要包含這一天）：{'、'.join(regen)}")
     out.update(status="imported", report_id=report.id, warnings=p.warnings,
-               message=f"已匯入：告警 {len(p.alarms)} 筆（New {new} / Known {known} / False {false}）")
+               message=f"已匯入：告警 {len(p.alarms)} 筆" + (f"（New {new} / Known {known} / False {false}）" if counts else ""))
     return out
 
 

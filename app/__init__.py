@@ -30,9 +30,11 @@ login_manager.login_message = "請先登入。"
 PROJECT_RE = re.compile(r"^[a-z][a-z0-9]{1,15}$")
 MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrations")
 # 這些指令要在資料庫結構還不是最新版時執行（建立 / 升級資料表、寫入主檔、從 SQLite 轉入、
-# 升級失敗後從備份救援、升級前備份、主機指令讀取備份位置、健檢列出「結構版本」），不檢查 Alembic 版本。
+# 升級失敗後從備份救援、升級前備份、主機指令讀取備份位置、健檢列出「結構版本」、升級前確認設定檔），
+# 不檢查 Alembic 版本與設定檔綁定。
 # backup / config-get 只用到每個版本都有的資料表（report、audit_log、alembic_version、app_setting）
-PRE_HEAD_COMMANDS = ("db", "seed", "migrate-from-sqlite", "restore-backup", "backup", "config-get", "doctor-json")
+PRE_HEAD_COMMANDS = ("db", "seed", "migrate-from-sqlite", "restore-backup", "backup", "config-get", "doctor-json",
+                     "profile")
 
 
 class _Request(Request):
@@ -111,6 +113,12 @@ def create_app(config=None):
     if not PROJECT_RE.match(project):
         raise RuntimeError(f"DR_PROJECT={project!r} 格式不正確：需 2～16 個字元，小寫英文字母開頭，只能用小寫英數字")
 
+    # 文件格式設定檔：每個程序只載入一個，之後不能更換（DR_PROFILE / DR_PROFILE_DIR；
+    # 未設定時用與專案代號同名的內建設定檔，見 app/profile）
+    from . import profile
+
+    prof = profile.select(config, project, debug or testing)
+
     # 資料目錄：正式環境是 /var/lib/rallydrs/<專案>/instance；開發模式未設定時用程式目錄下的 instance/
     instance_dir = (os.environ.get("DR_INSTANCE_DIR") or "").strip()
     if instance_dir:
@@ -176,6 +184,7 @@ def create_app(config=None):
         REMEMBER_COOKIE_PATH="/",
     )
     app.config.update(config)
+    profile.attach(app, prof)  # app.extensions["profile"]、DR_PROFILE / DR_PROFILE_SHA、Jinja 的 PROFILE
     os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
     if os.environ.get("BEHIND_PROXY") == "1":
         # nginx 反向代理：信任一層 X-Forwarded-For / X-Forwarded-Proto（取得真實 IP 與 https）
@@ -292,7 +301,7 @@ def create_app(config=None):
 
     app.jinja_env.globals.update(STATUS_LABELS=models.STATUS_LABELS, RESULT_LABELS=models.RESULT_LABELS,
                                  REVIEW_ACTION_LABELS=models.REVIEW_ACTION_LABELS,
-                                 ocr_status=ocr.status_for, ocr_clock=ocr.clock_of)
+                                 ocr_status=ocr.status_for, ocr_clock=ocr.clock_of, ocr_regions_text=ocr.regions_text)
     app.jinja_env.filters["ai_html"] = ai.md_to_html
     from .doctor import LEVEL_LABELS
 
@@ -344,12 +353,13 @@ def create_app(config=None):
     app.jinja_env.tests["ocr_is"] = lambda img, code, day: ocr.status_for(img, day)[0] == code
 
     # 不在啟動時建立資料表或寫入資料：結構由 Alembic 管理（flask db upgrade），主檔由 flask seed 寫入。
-    # 這裡只確認資料庫結構是最新版，否則拒絕啟動（db / seed / migrate-from-sqlite 指令除外）
+    # 這裡只確認資料庫結構是最新版、資料庫屬於這個設定檔（只讀），否則拒絕啟動（PRE_HEAD_COMMANDS 除外）
     if not app.config.get("DR_SKIP_DB_CHECK") and _cli_command() not in PRE_HEAD_COMMANDS:
         from .dbcheck import verify_head
 
         with app.app_context():
             verify_head()
+            profile.check_binding()
 
     from flask_wtf.csrf import CSRFError
 

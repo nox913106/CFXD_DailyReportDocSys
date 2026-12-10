@@ -1,20 +1,19 @@
+import logging
 from collections import OrderedDict
-
 from datetime import datetime
 
 from flask import abort, flash, jsonify, redirect, request, url_for
 
 from . import db
 from .models import ChecklistItem, ChecklistResult, Report
+from .profile import current
 
-SHEETS = OrderedDict(
-    [
-        ("vm", "VMs, System and Service Status"),
-        ("software", "Software"),
-        ("physical", "Physical devices"),
-        ("pi", "PI System"),
-    ]
-)
+log = logging.getLogger(__name__)
+
+
+def sheet_titles():
+    """{工作表代號: 網頁標題}，依設定檔的工作表順序（= 網頁分頁、統計、差異的順序）。"""
+    return current().sheet_titles()
 
 
 def get_report(report_id):
@@ -79,11 +78,17 @@ def checklist_stats(report):
         .filter(ChecklistResult.report_id == report.id)
         .all()
     )
-    stats = OrderedDict((s, _empty()) for s in SHEETS)
+    stats = OrderedDict((s, _empty()) for s in sheet_titles())
+    unknown = set()
     for sheet, category, result in rows:
+        if sheet not in stats:  # 設定檔沒有的工作表（例如換過設定檔前留下的項目）：略過並記錄
+            unknown.add(sheet)
+            continue
         for bucket in (stats[sheet], stats[sheet]["categories"].setdefault(category or "", _empty(False))):
             bucket["total"] += 1
             bucket[result or "blank"] += 1
+    if unknown:
+        log.warning("日報 %s 有設定檔沒有的檢查表工作表，略過統計：%s", report.id, ", ".join(sorted(unknown)))
     return stats
 
 

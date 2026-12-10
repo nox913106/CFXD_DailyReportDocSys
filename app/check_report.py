@@ -18,6 +18,7 @@ from flask import current_app
 from . import db
 from .checks import RESULT, run_checks
 from .models import CheckReport, ScreenshotSection
+from .profile import current
 
 FORMAT_VERSION = 1
 SEV_ORDER = {"錯誤": 0, "警告": 1, "提醒": 2}
@@ -65,9 +66,21 @@ def sev_counts(issues):
     return [c["錯誤"] or "", c["警告"] or "", c["提醒"] or ""]
 
 
+def _profile_areas():
+    """依文件格式設定檔產生的檢查區域：值班欄位（records.shift）、逐欄檢查的紀錄區塊（record_check = "fields"）。"""
+    P = current()
+    rec = P.records
+    return {(rec.shift.section_title or "").strip(): "文件資訊（值班人員／核准人）",
+            **{(b.section_title or "").strip(): "敘述 ↔ 記錄欄位" for b in (rec.issue, rec.onsite, rec.system_update)}}
+
+
 def group_of(area):
     for n, (_, areas) in enumerate(GROUPS):
         if area in areas:
+            return n
+    name = _profile_areas().get(area)
+    for n, (g, _) in enumerate(GROUPS):
+        if g == name:
             return n
     return len(GROUPS) - 1
 
@@ -75,7 +88,7 @@ def group_of(area):
 def _front_matter(report, chk, stage, now):
     c = chk.counts()
     meta = {
-        "type": "cfxd-daily-report-check",
+        "type": current().check_report.type,
         "format_version": FORMAT_VERSION,
         "doc_no": report.doc_no,
         "report_date": report.report_date.isoformat(),
@@ -96,9 +109,42 @@ def _front_matter(report, chk, stage, now):
     return ["---", *(f"{k}: {val(v)}" for k, v in meta.items()), "---", ""]
 
 
+FRONT_MATTER_DOC_NO = re.compile(r"""^doc_no:\s*["']?([^"'\r\n]*?)["']?\s*$""")
+
+
+def md_doc_no(path, limit=8192):
+    """.md 開頭 front matter（--- 之間）的 doc_no；沒有 front matter 或沒有 doc_no 時為 None。"""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(limit)
+    except OSError:
+        return None
+    lines = head.lstrip("\ufeff").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        m = FRONT_MATTER_DOC_NO.match(line.strip())
+        if m:
+            return m.group(1).strip()
+    return None
+
+
+def md_belongs_to_profile(path):
+    """flask import-check-md：檔名或 front matter 的 doc_no 符合本專案的文件編號（check_report.import_docno_re）。"""
+    rx = current().check_report.import_docno_re
+    if rx.search(os.path.basename(path)):
+        return True
+    doc_no = md_doc_no(path)
+    return bool(doc_no) and rx.fullmatch(doc_no) is not None
+
+
 def _clocks(L, report):
     from .ocr import CLOCK_STATUS, OCR_STATE, clock_of, status_for
 
+    if not current().ocr.enabled:  # 不做截圖日期辨識的格式
+        return
     sections = {s.id: s for s in ScreenshotSection.query}
     shots = sorted((i for i in report.images if i.kind == "screenshot"),
                    key=lambda i: (sections[i.section_id].order if i.section_id in sections else 0, i.order, i.id))
@@ -133,9 +179,11 @@ def render(report, chk=None, stage="manual", review=None, now=None):
             ["日期", report.report_date, base.report_date if base else "—"],
             ["版次", report.revision, base.revision if base else "—"],
             ["撰寫人", report.author_name, base.author_name if base else "—"],
-            ["告警項數", len(report.alarm_rows), len(base.alarm_rows) if base else "—"],
-            ["New / Known / False Alarm", f"{report.alarm_new or 0} / {report.alarm_known or 0} / {report.alarm_false or 0}",
-             f"{base.alarm_new or 0} / {base.alarm_known or 0} / {base.alarm_false or 0}" if base else "—"]]
+            ["告警項數", len(report.alarm_rows), len(base.alarm_rows) if base else "—"]]
+    if current().report.alarm_counts:
+        info.append(["New / Known / False Alarm",
+                     f"{report.alarm_new or 0} / {report.alarm_known or 0} / {report.alarm_false or 0}",
+                     f"{base.alarm_new or 0} / {base.alarm_known or 0} / {base.alarm_false or 0}" if base else "—"])
     table(L, ["項目", "今日", "比對基準（前一份已核准）"], info)
     L.append(f"- 產生時機：{dict(submit='送審', approve='核准', reject='退回', manual='手動重新產生', backfill='補產生').get(stage, stage)}"
              f"（{now:%Y-%m-%d %H:%M}）")

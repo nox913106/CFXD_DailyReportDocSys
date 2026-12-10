@@ -1,0 +1,5459 @@
+{
+ "checks": {
+  "baseline": "CFXD-SCA-RLY-DPR-000954",
+  "changed_alarms": [],
+  "cleared_alarms": [
+   {
+    "category": "Virtual Machines",
+    "description": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "device_name": "CFXD_Cluster",
+    "false_alarm": "N",
+    "item": "1.1",
+    "note": "",
+    "order": 1,
+    "reason": "Root cause under investigation with the vendor.\nFollow-up ticket opened."
+   },
+   {
+    "category": "Virtual Machines",
+    "description": "Alarm 2: status check reported warning",
+    "device_name": "CFXD_Cluster",
+    "false_alarm": "N",
+    "item": "1.2",
+    "note": "",
+    "order": 2,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Virtual Machines",
+    "description": "Alarm 3: status check reported warning",
+    "device_name": "ons-esxi-01.cfxd.local",
+    "false_alarm": "N",
+    "item": "2.1",
+    "note": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "order": 3,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Software",
+    "description": "Alarm 4: status check reported warning",
+    "device_name": "Device 4",
+    "false_alarm": "N",
+    "item": "1.1",
+    "note": "",
+    "order": 4,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Software",
+    "description": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "device_name": "Device 5",
+    "false_alarm": "N",
+    "item": "2.1",
+    "note": "",
+    "order": 5,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Physical Devices",
+    "description": "Alarm 6: status check reported warning",
+    "device_name": "ONS-STORE-01",
+    "false_alarm": "N",
+    "item": "1.1.1",
+    "note": "",
+    "order": 6,
+    "reason": "Root cause under investigation with the vendor.\nFollow-up ticket opened."
+   },
+   {
+    "category": "Physical Devices",
+    "description": "Alarm 7: status check reported warning",
+    "device_name": "ONS-STORE-01",
+    "false_alarm": "Y",
+    "item": "1.1.2",
+    "note": "",
+    "order": 7,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Physical Devices",
+    "description": "Alarm 8: status check reported warning",
+    "device_name": "ONS-STORE-01",
+    "false_alarm": "N",
+    "item": "1.1.3",
+    "note": "",
+    "order": 8,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Physical Devices",
+    "description": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "device_name": "ONS-STORE-02",
+    "false_alarm": "N",
+    "item": "1.2.1",
+    "note": "",
+    "order": 9,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Physical Devices",
+    "description": "Alarm 10: status check reported warning",
+    "device_name": "ONS-STORE-02",
+    "false_alarm": "N",
+    "item": "1.2.3",
+    "note": "Not officially launched",
+    "order": 10,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Physical Devices",
+    "description": "Alarm 11: status check reported warning",
+    "device_name": "ONS-NAS-01",
+    "false_alarm": "N",
+    "item": "2.1.1",
+    "note": "",
+    "order": 11,
+    "reason": "Root cause under investigation with the vendor.\nFollow-up ticket opened."
+   },
+   {
+    "category": "Physical Devices",
+    "description": "Alarm 12: status check reported warning",
+    "device_name": "ONS-NAS-01",
+    "false_alarm": "Y",
+    "item": "2.1.3",
+    "note": "",
+    "order": 12,
+    "reason": "Known issue"
+   },
+   {
+    "category": "PI",
+    "description": "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    "device_name": "ONS-HIST-01",
+    "false_alarm": "N",
+    "item": "1.1",
+    "note": "",
+    "order": 13,
+    "reason": "Known issue"
+   },
+   {
+    "category": "PI",
+    "description": "Alarm 14: status check reported warning",
+    "device_name": "ONS-HIST-01",
+    "false_alarm": "N",
+    "item": "1.2",
+    "note": "",
+    "order": 14,
+    "reason": "Known issue"
+   },
+   {
+    "category": "PI",
+    "description": "Alarm 15: status check reported warning",
+    "device_name": "ONS-HIST-01",
+    "false_alarm": "N",
+    "item": "1.3",
+    "note": "",
+    "order": 15,
+    "reason": "Known issue"
+   },
+   {
+    "category": "Virtual Machines",
+    "description": "Alarm 16: status check reported warning",
+    "device_name": "ons-esxi-01.cfxd.local",
+    "false_alarm": "N",
+    "item": "2.3",
+    "note": "",
+    "order": 16,
+    "reason": "Root cause under investigation with the vendor.\nFollow-up ticket opened."
+   }
+  ],
+  "continued": 0,
+  "counts": {
+   "提醒": 2,
+   "警告": 4,
+   "錯誤": 229
+  },
+  "gap_days": 4,
+  "history": [],
+  "issues": [
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "1.1.1",
+    "ONS-STORE-01 Remote Copy",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "1.1.4",
+    "ONS-STORE-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "1.2.3",
+    "ONS-STORE-02 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.1.2",
+    "ONS-NAS-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.1.5",
+    "ONS-NAS-01 ApexOne",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2.2",
+    "OM-NAS-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2.5",
+    "OM-NAS-01 ApexOne",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "4.1.1",
+    "OMSRVZ-NAS Vestas",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.2",
+    "ONS-CCTV-NVR-01 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1.5",
+    "ONS-CCTV-NVR-01 MileStone",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.2",
+    "ONS-CCTV-NVR-02 Disk",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2.5",
+    "ONS-CCTV-NVR-02 MileStone",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1.2",
+    "ONS-WAN-FW-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1.5",
+    "ONS-WAN-FW-01 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.2.3",
+    "ONS-WAN-FW-02 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.1.1",
+    "ONS-INT-UTM-01 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.1.4",
+    "ONS-INT-UTM-01 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.2.3",
+    "ONS-INT-UTM-02 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.1.2",
+    "ONS-WAN-UTM-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2.1",
+    "ONS-WAN-UTM-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2.4",
+    "ONS-WAN-UTM-02 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1.3",
+    "OM-WAN-FW-01 IPSec Tunnel",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2.1",
+    "OM-WAN-FW-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.2.4",
+    "OM-WAN-FW-02 SD WAN",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.1.2",
+    "OM-WAN-UTM-01 IPS,AntiVirus,DDoS",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2.1",
+    "OM-WAN-UTM-02 HA",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2.4",
+    "OM-WAN-UTM-02 Syslog",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.3",
+    "ONS-CCTV-A03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.6",
+    "ONS-CCTV-B03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.9",
+    "ONS-CCTV-B06",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.12",
+    "ONS-CCTV-C02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.15",
+    "ONS-CCTV-C05",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.18",
+    "ONS-CCTV-C08",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.21",
+    "ONS-CCTV-C11",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.24",
+    "ONS-CCTV-C14",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.27",
+    "ONS-CCTV-D03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.30",
+    "ONS-CCTV-E03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.1",
+    "ONS-INT-UTM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.4",
+    "ONS-WAN-FW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.7",
+    "ONS-OMSRVZ-FW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.3",
+    "ONS-PDU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.6",
+    "ONS-PDU-04",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "14.9",
+    "ONS-PDU-07",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.2",
+    "ONS-ZN-RADIOLINK-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "15.5",
+    "OM-ZN-RADIOLINK-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.2",
+    "ONS-ESXi-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.5",
+    "ONS-ESXi-05",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "17.2",
+    "ONS-STORE-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.2",
+    "ONS-DMZ3-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.5",
+    "ONS-ITMGMT-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.8",
+    "ONS-SAN-SW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.11",
+    "ONS-SVRFARM-SW",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "18.14",
+    "ONS-ISP-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "19.1",
+    "ONS-GPS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.1",
+    "ONS-WIFI-AP-A01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.4",
+    "ONS-WIFI-AP-B02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.7",
+    "ONS-WIFI-AP-C03",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "21.10",
+    "ONS-WiFi-CTRL",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "22.3",
+    "OM-WAN-UTM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.2",
+    "OM-PDU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "23.5",
+    "OM-UPS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "24",
+    "OM-NAS-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "25.3",
+    "OM-WAN-HA-SW-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.1",
+    "OMSRVZ2-SRV",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.4",
+    "SHM-RTU-CF-001",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.7",
+    "SHM-RTU-CF-023",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.10",
+    "SHM-RTU-CF-044",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "27.13",
+    "SHM-RTU-XD-459",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.2",
+    "TP01-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.5",
+    "TP04-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.8",
+    "TP07-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.11",
+    "TP09-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.14",
+    "TP12-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.17",
+    "TP15-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.20",
+    "TP18-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.23",
+    "TP21-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.26",
+    "TP24-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.29",
+    "TP27-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.32",
+    "TP30-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.35",
+    "TP33-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.38",
+    "TP39-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.41",
+    "TP42-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.44",
+    "TP45-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.47",
+    "TP48-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.50",
+    "TP51-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.53",
+    "TP54-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.56",
+    "TP59-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.59",
+    "TP62-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.62",
+    "TP64-CCTV-CAM-02",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.65",
+    "TP459-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.68",
+    "TP462-CCTV-CAM-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.3",
+    "TP03-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.6",
+    "TP06-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.9",
+    "TP09-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.12",
+    "TP12-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.15",
+    "TP15-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.18",
+    "TP18-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.21",
+    "TP21-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.24",
+    "TP24-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.27",
+    "TP27-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.30",
+    "TP30-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.33",
+    "TP33-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.36",
+    "TP39-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.39",
+    "TP43-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.42",
+    "TP46-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.45",
+    "TP50-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.48",
+    "TP53-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.51",
+    "TP56-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.54",
+    "TP61-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.57",
+    "TP64-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30.60",
+    "TP460-CCTV-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.1",
+    "TP01-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.4",
+    "TP04-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.7",
+    "TP07-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.10",
+    "TP10-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.13",
+    "TP13-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.16",
+    "TP16-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.19",
+    "TP19-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.22",
+    "TP22-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.25",
+    "TP25-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.28",
+    "TP28-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.31",
+    "TP31-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.34",
+    "TP34-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.37",
+    "TP40-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.40",
+    "TP44-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.43",
+    "TP47-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.46",
+    "TP51-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.49",
+    "TP54-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.52",
+    "TP59-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.55",
+    "TP62-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.58",
+    "TP458-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "31.61",
+    "TP461-RTU-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.2",
+    "TP02-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.5",
+    "TP05-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.8",
+    "TP08-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.11",
+    "TP11-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.14",
+    "TP14-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.17",
+    "TP17-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.20",
+    "TP20-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.23",
+    "TP23-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.26",
+    "TP26-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.29",
+    "TP29-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.32",
+    "TP32-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.35",
+    "TP35-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.38",
+    "TP42-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.41",
+    "TP45-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.44",
+    "TP48-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.47",
+    "TP52-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.50",
+    "TP55-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.53",
+    "TP60-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.56",
+    "TP63-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.59",
+    "TP459-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "32.62",
+    "TP462-RTU-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.3",
+    "TP03-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.6",
+    "TP06-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.9",
+    "TP09-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.12",
+    "TP12-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.15",
+    "TP15-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.18",
+    "TP18-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.21",
+    "TP21-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.24",
+    "TP24-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.27",
+    "TP27-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.30",
+    "TP30-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.33",
+    "TP33-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.36",
+    "TP39-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.39",
+    "TP43-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.42",
+    "TP46-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.45",
+    "TP50-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.48",
+    "TP53-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.51",
+    "TP56-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.54",
+    "TP61-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.57",
+    "TP64-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33.60",
+    "TP460-WIFI-AP-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.1",
+    "TP01-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.4",
+    "TP04-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.7",
+    "TP07-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.10",
+    "TP10-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.13",
+    "TP13-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.16",
+    "TP16-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.19",
+    "TP19-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.22",
+    "TP22-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.25",
+    "TP25-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.28",
+    "TP28-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.31",
+    "TP31-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.34",
+    "TP34-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.37",
+    "TP40-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.40",
+    "TP44-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.43",
+    "TP47-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.46",
+    "TP51-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.49",
+    "TP54-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.52",
+    "TP59-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.55",
+    "TP62-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.58",
+    "TP458-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "34.61",
+    "TP461-WIFI-SW-01",
+    "",
+    "",
+    "checklist:physical"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "1.2",
+    "ONS-HIST-01 PI Data Collection Manager",
+    "",
+    "",
+    "checklist:pi"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2",
+    "ONS-OMSRVZ-HIST Data updating",
+    "",
+    "",
+    "checklist:pi"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.1",
+    "Jobs",
+    "",
+    "",
+    "checklist:software"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.4",
+    "Disk",
+    "",
+    "",
+    "checklist:software"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.1",
+    "Kiwi Syslog",
+    "",
+    "",
+    "checklist:software"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "1.2",
+    "CFXD_Cluster Event Logs",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "2.2",
+    "ons-esxi-01.cfxd.local Event Logs",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "3.1",
+    "ons-esxi-02.cfxd.local HA/FT/DRS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "3.4",
+    "ons-esxi-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "4.3",
+    "ons-esxi-03.cfxd.local Storage space",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "5.2",
+    "ons-esxi-04.cfxd.local Event Logs",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.1",
+    "ons-esxi-05.cfxd.local HA/FT/DRS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "6.4",
+    "ons-esxi-05.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "7.3",
+    "ons-esxi-06.cfxd.local Storage space",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "8.2",
+    "VMs Windows Update",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.1",
+    "ONS-AD-01 (primary) DNS",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "9.4",
+    "ONS-AD-01 (primary) System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "10.2",
+    "ONS-AD-02 NPS (Radius)",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "11.1",
+    "ONS-DEV-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "13.1",
+    "ONS-HAPROXY-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "16.1",
+    "ONS-JH-MGMT System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "19.1",
+    "ONS-RSA-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "22.1",
+    "ONS-SCADA-02 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "25.1",
+    "ONS-WEB-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "28.1",
+    "PI Server System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "29.2",
+    "TPC-GW System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "30",
+    "CFXD-QW-01 System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "33",
+    "ONS-DEV-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "36",
+    "ONS-HAPROXY-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "39",
+    "ONS-JH-MGMT.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "42",
+    "ONS-OMSRVZ-HIST System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "45",
+    "ONS-SCADA-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "48",
+    "ONS-VSP-01.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "勾選缺項",
+    "Normal / Warning / Failed 都沒有勾選",
+    "51",
+    "ONS-WEB-02.cfxd.local System Status",
+    "",
+    "",
+    "checklist:vm"
+   ],
+   [
+    "錯誤",
+    "Shift Record",
+    "First Line Duty officer 空白",
+    "",
+    "",
+    "",
+    "",
+    "basic"
+   ],
+   [
+    "警告",
+    "Shift Record",
+    "Second Line Backup Support 空白",
+    "",
+    "",
+    "",
+    "",
+    "basic"
+   ],
+   [
+    "警告",
+    "核准人",
+    "未指定核准人（文件 Approval 欄會是空白）",
+    "",
+    "",
+    "",
+    "",
+    "basic"
+   ],
+   [
+    "警告",
+    "截圖",
+    "37 個章節沒有上傳截圖",
+    "",
+    "2 WhatsUp Gold VM Monitor、3 PI System、4.1 ACC、4.3 DI、4.4 Frame Sent、5.1 Veeam Backup、5.2 ONS-OMSRVZ-NAS Vestas VM Backup、6 Apex One、7 Tripwire、8 Kiwi Syslog、9 Record TS、10 3PAR Store Server…",
+    "",
+    "",
+    "screenshots"
+   ],
+   [
+    "警告",
+    "截圖日期",
+    "1 張截圖尚未完成日期辨識，結果出來前無法確認截圖日期",
+    "",
+    "",
+    "",
+    "OCR 背景服務處理中（約每張 1–2 秒）",
+    "screenshots"
+   ],
+   [
+    "提醒",
+    "跨日比對",
+    "比對對象是 2026-12-31 的日報，中間有 3 天沒有已核准日報",
+    "",
+    "CFXD-SCA-RLY-DPR-000954",
+    "",
+    "",
+    ""
+   ],
+   [
+    "提醒",
+    "跨日比對",
+    "16 項告警已解除（前一份有、這份沒有），請確認確實已排除",
+    "",
+    "CFXD_Cluster The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.、CFXD_Cluster Alarm 2: status check reported warning、ons-esxi-01.cfxd.local Alarm 3: status check reported warning、Device 4 Alarm 4: status check reported warning、Device 5 The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.、ONS-STORE-01 Alarm 6: status check reported warning",
+    "",
+    "",
+    ""
+   ]
+  ],
+  "new_alarms": [],
+  "status_changes": [
+   [
+    "physical",
+    "1.1.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "1.1.2",
+    "N",
+    "N",
+    "Not officially launched",
+    ""
+   ],
+   [
+    "physical",
+    "1.1.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "1.2.1",
+    "N",
+    "N",
+    "Not officially launched",
+    ""
+   ],
+   [
+    "physical",
+    "1.2.3",
+    "F",
+    null,
+    "The monitoring dashboard reported repeated communication timeouts between the station gateway and the historian; the link recovered automatically after the scheduled failover test.",
+    ""
+   ],
+   [
+    "physical",
+    "2.1.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "2.1.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "2.2.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "2.2.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "4.1.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "5.1.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "5.1.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "5.2.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "5.2.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "6.1.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "6.1.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "6.2.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "7.1.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "7.1.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "7.2.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "8.1.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "8.2.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "8.2.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "9.1.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "9.2.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "9.2.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "10.1.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "10.2.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "10.2.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.6",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.9",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.12",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.15",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.18",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.21",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.24",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.27",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "11.30",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "13.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "13.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "13.7",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "14.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "14.6",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "14.9",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "15.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "15.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "16.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "16.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "17.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "18.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "18.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "18.8",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "18.11",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "18.14",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "19.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "21.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "21.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "21.7",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "21.10",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "22.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "23.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "23.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "24",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "25.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "27.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "27.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "27.7",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "27.10",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "27.13",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.8",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.11",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.14",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.17",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.20",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.23",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.26",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.29",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.32",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.35",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.38",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.41",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.44",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.47",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.50",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.53",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.56",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.59",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.62",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.65",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "29.68",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.6",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.9",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.12",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.15",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.18",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.21",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.24",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.27",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.30",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.33",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.36",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.39",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.42",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.45",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.48",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.51",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.54",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.57",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "30.60",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.7",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.10",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.13",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.16",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.19",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.22",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.25",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.28",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.31",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.34",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.37",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.40",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.43",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.46",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.49",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.52",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.55",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.58",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "31.61",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.5",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.8",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.11",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.14",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.17",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.20",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.23",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.26",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.29",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.32",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.35",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.38",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.41",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.44",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.47",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.50",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.53",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.56",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.59",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "32.62",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.6",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.9",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.12",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.15",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.18",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.21",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.24",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.27",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.30",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.33",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.36",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.39",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.42",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.45",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.48",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.51",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.54",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.57",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "33.60",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.7",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.10",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.13",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.16",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.19",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.22",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.25",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.28",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.31",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.34",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.37",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.40",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.43",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.46",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.49",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.52",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.55",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.58",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "physical",
+    "34.61",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "pi",
+    "1.1",
+    "W",
+    "N",
+    "Collector restarted",
+    ""
+   ],
+   [
+    "pi",
+    "1.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "pi",
+    "1.3",
+    null,
+    "N",
+    "",
+    ""
+   ],
+   [
+    "pi",
+    "2.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "software",
+    "1.2",
+    "F",
+    "N",
+    "Chart not updating\nService restarted at 10:20\nStill failing",
+    ""
+   ],
+   [
+    "software",
+    "2.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "software",
+    "2.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "software",
+    "5.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "1.1",
+    "W",
+    "N",
+    "Cluster warning\nDRS imbalance on host 2",
+    ""
+   ],
+   [
+    "vm",
+    "1.2",
+    "W",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "2.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "3.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "3.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "4.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "5.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "6.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "6.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "7.3",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "8.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "9.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "9.4",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "10.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "11.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "13.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "16.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "19.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "22.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "25.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "28.1",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "29.2",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "30",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "33",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "36",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "39",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "42",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "45",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "48",
+    "N",
+    null,
+    "",
+    ""
+   ],
+   [
+    "vm",
+    "51",
+    "N",
+    null,
+    "",
+    ""
+   ]
+  ],
+  "summary_diff": [
+   [
+    "VMs, System and Service Status",
+    "（整頁）",
+    [
+     86,
+     2,
+     0
+    ],
+    [
+     59,
+     0,
+     0
+    ]
+   ],
+   [
+    "Software",
+    "Kiwi Syslog",
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   [
+    "Software",
+    "Veeam Backup",
+    [
+     4,
+     0,
+     0
+    ],
+    [
+     2,
+     0,
+     0
+    ]
+   ],
+   [
+    "Software",
+    "WhatsUp Gold",
+    [
+     1,
+     0,
+     1
+    ],
+    [
+     2,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "CCTV",
+    [
+     31,
+     0,
+     0
+    ],
+    [
+     21,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "Firewall",
+    [
+     26,
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "GPS",
+    [
+     2,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "HPE 3 Par Storage",
+    [
+     7,
+     0,
+     1
+    ],
+    [
+     5,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "HPE NAS",
+    [
+     12,
+     0,
+     0
+    ],
+    [
+     8,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "NVR Server",
+    [
+     14,
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "Power System",
+    [
+     17,
+     0,
+     0
+    ],
+    [
+     12,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "RTU",
+    [
+     62,
+     0,
+     0
+    ],
+    [
+     41,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "RadioLink",
+    [
+     6,
+     0,
+     0
+    ],
+    [
+     4,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "SHM",
+    [
+     13,
+     0,
+     0
+    ],
+    [
+     8,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "Server",
+    [
+     8,
+     0,
+     0
+    ],
+    [
+     6,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "StoreDevice",
+    [
+     6,
+     0,
+     0
+    ],
+    [
+     3,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "Switch",
+    [
+     205,
+     0,
+     0
+    ],
+    [
+     137,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "TP CCTV",
+    [
+     68,
+     0,
+     0
+    ],
+    [
+     45,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "UTM",
+    [
+     29,
+     0,
+     0
+    ],
+    [
+     18,
+     0,
+     0
+    ]
+   ],
+   [
+    "Physical devices",
+    "WiFi",
+    [
+     72,
+     0,
+     0
+    ],
+    [
+     48,
+     0,
+     0
+    ]
+   ],
+   [
+    "PI System",
+    "（整頁）",
+    [
+     3,
+     1,
+     0
+    ],
+    [
+     3,
+     0,
+     0
+    ]
+   ]
+  ]
+ },
+ "content_fingerprint": "d95ea65af1510ae3aace3fb6c20ac03ab84d050405a5c9d16b6544b1a2a78ed3",
+ "cover_data": {
+  "alarm_false": 0,
+  "alarm_images": [],
+  "alarm_known": 0,
+  "alarm_new": 0,
+  "approver": "",
+  "author": "Golden Author",
+  "contractor_doc_no": "RT230018-CFXD SLA-RP-000858",
+  "date_dot": "2027.01.04",
+  "doc_no": "CFXD-SCA-RLY-DPR-000958",
+  "first_line_officer": "",
+  "inspection_summary": "Draft summary.",
+  "issue_purpose": "IFI - Issue for Information",
+  "issues": [
+   {
+    "description": "Draft issue",
+    "further_action": "",
+    "id": 4,
+    "issue_type": "",
+    "jira": "",
+    "received_by": "Golden Author",
+    "received_from": "",
+    "received_time": "",
+    "report_by": "",
+    "report_id": 35,
+    "reporter_phone": "",
+    "status": "Open"
+   }
+  ],
+  "month_label": "January 2027",
+  "onsite": [],
+  "onsite_images": [],
+  "onsite_summary": "There was no on-site work or system update performed today.",
+  "reports": [
+   [
+    "2027-01-04",
+    "Golden Author",
+    "CFXD-SCA-RLY-DPR-000958"
+   ]
+  ],
+  "revision": 0,
+  "revisions": [
+   {
+    "approval": "",
+    "author": "Golden Author",
+    "changes": "Issue for Information",
+    "date": "2027-01-04",
+    "rev": 0,
+    "status": "IFI"
+   }
+  ],
+  "second_line_support": "",
+  "system_updates": [],
+  "true_alarms": []
+ },
+ "fill_workbook": {
+  "Alarm Summary": {
+   "print_area": "'Alarm Summary'!$A$2:$I$20",
+   "row_heights": {
+    "1": 24.0,
+    "10": 15.5,
+    "11": 15.5,
+    "12": 15.5,
+    "13": 15.5,
+    "14": 15.5,
+    "15": 15.5,
+    "16": 15.5,
+    "17": 15.5,
+    "18": 15.5,
+    "19": 15.5,
+    "20": 15.5,
+    "6": 30.0,
+    "7": 15.5,
+    "8": 15.5,
+    "9": 15.5
+   },
+   "values": {
+    "B10": "None",
+    "B11": "None",
+    "B12": "None",
+    "B13": "None",
+    "B14": "None",
+    "B15": "None",
+    "B16": "None",
+    "B17": "None",
+    "B18": "None",
+    "B19": "None",
+    "B20": "None",
+    "B7": "None",
+    "B8": "None",
+    "B9": "None",
+    "C10": "None",
+    "C11": "None",
+    "C12": "None",
+    "C13": "None",
+    "C14": "None",
+    "C15": "None",
+    "C16": "None",
+    "C17": "None",
+    "C18": "None",
+    "C19": "None",
+    "C20": "None",
+    "C7": "None",
+    "C8": "None",
+    "C9": "None",
+    "D10": "None",
+    "D11": "None",
+    "D12": "None",
+    "D13": "None",
+    "D14": "None",
+    "D15": "None",
+    "D16": "None",
+    "D17": "None",
+    "D18": "None",
+    "D19": "None",
+    "D20": "None",
+    "D7": "None",
+    "D8": "None",
+    "D9": "None",
+    "E10": "None",
+    "E11": "None",
+    "E12": "None",
+    "E13": "None",
+    "E14": "None",
+    "E15": "None",
+    "E16": "None",
+    "E17": "None",
+    "E18": "None",
+    "E19": "None",
+    "E20": "None",
+    "E7": "None",
+    "E8": "None",
+    "E9": "None",
+    "F10": "None",
+    "F11": "None",
+    "F12": "None",
+    "F13": "None",
+    "F14": "None",
+    "F15": "None",
+    "F16": "None",
+    "F17": "None",
+    "F18": "None",
+    "F19": "None",
+    "F20": "None",
+    "F7": "None",
+    "F8": "None",
+    "F9": "None",
+    "G10": "None",
+    "G11": "None",
+    "G12": "None",
+    "G13": "None",
+    "G14": "None",
+    "G15": "None",
+    "G16": "None",
+    "G17": "None",
+    "G18": "None",
+    "G19": "None",
+    "G20": "None",
+    "G7": "None",
+    "G8": "None",
+    "G9": "None",
+    "H10": "None",
+    "H11": "None",
+    "H12": "None",
+    "H13": "None",
+    "H14": "None",
+    "H15": "None",
+    "H16": "None",
+    "H17": "None",
+    "H18": "None",
+    "H19": "None",
+    "H20": "None",
+    "H7": "None",
+    "H8": "None",
+    "H9": "None",
+    "I10": "None",
+    "I11": "None",
+    "I12": "None",
+    "I13": "None",
+    "I14": "None",
+    "I15": "None",
+    "I16": "None",
+    "I17": "None",
+    "I18": "None",
+    "I19": "None",
+    "I2": "datetime.datetime(2027, 1, 4, 0, 0)",
+    "I20": "None",
+    "I3": "datetime.time(10, 0)",
+    "I4": "0",
+    "I5": "'Golden Author'",
+    "I7": "None",
+    "I8": "None",
+    "I9": "None"
+   }
+  },
+  "PI": {
+   "print_area": "'PI'!$A$1:$L$10",
+   "row_heights": {},
+   "values": {
+    "B3": "datetime.time(10, 0)",
+    "C2": "0",
+    "F10": "False",
+    "F5": "True",
+    "F6": "False",
+    "F7": "True",
+    "F8": "True",
+    "F9": "False",
+    "H10": "False",
+    "H5": "False",
+    "H6": "False",
+    "H7": "False",
+    "H8": "False",
+    "H9": "False",
+    "J10": "False",
+    "J5": "False",
+    "J6": "False",
+    "J7": "False",
+    "J8": "False",
+    "J9": "False",
+    "L10": "None",
+    "L5": "None",
+    "L6": "None",
+    "L7": "None",
+    "L8": "None",
+    "L9": "None"
+   }
+  },
+  "Physical devices": {
+   "print_area": "'Physical devices'!$A$1:$O$20",
+   "row_heights": {},
+   "values": {
+    "B3": "datetime.time(10, 0)",
+    "C2": "0",
+    "I10": "True",
+    "I11": "False",
+    "I12": "True",
+    "I13": "True",
+    "I14": "False",
+    "I15": "True",
+    "I16": "True",
+    "I17": "False",
+    "I18": "True",
+    "I19": "True",
+    "I20": "False",
+    "I5": "False",
+    "I6": "True",
+    "I7": "True",
+    "I8": "False",
+    "I9": "True",
+    "K10": "False",
+    "K11": "False",
+    "K12": "False",
+    "K13": "False",
+    "K14": "False",
+    "K15": "False",
+    "K16": "False",
+    "K17": "False",
+    "K18": "False",
+    "K19": "False",
+    "K20": "False",
+    "K5": "False",
+    "K6": "False",
+    "K7": "False",
+    "K8": "False",
+    "K9": "False",
+    "M10": "False",
+    "M11": "False",
+    "M12": "False",
+    "M13": "False",
+    "M14": "False",
+    "M15": "False",
+    "M16": "False",
+    "M17": "False",
+    "M18": "False",
+    "M19": "False",
+    "M20": "False",
+    "M5": "False",
+    "M6": "False",
+    "M7": "False",
+    "M8": "False",
+    "M9": "False",
+    "O10": "None",
+    "O11": "None",
+    "O12": "None",
+    "O13": "None",
+    "O14": "None",
+    "O15": "None",
+    "O16": "None",
+    "O17": "None",
+    "O18": "None",
+    "O19": "None",
+    "O20": "None",
+    "O5": "None",
+    "O6": "None",
+    "O7": "None",
+    "O8": "None",
+    "O9": "None"
+   }
+  },
+  "Software": {
+   "print_area": "'Software'!$A$1:$O$15",
+   "row_heights": {},
+   "values": {
+    "B3": "datetime.time(10, 0)",
+    "C2": "0",
+    "I10": "False",
+    "I11": "True",
+    "I12": "True",
+    "I13": "False",
+    "I14": "True",
+    "I15": "False",
+    "I5": "True",
+    "I6": "True",
+    "I7": "False",
+    "I8": "True",
+    "I9": "True",
+    "K10": "False",
+    "K11": "False",
+    "K12": "False",
+    "K13": "False",
+    "K14": "False",
+    "K15": "False",
+    "K5": "False",
+    "K6": "False",
+    "K7": "False",
+    "K8": "False",
+    "K9": "False",
+    "M10": "False",
+    "M11": "False",
+    "M12": "False",
+    "M13": "False",
+    "M14": "False",
+    "M15": "False",
+    "M5": "False",
+    "M6": "False",
+    "M7": "False",
+    "M8": "False",
+    "M9": "False",
+    "O10": "None",
+    "O11": "None",
+    "O12": "None",
+    "O13": "None",
+    "O14": "None",
+    "O15": "None",
+    "O5": "None",
+    "O6": "None",
+    "O7": "None",
+    "O8": "None",
+    "O9": "None"
+   }
+  },
+  "Summary": {
+   "print_area": "'Summary'!$A$1:$L$32",
+   "row_heights": {},
+   "values": {}
+  },
+  "Virtual Machines": {
+   "print_area": "'Virtual Machines'!$A$1:$L$20",
+   "row_heights": {},
+   "values": {
+    "B3": "datetime.time(10, 0)",
+    "C2": "0",
+    "F10": "False",
+    "F11": "True",
+    "F12": "True",
+    "F13": "False",
+    "F14": "True",
+    "F15": "True",
+    "F16": "False",
+    "F17": "True",
+    "F18": "True",
+    "F19": "False",
+    "F20": "False",
+    "F5": "True",
+    "F6": "False",
+    "F7": "False",
+    "F8": "True",
+    "F9": "True",
+    "H10": "False",
+    "H11": "False",
+    "H12": "False",
+    "H13": "False",
+    "H14": "False",
+    "H15": "False",
+    "H16": "False",
+    "H17": "False",
+    "H18": "False",
+    "H19": "False",
+    "H20": "False",
+    "H5": "False",
+    "H6": "False",
+    "H7": "False",
+    "H8": "False",
+    "H9": "False",
+    "J10": "False",
+    "J11": "False",
+    "J12": "False",
+    "J13": "False",
+    "J14": "False",
+    "J15": "False",
+    "J16": "False",
+    "J17": "False",
+    "J18": "False",
+    "J19": "False",
+    "J20": "False",
+    "J5": "False",
+    "J6": "False",
+    "J7": "False",
+    "J8": "False",
+    "J9": "False",
+    "L10": "None",
+    "L11": "None",
+    "L12": "None",
+    "L13": "None",
+    "L14": "None",
+    "L15": "None",
+    "L16": "None",
+    "L17": "None",
+    "L18": "None",
+    "L19": "None",
+    "L20": "None",
+    "L5": "None",
+    "L6": "None",
+    "L7": "None",
+    "L8": "None",
+    "L9": "None"
+   }
+  }
+ },
+ "pdf_filename": "CFXD-SCA-RLY-DPR-000958_0_IFI_2027-01-04_CFXD_SLA_Daily_Work_Report.pdf",
+ "screenshot_sections": [
+  {
+   "code": "1",
+   "images": [
+    "UPLOAD_DIR/35/d1.png"
+   ],
+   "level": 1,
+   "page_break": false,
+   "title": "'vCenter'"
+  },
+  {
+   "code": "2",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'WhatsUp Gold VM Monitor'"
+  },
+  {
+   "code": "3",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'PI System'"
+  },
+  {
+   "code": "4",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'TPC Gateway'"
+  },
+  {
+   "code": "4.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'ACC'"
+  },
+  {
+   "code": "4.2",
+   "images": [
+    "UPLOAD_DIR/35/d2.png"
+   ],
+   "level": 2,
+   "page_break": true,
+   "title": "'AI \\u200b'"
+  },
+  {
+   "code": "4.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'DI \\u200b'"
+  },
+  {
+   "code": "4.4",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'Frame Sent'"
+  },
+  {
+   "code": "5",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Veeam'"
+  },
+  {
+   "code": "5.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Veeam Backup'"
+  },
+  {
+   "code": "5.2",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'ONS-OMSRVZ-NAS Vestas VM Backup'"
+  },
+  {
+   "code": "6",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Apex One'"
+  },
+  {
+   "code": "7",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Tripwire'"
+  },
+  {
+   "code": "8",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Kiwi Syslog'"
+  },
+  {
+   "code": "9",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'Record TS'"
+  },
+  {
+   "code": "10",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'3PAR Store Server'"
+  },
+  {
+   "code": "11",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'HPE Store'"
+  },
+  {
+   "code": "12",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'NVR'"
+  },
+  {
+   "code": "13",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'SCADA'"
+  },
+  {
+   "code": "14",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-WAN-FW'"
+  },
+  {
+   "code": "14.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status'"
+  },
+  {
+   "code": "14.2",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "14.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'Security Events'"
+  },
+  {
+   "code": "15",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'OM-WAN-FW'"
+  },
+  {
+   "code": "15.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status'"
+  },
+  {
+   "code": "15.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "15.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'Security Events'"
+  },
+  {
+   "code": "16",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-OMSRVZ-FW'"
+  },
+  {
+   "code": "17",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-WAN-UTM'"
+  },
+  {
+   "code": "17.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "17.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "17.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "17.4",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "17.5",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'System Log'"
+  },
+  {
+   "code": "18",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'ONS-INT-UTM'"
+  },
+  {
+   "code": "18.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "18.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "18.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "18.4",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "18.5",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'System Log'"
+  },
+  {
+   "code": "19",
+   "images": [],
+   "level": 1,
+   "page_break": false,
+   "title": "'OM-WAN-UTM'"
+  },
+  {
+   "code": "19.1",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'HA Status / Syslog'"
+  },
+  {
+   "code": "19.2",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Update Status'"
+  },
+  {
+   "code": "19.3",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'VPN Status'"
+  },
+  {
+   "code": "19.4",
+   "images": [],
+   "level": 2,
+   "page_break": false,
+   "title": "'Threats'"
+  },
+  {
+   "code": "19.5",
+   "images": [],
+   "level": 2,
+   "page_break": true,
+   "title": "'System Log'"
+  }
+ ],
+ "title": "CFXD-SCA-RLY-DPR-000958 CFXD SLA Daily Work Report"
+}

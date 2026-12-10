@@ -1,8 +1,9 @@
 """系統名稱、專案名稱與主機上的命名（服務單元、設定檔、cookie）。
 
 一台主機可以放多個專案，每個專案是完全獨立的系統實例（DR_PROJECT，例如 cfxd、te）。
-畫面上的系統名稱一律是 Rally_DailyReportSys，旁邊顯示專案名稱（DR_PROJECT_NAME，例如「CFXD SLA」）。
-注意：CFXD 的「文件內容」（文件編號、PDF 標題與檔名、Mail 主旨預設值、封面文字）不屬於系統名稱，不在這裡改。
+畫面上的系統名稱一律是 Rally_DailyReportSys，旁邊顯示專案名稱（DR_PROJECT_NAME，沒有設定時用文件格式設定檔的
+identity.display_name）。
+注意：日報的「文件內容」（文件編號、PDF 標題與檔名、Mail 主旨預設值、封面文字）由文件格式設定檔決定，不屬於系統名稱。
 """
 
 from flask import current_app, has_app_context
@@ -25,14 +26,18 @@ def project():
 
 
 def project_name():
-    """專案顯示名稱：DR_PROJECT_NAME；沒有設定時用代號的大寫（例如 CFXD）。"""
+    """專案顯示名稱：DR_PROJECT_NAME；沒有設定時用文件格式設定檔的 identity.display_name，再沒有就用代號的大寫。"""
     if not has_app_context():
         return ""
-    return (current_app.config.get("DR_PROJECT_NAME") or "").strip() or project().upper()
+    name = (current_app.config.get("DR_PROJECT_NAME") or "").strip()
+    if not name:
+        prof = current_app.extensions.get("profile")
+        name = (prof.identity.display_name or "").strip() if prof is not None else ""
+    return name or project().upper()
 
 
 def site_title():
-    """頁首、頁籤標題、通知用的完整名稱，例如「Rally_DailyReportSys · CFXD SLA」。"""
+    """頁首、頁籤標題、通知用的完整名稱，例如「Rally_DailyReportSys · 專案名稱」。"""
     name = project_name()
     return f"{SYSTEM_NAME} · {name}" if name else SYSTEM_NAME
 

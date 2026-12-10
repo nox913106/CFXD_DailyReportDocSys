@@ -18,7 +18,6 @@ from . import ai_providers as prov
 log = logging.getLogger(__name__)
 STALE_AFTER = timedelta(minutes=15)  # 背景服務中斷時，卡在 running 的工作重新排隊
 OCR_WAIT = timedelta(minutes=30)  # 截圖還在辨識時先等，最多等這麼久
-SYSTEM_PROMPT = prov.DEFAULT_SYSTEM_PROMPT
 
 
 def enabled():
@@ -85,7 +84,7 @@ def build_messages(snap):
         parts.append("參考：本日報先前被退回時的檢查結果（用來確認退回的問題這次是否已修正）")
         for title, _, md in rejected:
             parts.append(f"### {title}\n\n{_clip(md, max_chars // 3)}")
-    system = prov.get_setting("ai_system_prompt") or SYSTEM_PROMPT
+    system = prov.get_setting("ai_system_prompt") or prov.default_system_prompt()
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
 

@@ -4,8 +4,52 @@
     flask --app wsgi create-admin --username sysadmin
 """
 
+import json
+
 import click
 from werkzeug.security import generate_password_hash
+
+
+def json_dumps(v):
+    return json.dumps(v, ensure_ascii=False)
+
+
+def _jsonable(o):
+    import dataclasses
+    import datetime as dt
+    import re
+    from types import MappingProxyType
+
+    if dataclasses.is_dataclass(o):
+        return {f.name: getattr(o, f.name) for f in dataclasses.fields(o)}
+    if isinstance(o, MappingProxyType):
+        return dict(o)
+    if isinstance(o, re.Pattern):
+        return o.pattern
+    if isinstance(o, (dt.date, dt.datetime)):
+        return o.isoformat()
+    return str(o)
+
+
+def _profile_field(info, prof, path):
+    """flask profile show --field：先找 show 的 JSON，再找設定檔本身（a.b.0.c；數字是陣列索引）。"""
+    for root in (info, prof):
+        cur, ok = root, True
+        for part in path.split("."):
+            if isinstance(cur, dict) or hasattr(cur, "keys"):
+                ok = part in cur
+                cur = cur[part] if ok else None
+            elif isinstance(cur, (list, tuple)):
+                ok = part.isdigit() and int(part) < len(cur)
+                cur = cur[int(part)] if ok else None
+            else:
+                ok = not part.startswith("_") and hasattr(cur, part) and not callable(getattr(cur, part))
+                cur = getattr(cur, part) if ok else None
+            if not ok:
+                break
+        if ok:
+            return cur
+    raise click.ClickException(f"設定檔沒有 {path}")
 
 
 def register_cli(app):
@@ -21,6 +65,92 @@ def register_cli(app):
             raise click.ClickException(str(e)) from None
         done = run_seed()
         click.echo("已完成：" + "、".join(done) if done else "資料已是最新，不需要變更。")
+
+    @app.cli.group("profile")
+    def profile_group():
+        """文件格式設定檔：顯示目前的設定檔、檢查設定檔目錄、以設定檔的主檔重建（沒有日報時）。"""
+
+    @profile_group.command("show")
+    @click.option("--field", default="", help="只印出一個值，例如 identity.display_name 或 sheets.0.key")
+    def profile_show(field):
+        """以 JSON 印出目前載入的設定檔（id、版本、sha256、來源、資料庫綁定、工作表、文件編號）。"""
+        import json
+
+        from . import db, profile
+
+        P = profile.current()
+        try:
+            bound = profile.db_profile_id()
+        except Exception:  # noqa: BLE001  資料庫還沒建立或連不上：只顯示設定檔本身
+            db.session.rollback()
+            bound = None
+        info = {
+            "id": P.id, "version": P.version, "sha256": P.sha256, "source": P.source, "db_profile_id": bound,
+            "sheets": [{"key": s.key, "title": s.title, "workbook_sheet": s.workbook_sheet} for s in P.sheets],
+            "doc_numbers": [{"field": n.field, "label": n.label, "format": n.format} for n in P.doc_numbers],
+        }
+        if not field:
+            click.echo(json.dumps(info, ensure_ascii=False, indent=1))
+            return
+        value = _profile_field(info, P, field)
+        click.echo(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=_jsonable))
+
+    @profile_group.command("check")
+    @click.argument("directory", type=click.Path(file_okay=False))
+    def profile_check(directory):
+        """檢查一個設定檔目錄（profile.toml 與 seed/*.json）是否可以使用；不需要資料庫。"""
+        import os
+
+        from . import profile
+
+        lenient = os.environ.get("FLASK_DEBUG") == "1" or app.debug or app.testing
+        try:
+            P = profile.load_dir(os.path.abspath(directory), check_perms=not lenient)
+            profile._check_models(P)
+        except profile.ProfileError as e:
+            click.echo(str(e), err=True)
+            for k, m in e.errors[10:]:
+                click.echo(f"  {k}：{m}", err=True)
+            raise SystemExit(1) from None
+        click.echo(f"文件格式設定檔 {P.id} {P.version} 格式正確（sha256 {P.sha256[:12]}，"
+                   f"檢查項目 {len(P.seed.checklist_rows)} 項、截圖章節 {len(P.seed.sections)} 個）")
+
+    @profile_group.command("adopt")
+    @click.option("--yes", is_flag=True, help="確認：刪除現有的檢查項目與截圖章節，改用目前設定檔的主檔")
+    def profile_adopt(yes):
+        """還沒有任何日報的資料庫：刪除檢查項目與截圖章節，綁定目前的設定檔並寫入它的主檔。"""
+        from sqlalchemy import text
+
+        from . import db, profile
+        from .dbcheck import SchemaNotCurrent, verify_head
+        from .models import AuditLog, ChecklistItem, Report, ScreenshotSection
+        from .seed import SEED_LOCK_KEY, seed_master_data
+
+        if not yes:
+            raise click.ClickException("這會刪除現有的檢查項目與截圖章節：確認後請加上 --yes 再執行。")
+        try:
+            verify_head()
+        except SchemaNotCurrent as e:
+            raise click.ClickException(str(e)) from None
+        P = profile.current()
+        db.session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEED_LOCK_KEY})
+        if Report.query.first() is not None:
+            db.session.rollback()
+            raise click.ClickException("已有日報，不能更換文件格式設定檔")
+        before = profile.db_profile_id()
+        n_items = ChecklistItem.query.delete(synchronize_session=False)
+        n_sections = ScreenshotSection.query.delete(synchronize_session=False)
+        db.session.execute(
+            text("INSERT INTO app_setting (key, value, updated_at) VALUES (:k, :v, now()) "
+                 "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"),
+            {"k": profile.BINDING_KEY, "v": json_dumps(P.id)})
+        done = seed_master_data(commit=False)
+        db.session.add(AuditLog(action="profile_adopt", target=P.id,
+                                detail=(f"文件格式設定檔 {before or '（未記錄）'} → {P.id} {P.version}（{P.sha256[:12]}）；"
+                                        f"刪除檢查項目 {n_items} 項、截圖章節 {n_sections} 個；"
+                                        + "、".join(done))[:500]))
+        db.session.commit()
+        click.echo(f"已改用文件格式設定檔 {P.id}：" + ("、".join(done) if done else "沒有主檔"))
 
     @app.cli.command("migrate-from-sqlite")
     @click.option("--source", required=True, type=click.Path(dir_okay=False), help="舊版的 SQLite 資料庫（dailyreport.db）")
@@ -128,29 +258,39 @@ def register_cli(app):
     @app.cli.command("import-check-md")
     @click.argument("folder", type=click.Path(exists=True, file_okay=False))
     def import_check_md(folder):
-        """把 DDoc_compare 產生的 <DocNo>_比對報告.md 複製到檢查結果.md 匯出位置的 ddoc_compare/ 下（保留子資料夾結構）。"""
+        """把 DDoc_compare 產生的 <DocNo>_比對報告.md 複製到檢查結果.md 匯出位置的 ddoc_compare/ 下（保留子資料夾結構）。
+        只複製本專案的檔案：檔名或開頭 front matter 的 doc_no 符合文件格式設定檔 check_report.import_docno_re。"""
         import os
         import shutil
 
         from .ai_providers import get_setting
+        from .check_report import md_belongs_to_profile
 
         root = get_setting("check_md_dir")
         if not root:
             raise click.ClickException("「系統設定」沒有設定檢查結果.md 匯出位置。")
         dest_root = os.path.join(root, "ddoc_compare")
         n = skipped = 0
+        foreign = []
         for base, _, files in os.walk(folder):
-            for f in files:
+            for f in sorted(files):
                 if not f.endswith(".md"):
                     continue
                 src = os.path.join(base, f)
-                dest = os.path.join(dest_root, os.path.relpath(src, folder))
+                rel = os.path.relpath(src, folder)
+                if not md_belongs_to_profile(src):
+                    foreign.append(rel)
+                    continue
+                dest = os.path.join(dest_root, rel)
                 if os.path.exists(dest) and os.path.getsize(dest) == os.path.getsize(src):
                     skipped += 1
                     continue
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 shutil.copy2(src, dest)
                 n += 1
+        if foreign:
+            shown = "、".join(foreign[:20]) + (f" 等 {len(foreign)} 份" if len(foreign) > 20 else "")
+            click.echo(f"不是本專案的檢查結果，略過：{shown}")
         click.echo(f"已匯入 {n} 份，略過 {skipped} 份已存在的檔案 → {dest_root}")
 
     @app.cli.command("maint-worker")
@@ -192,9 +332,12 @@ def register_cli(app):
 
         try:
             newer = maint.audit_after(backup.audit_max_id(backup.path_of(name, allow_other_install=other_install)))
-            pre = backup.restore(name, allow_other_install=other_install)
+            notes = []
+            pre = backup.restore(name, allow_other_install=other_install, notes=notes)
         except backup.BackupError as e:
             raise click.ClickException(str(e)) from None
+        for n in notes:
+            click.echo(f"注意：{n}", err=True)
         maint.end_stale_jobs()
         maint._put_back(newer)
         db.session.add(AuditLog(action="restore", actor_id=None, target=name,
@@ -221,7 +364,7 @@ def register_cli(app):
 
         if key not in sysconf.DEFAULTS:
             raise click.ClickException(f"不認得的設定 {key}")
-        default = sysconf.DEFAULTS[key]
+        default = sysconf.default(key)
         v = value
         if isinstance(default, bool):
             v = value.lower() in ("1", "true", "yes", "on")

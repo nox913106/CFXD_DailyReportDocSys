@@ -2,7 +2,7 @@
 {% macro m_item(r, sub='', href=None, badge=True) %}
 <li><a href="{{ href or url_for('views.detail', report_id=r.id) }}">
   <span class="m-day"><b>{{ r.report_date.strftime('%m/%d') }}</b><small>{{ ['一','二','三','四','五','六','日'][r.report_date.weekday()] }}</small></span>
-  <span class="m-body"><span class="m-title">{{ r.doc_no.split('-')[-2:]|join('-') if r.doc_no.count('-') >= 2 else r.doc_no }}</span><span class="m-sub">{{ sub }}</span></span>
+  <span class="m-body"><span class="m-title">{{ r.doc_no.split('-')[-PROFILE.ui.short_doc_no_parts:]|join('-') if r.doc_no.count('-') >= PROFILE.ui.short_doc_no_parts else r.doc_no }}</span><span class="m-sub">{{ sub }}</span></span>
   {% if badge %}<span class="badge {{ r.status }}">{{ r.status_label }}</span>{% endif %}<span class="m-chev" aria-hidden="true">›</span></a></li>
 {% endmacro %}
 {% block content %}

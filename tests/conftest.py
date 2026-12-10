@@ -25,8 +25,13 @@ _CLEAR_ENV = (
     "DATABASE_URL", "UPLOAD_DIR", "AUTH_MODE", "PDF_TEMPLATE_XLSX", "FONT_DIR", "CHECK_MD_DIR", "DR_BACKUP_DIR",
     "LDAP_URL", "AD_DOMAIN", "LDAP_BASE_DN", "LDAP_REQUIRED_GROUP", "LDAP_CA_CERT", "PUBLIC_URL", "COOKIE_SECURE",
     "BEHIND_PROXY", "MAX_UPLOAD_MB", "SECRET_KEY", "FLASK_DEBUG", "DR_PROJECT", "DR_PROJECT_NAME", "DR_INSTANCE_DIR",
-    "DR_ROLE",
+    "DR_ROLE", "DR_PROXY_TOKEN", "DR_PROFILE", "DR_PROFILE_DIR", "DR_PROFILE_EXPECT_SHA",
 )
+DEMO_PROFILE_DIR = os.path.join(ROOT, "tests", "profiles", "demo")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "golden: PDF 黃金測試（新舊版程式產生的 PDF 與行為逐位元比對；pytest -m golden）")
 
 
 def pg_url(name):
@@ -59,12 +64,22 @@ def dispose_engines():
             engine.dispose()
 
 
-def isolate_env(mp, base):
-    """清掉外部環境變數，資料目錄指到 base 底下。"""
+def profile_env(mp, profile="cfxd"):
+    """選用文件格式設定檔：內建代號（cfxd）或 "demo"（tests/profiles/demo，以外部目錄載入）。"""
+    mp.setenv("DR_PROFILE", profile)
+    if profile == "demo":
+        mp.setenv("DR_PROFILE_DIR", DEMO_PROFILE_DIR)
+    else:
+        mp.delenv("DR_PROFILE_DIR", raising=False)
+
+
+def isolate_env(mp, base, profile="cfxd"):
+    """清掉外部環境變數，資料目錄指到 base 底下；文件格式設定檔明確指定（預設 cfxd）。"""
     for k in _CLEAR_ENV:
         mp.delenv(k, raising=False)
     mp.setenv("DR_NO_DOTENV", "1")
     mp.setenv("DR_PROJECT", "test")
+    profile_env(mp, profile)
     mp.setenv("DR_INSTANCE_DIR", str(base / "instance"))
     mp.setenv("UPLOAD_DIR", str(base / "uploads"))
     mp.setenv("CHECK_MD_DIR", str(base / "check_reports"))
@@ -73,14 +88,14 @@ def isolate_env(mp, base):
     mp.setenv("PDF_TEMPLATE_XLSX", str(base / "instance" / "templates" / "checklist.xlsx"))
 
 
-def build_schema(url, base, seed=True):
-    """在空的資料庫執行 alembic upgrade head（與 flask db upgrade 相同），再執行 flask seed 的內容。"""
+def build_schema(url, base, seed=True, profile="cfxd"):
+    """在空的資料庫執行 alembic upgrade head（與 flask db upgrade 相同），再執行 flask seed 的內容（綁定 profile）。"""
     import flask_migrate
 
     from app import create_app, db
 
     with pytest.MonkeyPatch.context() as mp:
-        isolate_env(mp, base)
+        isolate_env(mp, base, profile)
         mp.setenv("FLASK_DEBUG", "1")
         mp.setenv("AUTH_MODE", "dev")
         mp.setenv("DATABASE_URL", url)
@@ -97,28 +112,60 @@ def build_schema(url, base, seed=True):
 
 
 @pytest.fixture(scope="session")
-def pg_template(tmp_path_factory):
-    """整個測試階段共用的範本資料庫（已升級到 head 並寫入主檔）。"""
-    name = f"t_tpl_{uuid.uuid4().hex[:16]}"
-    create_database(name)
-    try:
-        build_schema(pg_url(name), tmp_path_factory.mktemp("pg_template"))
-    except BaseException:
-        drop_database(name)
-        raise
-    yield name
+def pg_templates(tmp_path_factory):
+    """每個文件格式設定檔一個範本資料庫（已升級到 head、寫入該設定檔的主檔並綁定），第一次用到時建立。
+    回傳 get(profile) -> 範本資料庫名稱。"""
+    names = {}
+
+    def get(profile="cfxd"):
+        if profile not in names:
+            name = f"t_tpl_{profile}_{uuid.uuid4().hex[:12]}"
+            create_database(name)
+            try:
+                build_schema(pg_url(name), tmp_path_factory.mktemp(f"pg_template_{profile}"), profile=profile)
+            except BaseException:
+                drop_database(name)
+                raise
+            names[profile] = name
+        return names[profile]
+
+    yield get
     dispose_engines()
-    drop_database(name)
+    for name in names.values():
+        drop_database(name)
+
+
+@pytest.fixture(scope="session")
+def pg_template(pg_templates):
+    """整個測試階段共用的範本資料庫（cfxd）。"""
+    return pg_templates("cfxd")
 
 
 @pytest.fixture
 def pg_database(pg_template):
-    """這個測試專用的資料庫（從範本複製）；回傳 DATABASE_URL。"""
+    """這個測試專用的資料庫（從 cfxd 範本複製）；回傳 DATABASE_URL。"""
     name = f"t_{uuid.uuid4().hex}"
     create_database(name, template=pg_template)
     yield pg_url(name)
     dispose_engines()
     drop_database(name)
+
+
+@pytest.fixture
+def make_database(pg_templates):
+    """make_database(profile="cfxd")：從該設定檔的範本複製一個這個測試專用的資料庫，回傳 DATABASE_URL。"""
+    made = []
+
+    def make(profile="cfxd"):
+        name = f"t_{uuid.uuid4().hex}"
+        create_database(name, template=pg_templates(profile))
+        made.append(name)
+        return pg_url(name)
+
+    yield make
+    dispose_engines()
+    for name in made:
+        drop_database(name)
 
 
 @pytest.fixture

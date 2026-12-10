@@ -1,0 +1,248 @@
+# Synthetic test profile (invented project, names and wording). Exercises the non-default paths:
+# one doc number, no narrative, no New/Known/False counts, fields-mode record checks, the W+F rule,
+# equivalent words, a two-sheet workbook with a moved Alarm Summary map, and OCR off.
+profile_format = 1
+id = "demo"
+version = "0.1.0"
+
+[identity]
+display_name   = "Demo Wind"
+project_title  = "Demo Offshore Wind Project"
+document_title = "Demo Daily Work Report"
+contractor     = "Example Engineering Ltd."
+
+[doc_sequence]
+base_date = 2026-01-01
+base_seq  = 1
+
+[[doc_numbers]]
+field          = "doc_no"
+label          = "Contractor Doc No."
+format         = "DEMO-RP-{seq:06d}"
+offset         = 0
+import_regex   = 'DEMO-RP-\d{6}'
+import_missing = "warn"
+
+[report]
+default_issue_purpose      = "IFR - Issue for Review"
+default_inspection_time    = "09:00"
+inspection_time_formats    = ["%H:%M", "%I:%M %p"]
+import_time_format         = "%H:%M"
+narrative                  = false
+default_inspection_summary = ""
+default_onsite_summary     = ""
+alarm_counts               = false
+copy_fields = ["issue_purpose", "inspection_time", "second_line_support"]
+
+[[sheets]]
+key            = "software"
+title          = "Software"
+workbook_sheet = "Software"
+alarm_category = "Software"
+columns        = { normal = "E", warning = "F", failed = "G", note = "H" }
+show_location  = false
+
+[[sheets]]
+key            = "physical"
+title          = "Physical devices"
+workbook_sheet = "Physical devices"
+alarm_category = "Physical Devices"
+columns        = { normal = "F", warning = "G", failed = "H", note = "I" }
+show_location  = true
+
+[workbook]
+template_display_name = "Demo Daily Inspection CheckList.xlsx"
+import_glob           = "Demo Daily Inspection CheckList*.xlsx"
+print_sheets      = ["Alarm Summary", "Software", "Physical devices"]
+checklist_outline = "CheckList"
+docno_scan_rows   = 8
+header_labels     = { revision = "Revision Number", inspection_time = "Inspection Time" }
+header_value_span = 5
+chart_anchor_header = "Qty"
+
+[workbook.alarm_summary]
+sheet         = "Alarm Summary"
+date_cell     = "H2"
+time_cell     = "H3"
+revision_cell = "H4"
+author_cell   = "H5"
+first_row        = 8
+style_row_offset = 1
+no_column        = "B"
+columns = { category = "C", item = "D", device_name = "E", description = "F", reason = "G", false_alarm = "H", note = "I" }
+presence_columns  = ["C", "D", "E", "F", "G"]
+wrap_columns      = ["F", "G", "I"]
+same_text_columns = ["E", "F", "G"]
+line_height       = 15.5
+print_area_start  = "A2"
+false_alarm_yes   = "Y"
+
+[records.shift]
+section_title  = "Shift Record"
+section_height = 15.12
+rows = [
+  { label = "First Line Duty officer",    value = "first_line_officer",  height = 15.12, required = "錯誤" },
+  { label = "Second Line Backup Support", value = "second_line_support", height = 15.12, required = "錯誤" },
+  { label = "Document Approved",          value = "approver",            height = 15.24, required = "錯誤" },
+  { label = "Document Control",           value = "author",              height = 15.12, required = "錯誤" },
+]
+
+[records.issue]
+section_title  = "Issue Record"
+editor_title   = "Issue Record（問題記錄）"
+section_height = 15.12
+fields = [
+  { key = "received_by",    label = "Received By",       height = 15.12 },
+  { key = "received_time",  label = "Received Time",     height = 15.12 },
+  { key = "issue_type",     label = "Issue Type",        height = 15.12 },
+  { key = "description",    label = "Issue Description", height = 15.84, main = true },
+  { key = "status",         label = "Status",            height = 15.12 },
+  { key = "further_action", label = "Further Action",    height = 15.12 },
+]
+
+[records.onsite]
+section_title  = "On-site Record"
+editor_title   = "On-site Record（現場作業）"
+section_height = 15.12
+fields = [
+  { key = "personnel",      label = "On-site Personnel", height = 15.12 },
+  { key = "time",           label = "Time",              height = 15.12 },
+  { key = "title",          label = "Work Title",        height = 15.12, main = true },
+  { key = "status",         label = "Work Status",       height = 15.12 },
+  { key = "photo",          label = "Work Photo",        height = 15.12, kind = "photo", image_height = 240 },
+  { key = "further_action", label = "Further Action",    height = 15.12 },
+]
+
+[records.system_update]
+section_title  = "System Update Record"
+editor_title   = "System Update Record（系統更新）"
+section_height = 15.12
+fields = [
+  { key = "system_name",      label = "System Name",      height = 15.12, main = true },
+  { key = "update_personnel", label = "Update Personnel", height = 15.12 },
+  { key = "time_period",      label = "Time Period",      height = 15.12 },
+  { key = "risk_info",        label = "Risk Information", height = 15.12 },
+]
+
+[records.true_alarm]
+section_title  = "True Alarm Record"
+section_height = 15.12
+fields = [
+  { key = "alarm_item",  label = "Alarm Item",       height = 15.24, main = true },
+  { key = "start_time",  label = "Alarm Start Time", height = 17.28 },
+  { key = "end_time",    label = "Alarm End Time",   height = 17.28 },
+  { key = "checked_by",  label = "Checked By",       height = 16.92 },
+  { key = "status",      label = "Status",           height = 15.24 },
+  { key = "screenshot",  label = "Screenshot",       height = 380.0, kind = "photo", image_height = 380.0 },
+  { key = "follow_up",   label = "Follow Up",        height = 14.92 },
+]
+
+[records.alarm_row]
+fields = [
+  { key = "category",    label = "Alarm Category" },
+  { key = "item",        label = "Item" },
+  { key = "device_name", label = "Device Name" },
+  { key = "description", label = "Description" },
+  { key = "reason",      label = "Reason" },
+  { key = "false_alarm", label = "False Alarm (Y/N)" },
+  { key = "note",        label = "Note" },
+]
+
+[cover]
+na_text      = "N/A"
+header_line1 = "{project_title}"
+header_line2 = "{document_title} {doc_no}"
+title_lines  = ["{project_title}", "{document_title}"]
+identity_rows = [
+  { label = "Contractor Doc No.", value = "{doc_no}" },
+  { label = "Contractor",         value = "{contractor}" },
+  { label = "Issue Purpose",      value = "{issue_purpose}" },
+  { label = "Revision",           value = "Rev. {revision}" },
+  { label = "Date",               value = "{date_dot}" },
+  { label = "Author",             value = "{author}" },
+  { label = "Approval",           value = "{approver}" },
+]
+contents_title = "Contents"
+contents = [
+  { prefix = "",  title = "LIST OF TABLES",                      key = "lot" },
+  { prefix = "",  title = "REVISION CONTROL",                    key = "rev" },
+  { prefix = "1", title = "REPORTS CONTROL ({month_label_upper})", key = "s1" },
+  { prefix = "2", title = "INSPECTION RECORD",                   key = "s2" },
+  { prefix = "3", title = "SITE WORK / SYSTEM UPDATES",          key = "s3" },
+  { prefix = "4", title = "TRUE ALARMS",                         key = "s4" },
+]
+tables_title = "List of Tables"
+tables = [
+  "Table 1 Reports Control ({month_label})",
+  "Table 2 Shift Record and Issue Record",
+  "Table 3 Site Work and System Updates",
+  "Table 4 True Alarms",
+]
+revision_title  = "Revision Control"
+revision_heads  = ["Revision", "Date", "Status", "Changes", "Author", "Approval"]
+revision_bullet = "•"
+reports_control_heads = ["No.", "Date", "Author", "Report ID"]
+headings = ["Reports Control ({month_label})", "Inspection Record", "Site Work / System Updates", "True Alarms"]
+alarm_count_lines = []
+outline_root = "{document_title}"
+outline = ["Contents", "List of Tables", "Revision Control", "1 Reports Control ({month_label})",
+           "2 Inspection Record", "3 Site Work / System Updates", "4 True Alarms"]
+
+[cover.layout]
+record_table_top_without_narrative  = 131.06
+true_alarm_table_top_without_counts = 132.86
+
+[screenshots]
+header_line1   = "Project Name: {project_title}"
+header_line2   = "Document Title: {document_title} - Screenshots"
+title          = "{document_title} - Screenshots"
+ui_title       = "Demo Daily Report Screenshots"
+outline_root   = "Screenshots"
+contents_title = "Contents"
+page_breaks = ["2.1"]
+legacy_zwsp = []
+
+[ocr]
+enabled    = false
+date_order = "DMY"
+regions    = []
+
+[checks]
+record_check      = "fields"
+no_issue_re       = '\bnone\b'
+no_onsite_re      = '\bnone\b'
+alarm_total_rule  = "wf_equals_rows"
+equivalent_words  = [["offline", "down"]]
+not_launched_re   = 'not\s*commissioned'
+approver_required = "錯誤"
+
+[check_report]
+type = "demo-daily-report-check"
+import_docno_re = 'DEMO-RP-\d{6}'
+
+[pdf]
+filename = "{doc_no}_Rev{revision}_{purpose}_{date}_Demo_Daily_Work_Report.pdf"
+purpose_fallback = "IFR"
+title = "{doc_no} Demo Daily Work Report"
+reissued_by = "Demo Daily Report System"
+
+[settings_defaults]
+sp_folder     = "Demo Daily Report/{yyyy}/{mm}"
+mail_subject  = "Demo Daily Report_{date}"
+tracking_name = ""
+warroom_known_keywords = ["not commissioned"]
+
+[ai]
+prompt_subject = "Demo Wind"
+
+[ui]
+landing_lead     = "示範專案每日巡檢的撰寫、審核、結案與發送。"
+checklist_title  = "Demo Daily Inspection CheckList"
+second_line_placeholder = "例：王小明 / 李大華"
+import_example_date = 2026-03-02
+short_doc_no_parts = 2
+section_titles = { s2 = "2 Inspection Record", s3 = "3 Site Work / System Updates", s4 = "4 True Alarms" }
+
+[seed]
+checklist = "seed/checklist.json"
+screenshot_sections = "seed/screenshot_sections.json"

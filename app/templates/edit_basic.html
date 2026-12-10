@@ -6,15 +6,14 @@
     <h3>封面 Document Information</h3>
     <div class="form-grid">
       <label>Date<input value="{{ report.report_date.strftime('%Y.%m.%d') }}" disabled></label>
+      {% for f, label, auto in doc_fields %}{% set cur = report|attr(f) %}
       {% if can_doc_no %}
-      <label>Document No.{% if report.doc_no != auto_doc_no %}<span class="hint">（已覆寫，自動編號 {{ auto_doc_no }}）</span>{% endif %}
-        <input name="doc_no" value="{{ report.doc_no }}" maxlength="64" placeholder="{{ auto_doc_no }}"></label>
-      <label>Contractor Doc No.{% if report.contractor_doc_no != auto_contractor_doc_no %}<span class="hint">（已覆寫，自動編號 {{ auto_contractor_doc_no }}）</span>{% endif %}
-        <input name="contractor_doc_no" value="{{ report.contractor_doc_no }}" maxlength="64" placeholder="{{ auto_contractor_doc_no }}"></label>
+      <label>{{ label }}{% if cur != auto %}<span class="hint">（已覆寫，自動編號 {{ auto }}）</span>{% endif %}
+        <input name="{{ f }}" value="{{ cur }}" maxlength="64" placeholder="{{ auto }}"></label>
       {% else %}
-      <label>Document No.<input value="{{ report.doc_no }}" disabled></label>
-      <label>Contractor Doc No.<input value="{{ report.contractor_doc_no }}" disabled></label>
+      <label>{{ label }}<input value="{{ cur }}" disabled></label>
       {% endif %}
+      {% endfor %}
       <label>Revision<input type="number" min="0" name="revision" value="{{ report.revision }}"></label>
       <label>Issue Purpose<input name="issue_purpose" value="{{ report.issue_purpose }}"></label>
       <label>Inspection Time（檢查表）<input name="inspection_time" value="{{ report.inspection_time }}"></label>
@@ -34,11 +33,16 @@
         </select>
       </label>
     </div>
-    <h3>Shift Record（值班）</h3>
+    <h3>{{ PROFILE.records.shift.section_title }}（值班）</h3>
     <div class="form-grid">
-      <label>First Line Duty officer<input name="first_line_officer" value="{{ report.first_line_officer }}"></label>
-      <label class="wide">Second Line Backup Support<input name="second_line_support" value="{{ report.second_line_support }}"
-             placeholder="例：Akshay Sampath / Allen Tsai / Jhengyu Wu"></label>
+      {%- for row in shift_rows %}
+      {%- if row.value == 'second_line_support' %}
+      <label class="wide">{{ row.label }}<input name="{{ row.value }}" value="{{ report|attr(row.value) }}"
+             placeholder="{{ PROFILE.ui.second_line_placeholder }}"></label>
+      {%- else %}
+      <label>{{ row.label }}<input name="{{ row.value }}" value="{{ report|attr(row.value) }}"></label>
+      {%- endif %}
+      {%- endfor %}
     </div>
     <p class="hint">文件編號依日期自動產生{% if can_doc_no %}，可以直接修改（清空後儲存 = 恢復自動編號；變更會記在審核歷程）{% else %}，檔案管理員可以修改（二線管理員需經授權代理）{% endif %}；新增日報時會沿用前一份日報的值班人員與核准人。
       {% if can_assign %}{% if can_assign.principal %}您以 {{ can_assign.principal.name }} 的代理人身分指派。{% endif %}

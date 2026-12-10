@@ -12,11 +12,11 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from . import db
-from .helpers import SHEETS
+from .helpers import sheet_titles
 from .models import (OFFICIAL_STATUSES, AlarmSummaryRow, ChecklistItem, ChecklistResult, Report, ScreenshotSection,
                      note_says_not_launched)
+from .profile import current
 
-ALARM_CATEGORY = {"vm": "Virtual Machines", "software": "Software", "physical": "Physical Devices", "pi": "PI"}
 SEVERITY_ORDER = {"錯誤": 0, "警告": 1, "提醒": 2}
 RESULT = {"N": "Normal", "W": "Warning", "F": "Failed", None: "未勾選"}
 
@@ -154,7 +154,9 @@ def _results(report):
 
 
 def run_checks(report, history=True):
-    """history=False 時不計算告警歷程（待審清單只顯示錯誤 / 警告數，不需要）。"""
+    """history=False 時不計算告警歷程（待審清單只顯示錯誤 / 警告數，不需要）。
+    規則依文件格式設定檔（checks、report.narrative / alarm_counts、records.shift、ocr.enabled）。"""
+    P = current()
     r = CheckResult()
     results = _results(report)
     alarms = list(report.alarm_rows)
@@ -162,11 +164,12 @@ def run_checks(report, history=True):
     _check_checklist(r, results)
     _check_alarm_table(r, alarms)
     _check_alarm_vs_checklist(r, results, alarms)
-    _check_alarm_counts(r, report, alarms)
+    _check_alarm_counts(r, report, alarms, results)
     _check_records(r, report)
     _check_basic(r, report)
     _check_screenshots(r, report)
-    _check_screenshot_clocks(r, report)
+    if P.ocr.enabled:
+        _check_screenshot_clocks(r, report)
 
     base = baseline_for(report)
     r.baseline = base
@@ -217,10 +220,12 @@ def _check_alarm_table(r, alarms):
                   obj=f"{first.device_name} {first.description}", link="alarms")
 
 
-def _match(alarm, item):
+def _match(alarm, item, categories=None):
     """告警列對應到哪個檢查項目。設備名稱可能在 Device Name 或 Device Type 欄（Software 頁），
-    項次可能寫細項（1.1）或大項編號（1）。"""
-    if _key(alarm.category) != _key(ALARM_CATEGORY.get(item.sheet, "")):
+    項次可能寫細項（1.1）或大項編號（1）。categories：{工作表: 告警分類}，預設取文件格式設定檔（戰情室也用）。"""
+    if categories is None:
+        categories = current().alarm_categories()
+    if _key(alarm.category) != _key(categories.get(item.sheet, "")):
         return False
     dev = _key(alarm.device_name)
     devices = {_key(item.device_name), _key(item.device_type)} - {""}
@@ -240,9 +245,11 @@ def _match(alarm, item):
 def _check_alarm_vs_checklist(r, results, alarms):
     """Alarm Summary 必須與檢查表的 Warning / Failed 勾選一一對應（雙向）。"""
     abnormal = [(res, item) for res, item in results if res.result in ("W", "F")]
+    categories = current().alarm_categories()
+    equivalents = _equivalents()
     matched = set()
     for i, a in enumerate(alarms, 1):
-        hits = [k for k, (_, item) in enumerate(abnormal) if _match(a, item)]
+        hits = [k for k, (_, item) in enumerate(abnormal) if _match(a, item, categories)]
         ref, obj = f"告警#{i}", f"{a.device_name} {a.description}".strip()
         if not hits:
             r.add("錯誤", "告警 vs 勾選", "Alarm Summary 有此告警，但檢查表沒有對應的 Warning/Failed 勾選",
@@ -250,7 +257,7 @@ def _check_alarm_vs_checklist(r, results, alarms):
             continue
         matched.update(hits)
         res, item = abnormal[hits[0]]
-        note, reason = _norm(res.note), _norm(a.reason)
+        note, reason = _same_words(_norm(res.note), equivalents), _same_words(_norm(a.reason), equivalents)
         if note and note != reason:
             if reason and (reason in note or note in reason):
                 r.add("提醒", "告警 vs 備註", "告警 Reason 與檢查表 Note 部分相同（其中一方多了補充說明）", ref=ref, obj=obj,
@@ -266,10 +273,34 @@ def _check_alarm_vs_checklist(r, results, alarms):
                   link="alarms")
 
 
-def _check_alarm_counts(r, report, alarms):
+def _equivalents():
+    """設定檔 checks.equivalent_words（例如 [["offline", "down"]]）→ [(同義詞的正規表示式, 代表詞)]；空的時候不做任何替換。"""
+    out = []
+    for group in current().checks.equivalent_words:
+        words = [_norm(w) for w in group]
+        out.append((re.compile(r"\b(?:" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
+                               + r")\b"), words[0]))
+    return out
+
+
+def _same_words(text, equivalents):
+    """把同義詞換成同一個詞，再比較告警 Reason 與檢查表 Note。"""
+    for pattern, word in equivalents:
+        text = pattern.sub(word, text)
+    return text
+
+
+def _check_alarm_counts(r, report, alarms, results):
+    P = current()
+    if P.checks.alarm_total_rule == "wf_equals_rows":
+        wf = sum(1 for res, _ in results if res.result in ("W", "F"))
+        if wf != len(alarms):
+            r.add("錯誤", "告警數量", f"Warning + Failed 勾選數（{wf}）與 Alarm Summary 項數（{len(alarms)}）不符",
+                  a=f"Warning + Failed 勾選 {wf} 項", b=f"Alarm Summary {len(alarms)} 項", link="alarms")
+        return
     new, known, false = report.alarm_new or 0, report.alarm_known or 0, report.alarm_false or 0
     if new + known + false != len(alarms):
-        r.add("錯誤", "告警數量", "告警計數與 Alarm Summary 項數不符", obj="4 Daily Alarm Inspection",
+        r.add("錯誤", "告警數量", "告警計數與 Alarm Summary 項數不符", obj=P.ui.section_titles.get("s4", ""),
               a=f"New+Known+False = {new}+{known}+{false} = {new + known + false}", b=f"Alarm Summary {len(alarms)} 項",
               link="alarms")
     flagged = sum(1 for a in alarms if (a.false_alarm or "").upper() == "Y")
@@ -281,19 +312,19 @@ def _check_alarm_counts(r, report, alarms):
               b="True Alarm Record「N/A」", link="alarms")
 
 
-NO_ISSUE = re.compile(r"\bno\b.*\bissue\b|沒有|無", re.I)
-NO_ONSITE = re.compile(r"\bno\b.*\b(on-?site|work|update)\b|沒有|無", re.I)
-
-
 def _check_records(r, report):
-    says_none = bool(NO_ISSUE.search(report.inspection_summary or ""))
+    P = current()
+    if P.checks.record_check == "fields":
+        _check_record_fields(r, report, P)
+        return
+    says_none = bool(P.checks.no_issue_re.search(report.inspection_summary or ""))
     if says_none and report.issues:
         r.add("錯誤", "Inspection Record", "說明寫沒有問題記錄，但 Issue Record 有資料",
               a=f"說明「{report.inspection_summary}」", b=f"Issue Record {len(report.issues)} 筆", link="records")
     elif not says_none and not report.issues:
         r.add("警告", "Inspection Record", "說明沒有寫「無問題記錄」，但 Issue Record 是 N/A",
               a=f"說明「{report.inspection_summary}」", b="Issue Record「N/A」", link="records")
-    says_none = bool(NO_ONSITE.search(report.onsite_summary or ""))
+    says_none = bool(P.checks.no_onsite_re.search(report.onsite_summary or ""))
     has = bool(report.onsite_records or report.system_updates)
     if says_none and has:
         r.add("錯誤", "On-site Record", "說明寫沒有現場作業 / 系統更新，但記錄有資料",
@@ -304,13 +335,46 @@ def _check_records(r, report):
               b="On-site / System Update「N/A」", link="records")
 
 
+def _blank(v):
+    return not str(v or "").strip() or str(v).strip().upper() == "N/A"
+
+
+def _check_record_fields(r, report, P):
+    """沒有說明文字的格式（record_check = "fields"）：每筆記錄以主要欄位為準，要嘛整筆空白（N/A），
+    要嘛主要欄位有填；主要欄位空白但其他欄位有資料 -> 錯誤。"""
+    for block, rows in ((P.records.issue, report.issues), (P.records.onsite, report.onsite_records),
+                        (P.records.system_update, report.system_updates)):
+        main = block.main_field
+        section = (block.section_title or "").strip()
+        others = [f for f in block.text_fields() if f is not main]
+        for n, rec in enumerate(rows, 1):
+            if _blank(getattr(rec, main.key)) and any(not _blank(getattr(rec, f.key)) for f in others):
+                r.add("錯誤", section, f"{section} 主要欄位空白", ref=f"第{n}筆", obj=main.label,
+                      a=f"{main.label}「{(getattr(rec, main.key) or '').strip() or '(空白)'}」",
+                      b="其他欄位有資料", link="records")
+
+
+def _shift_value(report, value):
+    if value == "author":
+        return report.author_name or ""
+    if value == "approver":
+        return report.approver_name or ""
+    return getattr(report, value) or ""
+
+
 def _check_basic(r, report):
-    if not (report.first_line_officer or "").strip():
-        r.add("錯誤", "Shift Record", "First Line Duty officer 空白", link="basic")
-    if not (report.second_line_support or "").strip():
-        r.add("警告", "Shift Record", "Second Line Backup Support 空白", link="basic")
+    """值班 / 文件資訊欄位：records.shift.rows 的 required 決定嚴重度；
+    核准人另由 checks.approver_required 檢查（同一欄位不重複列出）。"""
+    P = current()
+    shift = P.records.shift
+    area = shift.section_title.strip()
+    for row in shift.rows:
+        if not row.required or row.value == "approver":
+            continue
+        if not _shift_value(report, row.value).strip():
+            r.add(row.required, area, f"{row.label} 空白", link="basic")
     if not report.approver_id and not (report.approver_name or "").strip():
-        r.add("警告", "核准人", "未指定核准人（文件 Approval 欄會是空白）", link="basic")
+        r.add(P.checks.approver_required, "核准人", "未指定核准人（文件 Approval 欄會是空白）", link="basic")
 
 
 def _check_screenshots(r, report):
@@ -382,12 +446,13 @@ def _compare(r, report, results, alarms, base):
         r.continued += 1
     r.new_alarms, r.cleared_alarms = new, cleared
 
-    if (report.alarm_new or 0) != len(r.new_alarms):
+    counts = current().report.alarm_counts  # 不計 New / Known / False 的格式不比對數量
+    if counts and (report.alarm_new or 0) != len(r.new_alarms):
         listed = "、".join(f"{x.device_name} {x.description}".strip() for x in r.new_alarms[:6])
         r.add("錯誤", "跨日比對", "New Alarm 數與實際新增的告警數不同", obj="New Alarm",
               a=f"與 {base.report_date} 比對，實際新增 {len(r.new_alarms)} 項" + (f"：{listed}" if listed else ""),
               b=f"填寫「{report.alarm_new or 0}」", link="alarms")
-    if (report.alarm_false or 0) == 0 and (report.alarm_known or 0) != r.continued:
+    if counts and (report.alarm_false or 0) == 0 and (report.alarm_known or 0) != r.continued:
         r.add("錯誤", "跨日比對", "Known Alarm 數與延續自前一份日報的告警數不同", obj="Known Alarm",
               a=f"延續 {r.continued} 項", b=f"填寫「{report.alarm_known or 0}」", link="alarms")
     if r.cleared_alarms:
@@ -413,9 +478,12 @@ def _compare(r, report, results, alarms, base):
     by_id = {item.id: item for _, item in results}
     today = stats((item, res.result) for res, item in results)
     before = stats((by_id[i], v[0]) for i, v in base_res.items() if i in by_id)
-    for k in sorted(set(today) | set(before), key=lambda k: (list(SHEETS).index(k[0]), k[1])):
+    titles = sheet_titles()
+    order = list(titles)
+    keys = [k for k in set(today) | set(before) if k[0] in titles]  # 設定檔沒有的工作表不比對
+    for k in sorted(keys, key=lambda k: (order.index(k[0]), k[1])):
         if tuple(today[k]) != tuple(before[k]):
-            r.summary_diff.append((SHEETS[k[0]], k[1] or "（整頁）", tuple(before[k]), tuple(today[k])))
+            r.summary_diff.append((titles[k[0]], k[1] or "（整頁）", tuple(before[k]), tuple(today[k])))
 
 
 # ---------------------------------------------------------------- 告警歷程

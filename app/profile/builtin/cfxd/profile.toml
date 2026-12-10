@@ -1,0 +1,289 @@
+profile_format = 1
+id = "cfxd"
+version = "1.0.0"                     # bump when this file or its seed changes
+
+[identity]
+display_name   = "CFXD SLA"                    # naming.project_name() fallback when DR_PROJECT_NAME is empty
+project_title  = "CFXD SLA Project"            # {project_title} in cover/screenshot texts
+document_title = "CFXD SLA Daily Work Report"  # {document_title}
+contractor     = "Rally Technology Co., Ltd."  # {contractor} (cover identity row)
+
+[doc_sequence]                                 # docno: seq(d) = base_seq + (d - base_date).days
+base_date = 2025-06-12
+base_seq  = 387
+
+[[doc_numbers]]                                # [0] = primary: always stored in Report.doc_no; used by filename, title, Reports Control, index, warroom
+field          = "doc_no"
+label          = "Document No."                # edit_basic label, duplicate/length error messages, xlsx_import messages
+format         = "CFXD-SCA-RLY-DPR-{seq:06d}"
+offset         = 0
+import_regex   = 'CFXD-SCA-RLY-DPR-\d{6}'      # xlsx_import scan of the first docno_scan_rows rows of every sheet
+import_missing = "warn"                        # "warn": warning 「Excel 裡沒有文件編號，依日期推算為 …」
+
+[[doc_numbers]]
+field          = "contractor_doc_no"
+label          = "Contractor Doc No."
+format         = "RT230018-CFXD SLA-RP-{seq:06d}"
+offset         = -100
+import_regex   = 'RT\d{6}-CFXD SLA-RP-\d{6}'   # deliberately looser than format (unchanged behaviour)
+import_missing = "auto"                        # "auto": silently "" at parse, auto value at Report creation (unchanged)
+
+[report]
+default_issue_purpose      = "IFI - Issue for Information"   # models default; cover_data fallback
+default_inspection_time    = "10:00 AM"                      # models default; xlsx_import Parsed default + _time() fallback
+inspection_time_formats    = ["%I:%M %p", "%H:%M", "%I:%M%p"] # report_pdf._parse_time (fallback = parse of default_inspection_time -> 10:00)
+import_time_format         = "%I:%M %p"                      # xlsx_import._time() output format
+narrative                  = true                            # summaries in editor/cover/checks
+default_inspection_summary = "There was no issue record reported today."                    # models default ("" when narrative=false)
+default_onsite_summary     = "There was no on-site work or system update performed today."  # models default ("" when narrative=false)
+alarm_counts               = true                            # New/Known/False: editor, create roll-over, import, cover lines, checks, check_report
+copy_fields = ["issue_purpose", "inspection_time", "inspection_summary", "second_line_support", "onsite_summary", "alarm_false"]  # views.COPY_REPORT_FIELDS
+
+# sheets: order = web tab order, stats order, summary_diff order, check_cols() order
+[[sheets]]
+key            = "vm"                               # ChecklistItem.sheet value and URL segment (unchanged)
+title          = "VMs, System and Service Status"   # helpers.SHEETS web title
+workbook_sheet = "Virtual Machines"                 # CHECK_COLS[0]: workbook sheet name
+alarm_category = "Virtual Machines"                 # checks.ALARM_CATEGORY / editors category datalist / import_alarms
+columns        = { normal = "F", warning = "H", failed = "J", note = "L" }
+show_location  = false                              # editors / items_views Location column
+
+[[sheets]]
+key            = "software"
+title          = "Software"
+workbook_sheet = "Software"
+alarm_category = "Software"
+columns        = { normal = "I", warning = "K", failed = "M", note = "O" }
+show_location  = false
+
+[[sheets]]
+key            = "physical"
+title          = "Physical devices"
+workbook_sheet = "Physical devices"
+alarm_category = "Physical Devices"                 # capital D: stored AlarmSummaryRow.category values depend on it
+columns        = { normal = "I", warning = "K", failed = "M", note = "O" }
+show_location  = true
+
+[[sheets]]
+key            = "pi"
+title          = "PI System"
+workbook_sheet = "PI"
+alarm_category = "PI"
+columns        = { normal = "F", warning = "H", failed = "J", note = "L" }
+show_location  = false
+
+[workbook]
+template_display_name = "CFXD SLA - SCADA Daily Inspection CheckList.xlsx"   # TemplateMissing, admin_pdf.html, doctor hint
+import_glob           = "CFXD SLA - SCADA Daily Inspection CheckList*.xlsx"  # import.html wording
+print_sheets   = ["Alarm Summary", "Summary", "Virtual Machines", "Software", "Physical devices", "PI"]  # report_pdf print + outline order; admin required_sheets()
+checklist_outline = "CheckList"                # render_sheets(outline=)
+docno_scan_rows   = 8                          # xlsx_import iter_rows(max_row=)
+header_labels     = { revision = "Revision Number", inspection_time = "Inspection Time" }  # fill_workbook startswith() scan over every print sheet
+header_value_span = 5                          # _value_cell_right_of: columns col+1 .. col+5
+chart_anchor_header = "Qty"                    # xlsx_print._optimized_charts header match
+
+[workbook.alarm_summary]                       # one spec for BOTH xlsx_import.parse and report_pdf.fill_workbook/_fill_alarm_rows
+sheet         = "Alarm Summary"
+date_cell     = "I2"
+time_cell     = "I3"
+revision_cell = "I4"
+author_cell   = "I5"
+first_row        = 7
+style_row_offset = 1                           # style source row = first_row + 1
+no_column        = "B"
+columns = { category = "C", item = "D", device_name = "E", description = "F", reason = "G", false_alarm = "H", note = "I" }  # write order = no_column then this order
+presence_columns  = ["C", "D", "E", "F", "G"]  # import: a row counts if any is non-blank
+wrap_columns      = ["F", "G", "I"]            # row-height line count
+same_text_columns = ["E", "F", "G"]            # keep the template row height when identical
+line_height       = 15.5
+print_area_start  = "A2"                       # -> f"A2:{last_col}{last}", last_col = max(no_column, columns) = "I"
+false_alarm_yes   = "Y"                        # import: startswith("Y") -> "Y" else "N"
+
+[records.shift]                                # cover Table 2 head; edit_basic labels; checks._check_basic
+section_title  = "Shift Record"
+section_height = 15.12
+rows = [
+  { label = "First Line Duty officer",    value = "first_line_officer",  height = 15.12, required = "錯誤" },
+  { label = "Second Line Backup Support", value = "second_line_support", height = 15.12, required = "警告" },
+  { label = "Document Approved",          value = "approver",            height = 15.24 },
+  { label = "Document Prepared",          value = "author",              height = 15.12 },
+]
+# value ∈ {first_line_officer, second_line_support, approver, author}; required (optional) ∈ {錯誤, 警告}
+# message = f"{label} 空白", area = section_title. Approver presence is checked by checks.approver_required.
+
+[records.issue]
+section_title  = "Issue Record "               # TRAILING SPACE is intentional (byte identity)
+editor_title   = "Issue Record（問題記錄）"
+section_height = 15.12
+fields = [
+  { key = "received_by",    label = "Received By",        height = 15.15 },
+  { key = "received_from",  label = "Received From",      height = 15.24 },
+  { key = "received_time",  label = "Received Time",      height = 15.12 },
+  { key = "report_by",      label = "Report By",          height = 15.12 },
+  { key = "reporter_phone", label = "Reporter Phone No.", height = 15.12 },
+  { key = "issue_type",     label = "Issue Type",         height = 15.24 },
+  { key = "description",    label = "Issue Description",  height = 15.84, main = true },
+  { key = "status",         label = "Status",             height = 15.12 },
+  { key = "further_action", label = "Further Action",     height = 15.12 },
+  { key = "jira",           label = "Issue on Jira",      height = 15.24 },
+]
+
+[records.onsite]
+section_title  = "On-site Record"
+editor_title   = "On-site Record（現場作業）"
+section_height = 15.12
+fields = [
+  { key = "personnel",      label = "On-site Personnel", height = 15.12 },
+  { key = "recorded_by",    label = "Recorded By",       height = 15.12 },
+  { key = "time",           label = "Time",              height = 15.24 },
+  { key = "title",          label = "Work Title",        height = 15.12, main = true },
+  { key = "status",         label = "Work Status",       height = 15.12 },
+  { key = "photo",          label = "Work Photo",        height = 15.15, kind = "photo", image_height = 260 },   # TOML integer: today's literal is int 260
+  { key = "further_action", label = "Further Action",    height = 15.24 },
+  { key = "jira",           label = "Work on Jira",      height = 15.12 },
+]
+# kind="photo" rows are cover-only; editors skip them. Engine behaviour is unchanged: an image row of image_height when the
+# FIRST on-site record has onsite images, otherwise an "N/A" text row of `height`.
+
+[records.system_update]
+section_title  = "System Update Record"
+editor_title   = "System Update Record（系統更新）"
+section_height = 15.12
+fields = [
+  { key = "system_name",      label = "System Name",      height = 15.12, main = true },
+  { key = "update_personnel", label = "Update Personnel", height = 15.24 },
+  { key = "backup_support",   label = "Backup Support",   height = 15.12 },
+  { key = "time_period",      label = "Time Period",      height = 15.12 },
+  { key = "risk_info",        label = "Risk Information", height = 15.12 },
+  { key = "logbook_updated",  label = "Log Book Updated", height = 15.24 },
+]
+
+[records.true_alarm]
+section_title  = "True Alarm Record"
+section_height = 15.12
+fields = [
+  { key = "alarm_item",  label = "Alarm Item",       height = 15.24, main = true },
+  { key = "start_time",  label = "Alarm Start Time", height = 17.28 },
+  { key = "end_time",    label = "Alarm End Time",   height = 17.28 },
+  { key = "checked_by",  label = "Issue Checked By", height = 16.92 },
+  { key = "recorded_by", label = "Recorded By",      height = 17.31 },
+  { key = "status",      label = "Status",           height = 15.24 },
+  { key = "screenshot",  label = "Screenshot",       height = 395.29, kind = "photo", image_height = 395.29 },
+  { key = "follow_up",   label = "Follow Up",        height = 14.92 },
+]
+# The engine always draws the true-alarm image row (images only for the first record), exactly as today.
+
+[records.alarm_row]                            # editor labels for the Alarm Summary table (edit_alarms.html)
+fields = [
+  { key = "category",    label = "Alarm Category" },
+  { key = "item",        label = "Item" },
+  { key = "device_name", label = "Device Name" },
+  { key = "description", label = "Description" },
+  { key = "reason",      label = "Reason" },
+  { key = "false_alarm", label = "False Alarm (Y/N)" },
+  { key = "note",        label = "Note" },
+]
+
+[cover]
+na_text      = "N/A"
+header_line1 = "{project_title}"                 # pages 2+: (54, 37.53)
+header_line2 = "Daily Work Report{doc_no}"       # NO space before doc_no (byte identity)
+title_lines  = ["{project_title}", "Daily Work Report"]   # cover page tops 223.5 / 274.8 (engine)
+identity_rows = [                                 # cover page table rows, top to bottom (engine: y from 397.49, pitch 17.52)
+  { label = "Document No.",       value = "{doc_no}" },
+  { label = "Contractor",         value = "{contractor}" },
+  { label = "Contractor Doc No.", value = "{contractor_doc_no}" },
+  { label = "Issue Purpose",      value = "{issue_purpose}" },
+  { label = "Revision",           value = "Rev. {revision}" },
+  { label = "Date",               value = "{date_dot}" },
+  { label = "Author",             value = "{author}" },
+  { label = "Approval",           value = "{approver}" },
+]
+contents_title = "Contents"
+contents = [                                      # keys fixed: lot, rev, s1..s4 (engine tops are positional)
+  { prefix = "",  title = "LIST OF TABLES",                          key = "lot" },
+  { prefix = "",  title = "REVISION CONTROL",                        key = "rev" },
+  { prefix = "1", title = "REPORTS CONTROL ({month_label_upper})",   key = "s1" },
+  { prefix = "2", title = "INSPECTION RECORD",                       key = "s2" },
+  { prefix = "3", title = "ON-SITE RECORD/SYSTEM UPDATE RECORD",     key = "s3" },
+  { prefix = "4", title = "DAILY ALARM INSPECTION (TRUE ALARM)",     key = "s4" },
+]
+tables_title = "List of Tables"
+tables = [                                        # LOT entries AND table captions t1..t4 (identical strings today)
+  "Table 1 Reports Control ({month_label})",
+  "Table 2 Shift Record and Issue Record",
+  "Table 3 On-site Record and System Update Record",
+  "Table 4 Daily Alarm Inspection (True Alarm)",
+]
+revision_title  = "Revision Control"
+revision_heads  = ["Revision", "Date", "Status", "Changes", "Author", "Approval"]
+revision_bullet = "•"
+reports_control_heads = ["No.", "Date", "Author", "Report ID"]
+headings = ["Reports Control ({month_label})", "Inspection Record", "On-site Record/System Update Record", "Daily Alarm Inspection (True Alarm)"]  # numbered 1..4 by the engine
+alarm_count_lines = ["New Alarm: {alarm_new}", "Known Alarm: {alarm_known}", "False Alarm: {alarm_false}"]  # must be [] when alarm_counts=false
+outline_root = "Daily Work Report"
+outline = ["Contents", "List of Tables", "Revision Control", "1 Reports Control ({month_label})",
+           "2 Inspection Record", "3 On-site Record / System Update Record", "4 Daily Alarm Inspection (True Alarm)"]
+# Note: the outline has spaces around "/", the heading does not. Keep both.
+
+[cover.layout]                                    # (optional) only for flag-off paths; validator requires them when the flag is false
+# record_table_top_without_narrative = <pt>       # report.narrative=false: Table 2/3 start (CFXD: unused)
+# true_alarm_table_top_without_counts = <pt>      # report.alarm_counts=false: Table 4 start (CFXD: unused)
+
+[screenshots]
+header_line1 = "Project Name: {project_title}"
+header_line2 = "Document Title: CFXD SLA Daily Report_Screenshot"
+title        = "CFXD SLA Daily Report _Screenshot"   # SPACE before underscore (byte identity)
+ui_title     = "CFXD SLA Daily Report_Screenshot"    # edit_screenshots.html heading
+outline_root   = "Screenshot"
+contents_title = "Contents"
+page_breaks = ["4.2", "4.3", "4.4", "5.2", "14.2", "14.3", "15.3", "17.3", "17.5", "18.3", "19.3", "19.5"]
+legacy_zwsp = ["4.2", "4.3"]                     # title + " ​" -> TOC code drawn in Times New Roman
+
+[ocr]
+enabled    = true                                # false: no queueing, gates treat images as done, clock checks skipped
+date_order = "MDY"                               # ocr.find_dates ambiguous a/b/yyyy rule ("MDY" | "DMY")
+regions = [
+  { name = "taskbar",   box = [0.85, 0.94, 1.0, 1.0] },
+  { name = "top-right", box = [0.55, 0.0, 1.0, 0.07] },
+]
+
+[checks]
+record_check     = "narrative"                   # "narrative" | "fields"
+no_issue_re      = '\bno\b.*\bissue\b|沒有|無'    # re.I (narrative mode only)
+no_onsite_re     = '\bno\b.*\b(on-?site|work|update)\b|沒有|無'
+alarm_total_rule = "counts"                      # "counts" (New+Known+False == rows; False == Y rows; New>0 needs True Alarm) | "wf_equals_rows"
+equivalent_words = []                            # e.g. [["offline", "down"]]: normalised before Reason/Note comparison
+not_launched_re  = 'not\s*official(?:ly)?\s*launch'   # re.I; models.note_says_not_launched, seed backfill, checks, warroom
+approver_required = "警告"                        # severity of 「未指定核准人」
+
+[check_report]
+type = "cfxd-daily-report-check"                 # front matter "type" (unchanged: RAG continuity)
+import_docno_re = 'CFXD-SCA-RLY-DPR-\d{6}'       # flask import-check-md: only files whose name or front matter doc_no matches
+
+[pdf]
+filename = "{doc_no}_{revision}_{purpose}_{date}_CFXD_SLA_Daily_Work_Report.pdf"   # also SharePoint name, mail {filename}, watermark line
+purpose_fallback = "IFI"                         # purpose = (issue_purpose or purpose_fallback).split(" ")[0]; date = report_date.isoformat()
+title = "{doc_no} CFXD SLA Daily Work Report"    # PDF /Title
+reissued_by = "CFXD Daily Report System"         # imported watermark line (kept literally: re-issued PDFs stay identical)
+
+[settings_defaults]                              # overlay on sysconf.DEFAULTS; DB row wins; allowed keys: §6 sysconf
+sp_folder    = "CFXD Daily Report/{yyyy}/{mm}"
+mail_subject = "CFXD SLA Project - Daily Report_{date}"
+tracking_name = "CFXD SLA Project Daily Issue Log and Status Tracking_{month_range}.xlsx"
+warroom_known_keywords = ["Not officially launched", "end-of-life", "EOL", "Certificate Error"]
+
+[ai]
+prompt_subject = "CFXD SLA"                      # DEFAULT_SYSTEM_PROMPT first line 「你是 {subject} 每日維運日報的審核助理…」
+
+[ui]
+landing_lead     = "SCADA 每日巡檢的撰寫、審核、結案與發送，一站完成。"   # _landing.html
+checklist_title  = "SCADA Daily Inspection CheckList"                  # checklist_overview.html
+second_line_placeholder = "例：王小明 / 李大華"                         # edit_basic.html (neutral sample names, decision D4)
+import_example_date = 2026-11-02                 # import.html: 「{d} 應為 {doc_no(d)}，填成 {seq(d)-1:06d}」
+short_doc_no_parts = 2                           # index.html mobile title: last N dash-separated parts
+section_titles = { s2 = "2 Inspection Record", s3 = "3 On-site Record / System Update Record", s4 = "4 Daily Alarm Inspection" }  # editor headings
+
+[seed]
+checklist = "seed/checklist.json"                # list of item dicts (current format); may be [] (items then added on the items page)
+screenshot_sections = "seed/screenshot_sections.json"   # list of [code, title]; order = index

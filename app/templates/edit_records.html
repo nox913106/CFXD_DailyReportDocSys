@@ -4,23 +4,29 @@
 <form method="post" data-dirty-guard {% if report.editable %}data-autosave data-updated="{{ report.updated_at.isoformat() if report.updated_at }}"{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <section class="card">
-    <h3>2 Inspection Record</h3>
+    <h3>{{ PROFILE.ui.section_titles.s2 }}</h3>
+    {%- if PROFILE.report.narrative %}
     <label class="wide">說明文字
       <textarea name="inspection_summary" rows="2" {{ 'disabled' if not report.editable }}>{{ report.inspection_summary }}</textarea>
     </label>
+    {%- endif %}
   </section>
   {% set g = groups[0] %}{{ m.record_list(g[0], g[1], g[2], g[3], report.editable) }}
 
   <section class="card">
-    <h3>3 On-site Record / System Update Record</h3>
+    <h3>{{ PROFILE.ui.section_titles.s3 }}</h3>
+    {%- if PROFILE.report.narrative %}
     <label class="wide">說明文字
       <textarea name="onsite_summary" rows="2" {{ 'disabled' if not report.editable }}>{{ report.onsite_summary }}</textarea>
     </label>
+    {%- endif %}
   </section>
   {% set g = groups[1] %}{% call m.record_list(g[0], g[1], g[2], g[3], report.editable) %}
-  <h4>Work Photo（現場照片）</h4>
-  <p class="hint">照片上傳後立即存檔（不用按儲存），文件中放在 On-site Record 的 Work Photo 欄。</p>
+  {%- if onsite_photo %}
+  <h4>{{ onsite_photo.label }}（現場照片）</h4>
+  <p class="hint">照片上傳後立即存檔（不用按儲存），文件中放在 {{ PROFILE.records.onsite.section_title }} 的 {{ onsite_photo.label }} 欄。</p>
   {{ m.image_zone(report, 'onsite', onsite_images, report.editable) }}
+  {%- endif %}
   {% endcall %}
   {% set g = groups[2] %}{{ m.record_list(g[0], g[1], g[2], g[3], report.editable) }}
 

@@ -86,7 +86,8 @@ PRESETS = {
 }
 GROUP_LABELS = {"token": "按量計費（token）", "monthly": "包月（固定月費 / 預留容量）", "self_hosted": "自建主機（地端）"}
 
-DEFAULT_SYSTEM_PROMPT = """你是 CFXD SLA 每日維運日報的審核助理，協助審核者決定核准或退回。
+# 預設提示詞：{subject} 由文件格式設定檔的 ai.prompt_subject 代入（用 str.replace，不是 format：內文的大括號照原樣）
+DEFAULT_SYSTEM_PROMPT_TEMPLATE = """你是 {subject} 每日維運日報的審核助理，協助審核者決定核准或退回。
 規則：
 1. 只能根據使用者提供的「檢查結果.md」內容回答，不可以推測或編造檢查結果裡沒有的事實、設備或數字。
 2. 每一點都要標出依據的檢查步驟編號（例如「一-2」「二-6」）和對象（設備或欄位）。
@@ -104,6 +105,14 @@ DEFAULT_SYSTEM_PROMPT = """你是 CFXD SLA 每日維運日報的審核助理，�
 - 值得審核者注意但不影響核准的事項，例如持續很久或反覆發生的告警（沒有就寫「無」）
 """
 
+
+def default_system_prompt():
+    """目前專案的預設提示詞（文件格式設定檔的 ai.prompt_subject 代入第一行）。"""
+    from .profile import current
+
+    return DEFAULT_SYSTEM_PROMPT_TEMPLATE.replace("{subject}", current().ai.prompt_subject)
+
+
 DEFAULTS = {
     "ai_enabled": False,
     "ai_auto_on_submit": True,
@@ -113,7 +122,7 @@ DEFAULTS = {
     "ai_timeout": 180,
     "ai_max_output_tokens": 16000,
     "ai_temperature": 0.2,
-    "ai_system_prompt": DEFAULT_SYSTEM_PROMPT,
+    "ai_system_prompt": None,  # 沒有儲存過時 = default_system_prompt()（依文件格式設定檔）
     "check_md_dir": None,  # None = 使用 instance/check_reports
 }
 
@@ -128,6 +137,8 @@ def get_setting(key):
     if row is None or row.value is None:
         if key == "check_md_dir":
             return current_app.config.get("CHECK_MD_DIR")
+        if key == "ai_system_prompt":
+            return default_system_prompt()
         return DEFAULTS.get(key)
     return json.loads(row.value)
 

@@ -1,5 +1,8 @@
 """系統設定（AD 驗證、上傳、備份、健康檢查）：存在資料庫 AppSetting，前端「系統設定」頁維護。
 
+讀取順序：資料庫（設定頁儲存過的值）→ .env（舊版安裝的 AD 設定）→ 文件格式設定檔的 settings_defaults
+（只限 PROFILE_KEYS，例如 SharePoint 資料夾、Mail 主旨）→ 這裡的 DEFAULTS。
+
 舊版安裝把 AD 設定寫在 .env：資料庫還沒有值時沿用 .env，管理員在設定頁儲存一次後就以資料庫為準。
 每次讀取都查資料庫，所以網頁、OCR、AI、維護背景服務都不需要重啟就會套用新設定。
 
@@ -13,6 +16,7 @@ import re
 from flask import current_app
 
 from . import db
+from .profile.schema import SETTINGS_KEYS
 
 DEFAULT_BACKUP_DIR = "/var/backups/rallydrs/{project}"  # 每個專案自己的備份位置（見 default_backup_dir）
 UPLOAD_CEILING_MB = 200  # nginx client_max_body_size；設定頁的上傳上限不能超過
@@ -31,7 +35,7 @@ DEFAULTS = {
     "warroom_warn_days": 3,  # 持續達這個天數標橘
     "warroom_alert_days": 7,  # 持續超過這個天數標紅
     # 說明 / 原因 / 備註含這些字的事件列為「已知狀態」，不算異常（不分大小寫；英數字要完整的字）
-    "warroom_known_keywords": ["Not officially launched", "end-of-life", "EOL", "Certificate Error"],  # 登入頁帳號欄後面顯示的 @後綴；空白 = 網域（ad_domain）
+    "warroom_known_keywords": [],  # 專案的預設關鍵字由文件格式設定檔提供
     # 登入安全（開放外部連入時必要）
     "login_fail_user": 5,  # 同一帳號 N 分鐘內失敗幾次就暫時鎖定（在送到 AD 之前擋下，避免 AD 帳號被鎖）
     "login_fail_ip": 20,  # 同一來源 IP N 分鐘內失敗幾次就暫時封鎖
@@ -70,18 +74,18 @@ DEFAULTS = {
     "graph_client_secret_enc": "",
     "sp_site_url": "",  # https://公司.sharepoint.com/sites/網站
     "sp_library": "",  # 文件庫名稱；空白 = 網站預設文件庫
-    "sp_folder": "CFXD Daily Report/{yyyy}/{mm}",
+    "sp_folder": "Daily Report/{yyyy}/{mm}",
     "sp_link_scope": "organization",  # organization / anonymous / none（只給檔案網址）
     "sp_link_expire_days": 0,
     "mail_sender": "",
     "mail_to": "",
     "mail_cc": "",
-    "mail_subject": "CFXD SLA Project - Daily Report_{date}",
+    "mail_subject": "Daily Report_{date}",
     # 月度追蹤表（今日紀錄及狀態追蹤 xlsx）：每月一個新檔，寄信時依檔名到 SharePoint 找當月檔案並建立連結
     "tracking_site_url": "",  # 空白 = 與日報同一個網站（及文件庫）
     "tracking_library": "",   # 空白 = 網站預設文件庫
     "tracking_folder": "",    # 空白 = 在整個文件庫裡依檔名搜尋；可用 {yyyy} {mm} {month_range}
-    "tracking_name": "CFXD SLA Project Daily Issue Log and Status Tracking_{month_range}.xlsx",
+    "tracking_name": "",
     # 字型、段距都寫在 inline style：Graph 寄出的信沒有 Outlook 預設樣式，不寫會變成新細明體 / Times New Roman
     "mail_body": ('<div style="font-family:Calibri,\'Microsoft JhengHei\',Arial,sans-serif;font-size:12pt;color:#000">\n'
                   '<p style="margin:0 0 24pt">今日報告檔案：<a href="{link}">{filename}</a></p>\n'
@@ -106,6 +110,9 @@ ENV_FALLBACK = {
     "ldap_base_dn": "LDAP_BASE_DN",
     "ldap_required_group": "LDAP_REQUIRED_GROUP",
 }
+
+# 文件格式設定檔（settings_defaults）可以提供預設值的設定；登入、AD、安全性相關設定一律不行
+PROFILE_KEYS = SETTINGS_KEYS
 
 LDAP_KEYS = ("ldap_url", "ad_domain", "ldap_base_dn", "ldap_required_group", "ldap_ca_pem", "ldap_timeout", "login_suffix")
 
@@ -138,12 +145,26 @@ def get(key):
     if key == "max_upload_mb":
         return int(current_app.config.get("MAX_CONTENT_LENGTH", 20 * 1024 * 1024) // (1024 * 1024))
     if key in DEFAULTS:
-        return DEFAULTS[key]
+        return default(key)
     if key.startswith("teams_"):  # Teams 內部通知的開關與模版預設值在 teams.py
         from .teams import defaults
 
         return defaults().get(key)
     return None
+
+
+def default(key):
+    """沒有儲存過時的預設值：文件格式設定檔的 settings_defaults（PROFILE_KEYS），否則 DEFAULTS。
+    回傳複本（清單），呼叫端修改不會影響預設值。"""
+    if key in PROFILE_KEYS:
+        from .profile import current
+
+        prof = current().settings_defaults
+        if key in prof:
+            v = prof[key]
+            return list(v) if isinstance(v, tuple) else v
+    v = DEFAULTS.get(key)
+    return list(v) if isinstance(v, list) else v
 
 
 def source(key):

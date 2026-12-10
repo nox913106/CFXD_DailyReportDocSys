@@ -1,5 +1,5 @@
-"""Daily Inspection Screenshot（原 Word 範本）的重現：封面、目錄（含頁碼）、
-各章節標題與截圖。座標與間距取自原始 Word 輸出的 PDF。
+"""日報截圖附件（原 Word 範本）的重現：封面、目錄（含頁碼）、
+各章節標題與截圖。座標與間距取自原始 Word 輸出的 PDF；頁首、標題與書籤文字來自文件格式設定檔（profile.screenshots）。
 
 截圖一律縮放到內容寬度 487.3pt（原範本每張都是 487.3 × 274.1）。
 章節第一層一定換頁；第二層依範本設定（page_break）決定是否換頁，放不下時自動換頁。
@@ -44,11 +44,26 @@ def jpeg_reader(path, max_px=1500):
 
 
 class ScreenshotDoc:
-    def __init__(self, sections, logo_path):
-        """sections: [{'code','title','level','page_break','images':[path,...]}]"""
+    def __init__(self, sections, logo_path, profile=None, fields=None):
+        """sections: [{'code','title','level','page_break','images':[path,...]}]
+        profile 為 None 時用目前程式的設定檔。
+        fields：文字範本的欄位（cover.format_fields() 的結果，與封面相同）；None 時只有專案名稱、文件名稱與承攬商。"""
+        if profile is None:
+            from ..profile import current
+
+            profile = current()
         self.sections = sections
         self.logo = logo_path
+        self.S = profile.screenshots
+        if fields is None:
+            ident = profile.identity
+            fields = {"project_title": ident.project_title, "document_title": ident.document_title,
+                      "contractor": ident.contractor}
+        self.fields = dict(fields)
         self.toc_pages = {}
+
+    def fmt(self, template):
+        return template.format(**self.fields)
 
     # ---------------------------------------------------------- 版面
     def _layout_body(self, first_page_no):
@@ -144,8 +159,8 @@ class ScreenshotDoc:
             cv.drawImage(self.logo, 384.75, PAGE_H - 25.65 - 45.05, 149.32, 45.05, mask="auto")
             return
         cv.drawImage(self.logo, 383.25, PAGE_H - 24.85 - 45.05, 149.32, 45.05, mask="auto")
-        text(cv, "Project Name: CFXD SLA Project", 54.0, 37.53, 9.96, color=GRAY_TEXT)
-        text(cv, "Document Title: CFXD SLA Daily Report_Screenshot", 54.0, 49.77, 9.96, color=GRAY_TEXT)
+        text(cv, self.fmt(self.S.header_line1), 54.0, 37.53, 9.96, color=GRAY_TEXT)
+        text(cv, self.fmt(self.S.header_line2), 54.0, 49.77, 9.96, color=GRAY_TEXT)
 
     def _draw_toc_line(self, cv, lvl, code, title, top):
         if lvl == 1:
@@ -180,9 +195,10 @@ class ScreenshotDoc:
 
         # 封面（PDF 書籤：Screenshot → Contents → 各章節）
         cv.bookmarkPage("ss_cover")
-        cv.addOutlineEntry("Screenshot", "ss_cover", level=0)
+        cv.addOutlineEntry(self.fmt(self.S.outline_root), "ss_cover", level=0)
         self._header(cv, title_page=True)
-        title = "CFXD SLA Daily Report _Screenshot"
+        title = self.fmt(self.S.title)
+        contents = self.fmt(self.S.contents_title)
         w = fonts.width(title, F(), 27.96)
         text(cv, title, (PAGE_W - w) / 2, 382.76, 27.96)
         cv.showPage()
@@ -191,8 +207,8 @@ class ScreenshotDoc:
             self._header(cv)
             if i == 0:
                 cv.bookmarkPage("ss_toc")
-                cv.addOutlineEntry("Contents", "ss_toc", level=1)
-                text(cv, "Contents", 54.0, 77.93, 15.96, True)
+                cv.addOutlineEntry(contents, "ss_toc", level=1)
+                text(cv, contents, 54.0, 77.93, 15.96, True)
             for e in entries:
                 self._draw_toc_line(cv, *e)
             cv.showPage()

@@ -9,9 +9,15 @@ INT4_MAX = 2 ** 31 - 1
 T0 = dt.datetime(2026, 3, 4, 5, 6, 7, 891011)
 
 
-def make_legacy_sqlite(path):
+def make_legacy_sqlite(path, app):
     """建立與 v4 相同形狀的 SQLite 資料庫（由目前的模型在 SQLite 上 create_all，與 v4 啟動時建立的方式相同），
-    再放入 PostgreSQL 不接受、或轉換時要特別處理的資料。"""
+    再放入 PostgreSQL 不接受、或轉換時要特別處理的資料。沒給的欄位用模型的預設值，Report 的預設值來自
+    文件格式設定檔，所以在 app（cfxd）的 context 中寫入：與 v4 的 CFXD 預設值相同。"""
+    with app.app_context():
+        _make_legacy_sqlite(path)
+
+
+def _make_legacy_sqlite(path):
     from sqlalchemy import MetaData, create_engine
 
     import app.models  # noqa: F401
@@ -126,7 +132,7 @@ def test_migrate_from_sqlite(app, tmp_path):
                             MaintJob, Report, ReportImage, ReviewLog, User)
 
     src = tmp_path / "dailyreport.db"
-    make_legacy_sqlite(src)
+    make_legacy_sqlite(src, app)
     runner = app.test_cli_runner()
     with app.app_context():
         install_id = sysconf.get("install_id")
@@ -172,6 +178,14 @@ def test_migrate_from_sqlite(app, tmp_path):
         assert db.session.get(User, 8) is None
         assert db.session.get(Report, 6) is None and db.session.get(Report, 4).doc_no == "D" * 64
         assert db.session.get(Report, 1).report_date == dt.date(2026, 1, 1)
+        # 轉入在 cfxd 設定檔下執行（DR_PROFILE=cfxd）：v4 時寫入的預設值原樣保留，資料庫綁定 cfxd
+        assert app.config["DR_PROFILE"] == "cfxd"
+        r1 = db.session.get(Report, 1)
+        assert (r1.issue_purpose, r1.inspection_time) == ("IFI - Issue for Information", "10:00 AM")
+        assert r1.inspection_summary == "There was no issue record reported today."
+        from app import profile
+
+        assert profile.db_profile_id() == "cfxd"
         assert {r.id for r in ChecklistResult.query} == {1, 2}
         assert db.session.get(ChecklistResult, 2).not_launched is True  # flask seed：備註寫 Not officially launched
         rec = IssueRecord.query.one()
@@ -242,7 +256,7 @@ def test_migrate_from_sqlite_refusals(app, tmp_path, empty_database, monkeypatch
 
     # 目標還沒有 flask db upgrade：拒絕
     src = tmp_path / "dailyreport.db"
-    make_legacy_sqlite(src)
+    make_legacy_sqlite(src, app)
     monkeypatch.setenv("DATABASE_URL", empty_database[1])
     empty_app = create_app({"TESTING": True, "DR_SKIP_DB_CHECK": True})
     res = empty_app.test_cli_runner().invoke(args=["migrate-from-sqlite", "--source", str(src)])
@@ -268,7 +282,7 @@ def test_migrate_from_older_sqlite_schema(app, tmp_path):
     from app.models import CheckReport, ReportImage
 
     src = tmp_path / "dailyreport.db"
-    make_legacy_sqlite(src)
+    make_legacy_sqlite(src, app)
     con = sqlite3.connect(src)
     con.execute("ALTER TABLE report_image DROP COLUMN ocr_started_at")
     con.execute("ALTER TABLE check_report DROP COLUMN ai_started_at")

@@ -130,7 +130,7 @@ def call(c, method, path, body=None, headers=None, timeout=60):
 
 
 def site_and_drive(c):
-    """(site_id, drive_id, drive 名稱)。sp_site_url 例：https://contoso.sharepoint.com/sites/CFXD"""
+    """(site_id, drive_id, drive 名稱)。sp_site_url 例：https://contoso.sharepoint.com/sites/<網站>"""
     u = urllib.parse.urlsplit((c["sp_site_url"] or "").strip())
     if u.scheme != "https" or not u.hostname:
         raise GraphError("SharePoint 網站網址格式應為 https://公司.sharepoint.com/sites/網站名稱")

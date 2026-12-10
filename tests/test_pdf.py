@@ -51,7 +51,7 @@ def test_pdf_route(tmp_path, monkeypatch, pg_database):
         db.session.flush()
         d = dt.date(2026, 11, 3)
         r = Report(report_date=d, doc_no=docno.doc_no(d), contractor_doc_no=docno.contractor_doc_no(d),
-                   author_id=u.id, approver_name="Alan Lin")
+                   author_id=u.id, approver_name="Test Approver")
         db.session.add(r)
         db.session.flush()
         for item in ChecklistItem.query:
@@ -78,7 +78,7 @@ def test_pdf_route(tmp_path, monkeypatch, pg_database):
     # Coverpage 8 + CheckList 25（Alarm Summary 沒有資料時仍 1 頁）+ Screenshot（封面 + 目錄 2 + 19 個大章節以上）
     assert len(reader.pages) >= 8 + 25 + 3 + 19
     text = reader.pages[0].extract_text()
-    assert "CFXD-SCA-RLY-DPR-000896" in text and "Alan Lin" in text
+    assert "CFXD-SCA-RLY-DPR-000896" in text and "Test Approver" in text
 
 
 def test_find_dates_and_clock_rules():

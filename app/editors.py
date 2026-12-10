@@ -6,10 +6,19 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 from sqlalchemy.orm import contains_eager
 
-from . import db, docno
+from . import db
 from . import approval as perm
 from .approval import approvers
-from .helpers import SHEETS, autosave_reply, checklist_stats, get_report, is_autosave, locked_redirect, parse_rows, saved
+from .helpers import (
+    autosave_reply,
+    checklist_stats,
+    get_report,
+    is_autosave,
+    locked_redirect,
+    parse_rows,
+    saved,
+    sheet_titles,
+)
 from .models import (
     AlarmSummaryRow,
     ChecklistItem,
@@ -24,58 +33,59 @@ from .models import (
     TrueAlarmRecord,
     User,
 )
+from .profile import current
 
 bp = Blueprint("editors", __name__, url_prefix="/reports/<int:report_id>")
 
-ISSUE_FIELDS = [
-    ("received_by", "Received By"),
-    ("received_from", "Received From"),
-    ("received_time", "Received Time"),
-    ("report_by", "Report By"),
-    ("reporter_phone", "Reporter Phone No."),
-    ("issue_type", "Issue Type"),
-    ("description", "Issue Description"),
-    ("status", "Status"),
-    ("further_action", "Further Action"),
-    ("jira", "Issue on Jira"),
-]
-ONSITE_FIELDS = [
-    ("personnel", "On-site Personnel"),
-    ("recorded_by", "Recorded By"),
-    ("time", "Time"),
-    ("title", "Work Title"),
-    ("status", "Work Status"),
-    ("further_action", "Further Action"),
-    ("jira", "Work on Jira"),
-]
-SYSUPDATE_FIELDS = [
-    ("system_name", "System Name"),
-    ("update_personnel", "Update Personnel"),
-    ("backup_support", "Backup Support"),
-    ("time_period", "Time Period"),
-    ("risk_info", "Risk Information"),
-    ("logbook_updated", "Log Book Updated"),
-]
-TRUE_ALARM_FIELDS = [
-    ("alarm_item", "Alarm Item"),
-    ("start_time", "Alarm Start Time"),
-    ("end_time", "Alarm End Time"),
-    ("checked_by", "Issue Checked By"),
-    ("recorded_by", "Recorded By"),
-    ("status", "Status"),
-    ("follow_up", "Follow Up"),
-]
-ALARM_ROW_FIELDS = [
-    ("category", "Alarm Category"),
-    ("item", "Item"),
-    ("device_name", "Device Name"),
-    ("description", "Description"),
-    ("reason", "Reason"),
-    ("false_alarm", "False Alarm (Y/N)"),
-    ("note", "Note"),
-]
-ALARM_CATEGORIES = ["Virtual Machines", "Software", "Physical Devices", "PI"]
-SHEET_TO_ALARM_CATEGORY = dict(zip(SHEETS, ALARM_CATEGORIES))
+
+def _fields(block):
+    """編輯頁的欄位 [(欄位, 標籤)]：來自文件格式設定檔 records.<block>，不含照片 / 截圖列（kind="photo"）。"""
+    return [(f.key, f.label) for f in getattr(current().records, block).text_fields()]
+
+
+def issue_fields():
+    return _fields("issue")
+
+
+def onsite_fields():
+    return _fields("onsite")
+
+
+def sysupdate_fields():
+    return _fields("system_update")
+
+
+def true_alarm_fields():
+    return _fields("true_alarm")
+
+
+def alarm_row_fields():
+    return _fields("alarm_row")
+
+
+def photo_field(block):
+    """records.<block> 的照片列（kind="photo"）；沒有時為 None（編輯頁不顯示照片上傳區）。"""
+    return next((f for f in getattr(current().records, block).fields if f.kind == "photo"), None)
+
+
+SHIFT_INPUTS = ("first_line_officer", "second_line_support")  # 撰寫人 / 核准人另以下拉選單指派
+
+
+def shift_rows():
+    """值班欄位（records.shift 中可在基本資料頁填寫的列：一線、二線）。"""
+    return [row for row in current().records.shift.rows if row.value in SHIFT_INPUTS]
+
+
+def alarm_categories():
+    """Alarm Summary 的告警分類（依工作表順序），來自文件格式設定檔。"""
+    return list(current().alarm_categories().values())
+
+
+def doc_fields(d):
+    """[(欄位, 標籤, 依日期自動產生的編號)]：只含設定檔列出的文件編號欄位。"""
+    P = current()
+    auto = P.doc_values(d)
+    return [(n.field, n.label, auto[n.field]) for n in P.doc_numbers]
 
 
 @bp.before_request
@@ -118,7 +128,7 @@ def basic(report_id):
                 flash(err, "error")
                 return redirect(url_for("editors.basic", report_id=report.id))
         report.revision = _int(request.form.get("revision"))
-        for f in ("issue_purpose", "inspection_time", "first_line_officer", "second_line_support"):
+        for f in ("issue_purpose", "inspection_time", *(row.value for row in shift_rows())):
             setattr(report, f, request.form.get(f, "").strip())
         assign = perm.can_assign(current_user, report)
         if assign:
@@ -133,25 +143,22 @@ def basic(report_id):
     return render_template("edit_basic.html", report=report, tab="basic", approvers=choices, authors=authors,
                            can_assign=perm.can_assign(current_user, report),
                            can_doc_no=perm.can_override_doc_no(current_user, report),
-                           auto_doc_no=docno.doc_no(report.report_date),
-                           auto_contractor_doc_no=docno.contractor_doc_no(report.report_date))
-
-
-DOC_FIELDS = (("doc_no", "Document No.", docno.doc_no), ("contractor_doc_no", "Contractor Doc No.", docno.contractor_doc_no))
+                           doc_fields=doc_fields(report.report_date), shift_rows=shift_rows())
 
 
 def _doc_numbers(report):
     """二線以上覆寫文件編號；空白 = 恢復依日期自動產生。回傳錯誤訊息或 None。"""
     new = {}
-    for field, label, auto in DOC_FIELDS:
-        v = " ".join(request.form.get(field, "").split()) or auto(report.report_date)
+    fields = doc_fields(report.report_date)
+    for field, label, auto in fields:
+        v = " ".join(request.form.get(field, "").split()) or auto
         if len(v) > 64 or not v.isprintable():
             return f"{label} 最多 64 個字元，不能有特殊控制字元。"
         dup = Report.query.filter(Report.id != report.id, db.func.lower(getattr(Report, field)) == v.lower()).first()
         if dup:
             return f"{label} {v} 已用在 {dup.report_date} 的日報；要使用這個編號，請先刪除那份日報。"
         new[field] = v
-    changes = [f"{label} {getattr(report, f)} → {new[f]}" for f, label, _ in DOC_FIELDS if new[f] != getattr(report, f)]
+    changes = [f"{label} {getattr(report, f)} → {new[f]}" for f, label, _ in fields if new[f] != getattr(report, f)]
     if changes:
         for f in new:
             setattr(report, f, new[f])
@@ -182,32 +189,36 @@ def _assign(report, principal):
 @bp.route("/records", methods=["GET", "POST"])
 def records(report_id):
     report = get_report(report_id)
+    P = current()
     if request.method == "POST":
         if (r := locked_redirect(report)) is not None:
             return r
-        report.inspection_summary = request.form.get("inspection_summary", "").strip()
-        report.onsite_summary = request.form.get("onsite_summary", "").strip()
-        _replace_rows(report.issues, IssueRecord, parse_rows(request.form, "issue", [f for f, _ in ISSUE_FIELDS]))
+        if P.report.narrative:  # 沒有說明文字的格式不讀（保留資料庫原值）
+            report.inspection_summary = request.form.get("inspection_summary", "").strip()
+            report.onsite_summary = request.form.get("onsite_summary", "").strip()
+        _replace_rows(report.issues, IssueRecord, parse_rows(request.form, "issue", [f for f, _ in issue_fields()]))
         _replace_rows(
-            report.onsite_records, OnsiteRecord, parse_rows(request.form, "onsite", [f for f, _ in ONSITE_FIELDS])
+            report.onsite_records, OnsiteRecord, parse_rows(request.form, "onsite", [f for f, _ in onsite_fields()])
         )
         _replace_rows(
             report.system_updates,
             SystemUpdateRecord,
-            parse_rows(request.form, "sysupdate", [f for f, _ in SYSUPDATE_FIELDS]),
+            parse_rows(request.form, "sysupdate", [f for f, _ in sysupdate_fields()]),
         )
         _touch(report)
         db.session.commit()
         return saved(report, "已儲存。", "editors.records")
+    rec = P.records
     return render_template(
         "edit_records.html",
         report=report,
         tab="records",
         groups=[
-            ("issue", "Issue Record（問題記錄）", ISSUE_FIELDS, report.issues),
-            ("onsite", "On-site Record（現場作業）", ONSITE_FIELDS, report.onsite_records),
-            ("sysupdate", "System Update Record（系統更新）", SYSUPDATE_FIELDS, report.system_updates),
+            ("issue", rec.issue.editor_title, issue_fields(), report.issues),
+            ("onsite", rec.onsite.editor_title, onsite_fields(), report.onsite_records),
+            ("sysupdate", rec.system_update.editor_title, sysupdate_fields(), report.system_updates),
         ],
+        onsite_photo=photo_field("onsite"),
         onsite_images=[i for i in report.images if i.kind == "onsite"],
     )
 
@@ -218,18 +229,19 @@ def alarms(report_id):
     if request.method == "POST":
         if (r := locked_redirect(report)) is not None:
             return r
-        report.alarm_new = _int(request.form.get("alarm_new"))
-        report.alarm_known = _int(request.form.get("alarm_known"))
-        report.alarm_false = _int(request.form.get("alarm_false"))
+        if current().report.alarm_counts:  # 不計 New / Known / False 的格式不讀（保留資料庫原值）
+            report.alarm_new = _int(request.form.get("alarm_new"))
+            report.alarm_known = _int(request.form.get("alarm_known"))
+            report.alarm_false = _int(request.form.get("alarm_false"))
         _replace_rows(
             report.true_alarms,
             TrueAlarmRecord,
-            parse_rows(request.form, "truealarm", [f for f, _ in TRUE_ALARM_FIELDS]),
+            parse_rows(request.form, "truealarm", [f for f, _ in true_alarm_fields()]),
         )
-        rows = parse_rows(request.form, "alarmrow", [f for f, _ in ALARM_ROW_FIELDS])
+        rows = parse_rows(request.form, "alarmrow", [f for f, _ in alarm_row_fields()])
         for i, row in enumerate(rows, 1):
             row["order"] = i
-            row["false_alarm"] = "Y" if row["false_alarm"].upper() == "Y" else "N"
+            row["false_alarm"] = "Y" if row.get("false_alarm", "").upper() == "Y" else "N"
         _replace_rows(report.alarm_rows, AlarmSummaryRow, rows)
         _touch(report)
         db.session.commit()
@@ -238,9 +250,9 @@ def alarms(report_id):
         "edit_alarms.html",
         report=report,
         tab="alarms",
-        true_alarm_fields=TRUE_ALARM_FIELDS,
-        alarm_row_fields=ALARM_ROW_FIELDS,
-        alarm_categories=ALARM_CATEGORIES,
+        true_alarm_fields=true_alarm_fields(),
+        alarm_row_fields=alarm_row_fields(),
+        alarm_categories=alarm_categories(),
         alarm_images=[i for i in report.images if i.kind == "alarm"],
     )
 
@@ -260,9 +272,12 @@ def import_alarms(report_id):
     )
     added = 0
     order = len(report.alarm_rows)
+    categories = current().alarm_categories()
     for res in abnormal:
         item = res.item
-        key = (SHEET_TO_ALARM_CATEGORY[item.sheet], item.device_name, item.item_no)
+        if item.sheet not in categories:  # 設定檔沒有的工作表
+            continue
+        key = (categories[item.sheet], item.device_name, item.item_no)
         if key in existing:
             continue
         order += 1
@@ -288,14 +303,17 @@ def import_alarms(report_id):
 def checklist_overview(report_id):
     report = get_report(report_id)
     return render_template(
-        "checklist_overview.html", report=report, tab="checklist", stats=checklist_stats(report), sheets=SHEETS
+        "checklist_overview.html", report=report, tab="checklist", stats=checklist_stats(report),
+        sheets=sheet_titles()
     )
 
 
 @bp.route("/checklist/<sheet>", methods=["GET", "POST"])
 def checklist(report_id, sheet):
     report = get_report(report_id)
-    if sheet not in SHEETS:
+    try:
+        spec = current().sheet(sheet)
+    except KeyError:
         abort(404)
     results = (
         report.results.join(ChecklistItem)
@@ -326,10 +344,10 @@ def checklist(report_id, sheet):
         report=report,
         tab="checklist",
         sheet=sheet,
-        sheet_title=SHEETS[sheet],
-        sheets=SHEETS,
+        sheet_title=spec.title,
+        sheets=sheet_titles(),
         groups=groups,
-        show_location=sheet == "physical",
+        show_location=spec.show_location,
     )
 
 
