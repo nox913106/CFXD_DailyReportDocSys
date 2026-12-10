@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
   {% block head %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}"{% if PORTAL_AUTH %} data-portal="1"{% endif %}>
   {% block topbar %}<header class="topbar">
     <a class="brand" href="{{ url_for('views.warroom') if current_user.is_authenticated and current_user.role != 'guest' else url_for('auth.login') }}">{{ SYSTEM_NAME }}{% if PROJECT_NAME %} <span class="brand-project">· {{ PROJECT_NAME }}</span>{% endif %}</a>
     {% if current_user.is_authenticated %}
@@ -22,20 +22,30 @@
     {% if current_user.is_admin %}{% set _ = nav.append((url_for('settings.index'), '系統設定')) %}{% endif %}
       <span class="user">{{ current_user.name }}（{{ current_user.role_label }}{% if current_user.is_admin and not current_user.is_local_admin %}・系統管理員{% endif %}）
         {% for href, label in nav %}· <a href="{{ href }}">{{ label }}</a> {% endfor %}
-        · <a data-logout href="{{ url_for('auth.logout') }}">登出</a></span>
+        {% if PORTAL_AUTH and PORTAL_URL %}· <a href="{{ PORTAL_URL }}/">入口</a> {% endif %}· <a data-logout href="{{ url_for('auth.logout') }}">登出</a></span>
       <details class="m-menu">
         <summary aria-label="選單"><span></span><span></span><span></span></summary>
         <nav>
           <div class="m-user">{{ current_user.name }}<small>{{ current_user.role_label }}{% if current_user.is_admin and not current_user.is_local_admin %}・系統管理員{% endif %}</small></div>
           {% if current_user.role != "guest" %}<a href="{{ url_for('views.warroom') }}">戰情室</a>{% endif %}
           {% for href, label in nav %}<a href="{{ href }}">{{ label }}</a>{% endfor %}
+          {% if PORTAL_AUTH and PORTAL_URL %}<a href="{{ PORTAL_URL }}/">入口</a>{% endif %}
           <a data-logout href="{{ url_for('auth.logout') }}" class="m-logout">登出</a>
         </nav>
       </details>
     {% endif %}
   </header>{% endblock %}
   <main class="container">
-    {% if g.front_real_role %}
+    {% if g.session_via == 'rescue' and g.session_abs_until %}
+      <div class="flash error rescue-banner">主機救援登入（由主機管理員以 root 指令產生），{{ g.session_abs_until.strftime('%H:%M') }} 自動登出。</div>
+    {% endif %}
+    {% if g.portal_grace_until %}
+      <div class="flash warn portal-grace">入口暫時無法連線。你已登入的工作階段可使用到 {{ g.portal_grace_until.strftime('%H:%M') }}；需要再次確認身分的操作暫時無法執行。</div>
+    {% endif %}
+    {% if g.front_real_role and PORTAL_AUTH %}
+      <div class="flash warn front-limited">你以一般身分進入，只有一線使用者權限。要使用後台功能，請
+        <a href="{{ url_for('portal_entry.start', bo=1, next=request.full_path.rstrip('?')) }}">以後台身分重新進入</a>。</div>
+    {% elif g.front_real_role %}
       <div class="flash warn front-limited">您的帳號是 {{ g.front_real_role }}，但這次從一般登入頁登入，權限限制為<b>一線使用者</b>。
         要審核、結案或使用管理功能，請 <a data-logout href="{{ url_for('auth.logout', to='admin') }}">登出並改由後台登入</a>。</div>
     {% endif %}

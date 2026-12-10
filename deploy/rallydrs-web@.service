@@ -7,6 +7,8 @@ Wants=postgresql.service
 [Service]
 User=rallydrs_%i
 Group=rallydrs_%i
+# 平台入口內部 API（/run/rallydrs-portal/portal.sock）的群組 rallydrs_portalc 由 rallydrs 寫在每個專案的 drop-in
+# （rallydrs-<服務>@<專案>.service.d/40-rallydrs-portal-client.conf，先建立群組再寫入）；/etc/group 中沒有任何成員
 WorkingDirectory=/opt/rallydrs/%i
 EnvironmentFile=/etc/rallydrs/%i/app.env
 Environment=DR_PROJECT=%i DR_ROLE=web

@@ -2,15 +2,18 @@
 #
 # Rally_DailyReportSys：一行安裝 / 升級 / 健檢。不需要先手動 git clone。
 #
-#   全新主機安裝一個專案（主機層設定 → 專案安裝，所有資源自動完成）：
+#   全新主機安裝一個專案（主機層設定 → 平台入口 → 專案安裝，所有資源自動完成）：
 #     curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh \
 #       | sudo bash -s -- --project cfxd install
-#   帶參數安裝（選項見 rallydrs --help）：
-#     curl -fsSL .../bootstrap.sh | sudo bash -s -- --project te install --name "TotalEnergies" \
-#         --ldap-url ldaps://dc01.corp.local:636 --ad-domain corp.local --base-dn DC=corp,DC=local
+#   分步安裝（AD 與緊急帳號在平台入口設定，選項見 rallydrs --help）：
+#     curl -fsSL .../bootstrap.sh | sudo bash -s -- host-setup
+#     curl -fsSL .../bootstrap.sh | sudo bash -s -- portal install --platform-group "CN=<群組>,OU=Groups,DC=example,DC=com" \
+#         --ldap-url ldaps://dc01.example.internal:636 --ad-domain example.internal --base-dn DC=example,DC=internal
+#     curl -fsSL .../bootstrap.sh | sudo bash -s -- --project te install --name "TotalEnergies"
 #   其他指令（與主機上的 sudo rallydrs 相同）：
 #     curl -fsSL .../bootstrap.sh | sudo bash -s -- --project cfxd upgrade | doctor | backup | status
 #     curl -fsSL .../bootstrap.sh | sudo bash -s -- doctor | list | host-setup | host-tls …
+#     curl -fsSL .../bootstrap.sh | sudo bash -s -- portal upgrade | status | doctor | import --project <p> …
 #
 #   舊版主機（v4，/opt/dailyreport）：
 #     轉換到 v5：curl -fsSL .../bootstrap.sh | sudo bash -s -- migrate-legacy --project cfxd
@@ -27,6 +30,7 @@ REPO="${DR_REPO:-$(git -C "$LEGACY" remote get-url origin 2>/dev/null || echo "h
 BRANCH="${DR_BRANCH:-main}"
 SRC="$ROOT/opt/rallydrs/_src"               # 主機層的程式來源（rallydrs 指令與服務範本）
 SELF_URL="https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh"
+RESERVED_CODES="portal www admin api static host src"   # 與 scripts/rallydrs.sh、app/naming.py 相同
 
 # shellcheck disable=SC2154
 trap 'rc=$?; [[ $rc -ne 0 ]] && echo -e "\n安裝 / 檢查中斷（代碼 $rc）。修正上面的錯誤後可以直接重跑同一行指令；已完成的步驟不會重做。" >&2' EXIT
@@ -77,7 +81,9 @@ if [[ -z "$CMD" ]]; then
   cat >&2 <<EOF
 [錯誤] 請指定專案與指令，例如：
   curl -fsSL $SELF_URL | sudo bash -s -- --project cfxd install
-專案代號為 2～16 個小寫英數字、英文字母開頭；網址為 https://<專案>.drs.rallytech.com.tw/
+安裝順序：host-setup → portal install → --project <專案> install（一行安裝會依序自動完成）。
+專案代號為 2～16 個小寫英數字、英文字母開頭（不可用 portal www admin api static host src）；
+網址為 https://<專案>.drs.rallytech.com.tw/，平台入口為 https://drs.rallytech.com.tw/
 EOF
   exit 1
 fi
@@ -106,10 +112,27 @@ if [[ -z "$PROJ" ]]; then
   case "$CMD" in
     upgrade|status|backup|restore|template|restart)
       projs=()
-      for f in "$ROOT"/etc/rallydrs/*/install.conf; do [[ -f "$f" ]] && projs+=("$(basename "$(dirname "$f")")"); done
+      for f in "$ROOT"/etc/rallydrs/*/install.conf; do
+        [[ -f "$f" ]] || continue
+        p="$(basename "$(dirname "$f")")"
+        [[ " $RESERVED_CODES " == *" $p "* ]] && continue   # 平台入口不是專案
+        projs+=("$p")
+      done
       if [[ ${#projs[@]} -eq 1 ]]; then PROJ="${projs[0]}"; set -- --project "$PROJ" "$@"; echo "[*] 專案 $PROJ" >&2; fi
       ;;
   esac
+fi
+
+if [[ "$CMD" == portal ]]; then
+  # 平台入口：rallydrs portal <指令>；第一次安裝時先做主機層設定，程式來源與 bootstrap 相同
+  if [[ " $* " == *" install "* ]]; then
+    extra=()
+    [[ -f "$ROOT/etc/rallydrs/host.conf" ]] || extra+=(--host-setup)
+    [[ " $* " == *" --repo "* ]] || extra+=(--repo "$REPO")
+    [[ " $* " == *" --branch "* ]] || extra+=(--branch "$BRANCH")
+    exec bash "$SRC/scripts/rallydrs.sh" "$@" "${extra[@]}"
+  fi
+  exec bash "$SRC/scripts/rallydrs.sh" "$@"
 fi
 
 if [[ "$CMD" == install ]]; then

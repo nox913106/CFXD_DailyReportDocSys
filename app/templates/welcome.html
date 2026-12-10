@@ -2,6 +2,12 @@
 {% block title %}歡迎 - {{ SITE_TITLE }}{% endblock %}
 {% block content %}
 <section class="card welcome">
+  {% if PORTAL_AUTH %}
+  <h2>{{ SITE_TITLE }}</h2>
+  <p>你在 {{ PROJECT_NAME }} 沒有權限，或權限已被移除。請洽平台管理員。</p>
+  <p>{% if PORTAL_URL %}<a class="button" href="{{ PORTAL_URL }}/">回入口</a>{% endif %}
+    <a class="button secondary" data-logout href="{{ url_for('auth.logout') }}">登出</a></p>
+  {% else %}
   <h2>歡迎使用 {{ SITE_TITLE }}，{{ current_user.name }}</h2>
   <p>您已用 AD 帳號 <code>{{ current_user.username }}</code> 登入，但<strong>帳號尚未開通權限</strong>，
     目前只能看到這個頁面，系統的內容與操作都無法使用。</p>
@@ -20,5 +26,6 @@
   {% endif %}
   <p><a class="button secondary" href="{{ url_for('views.welcome') }}">重新整理</a>
     <a class="button secondary" data-logout href="{{ url_for('auth.logout') }}">登出</a></p>
+  {% endif %}
 </section>
 {% endblock %}

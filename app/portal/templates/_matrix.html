@@ -1,0 +1,14 @@
+{# 一個專案的權限表（來自主機寫入的登記資料，經 registry 檢查格式與大小；Jinja 自動跳脫） #}
+<details class="top-gap"><summary>{{ p.name }} 的權限說明</summary>
+  <div class="table-scroll"><table class="list perm-matrix no-cards">
+    <tr><th>動作</th>{% for key, label in p.matrix_roles %}<th class="center">{{ label }}</th>{% endfor %}</tr>
+    {% for group, rows in p.matrix %}
+    <tr class="group"><td colspan="{{ p.matrix_roles|length + 1 }}">{{ group }}</td></tr>
+    {% for label, marks in rows %}
+    <tr><td>{{ label }}</td>
+      {% for m in marks %}<td class="center mark-{{ m }}" title="{{ {'y': '可以', 'n': '不可以', 'd': '經授權代理時可以'}[m] }}">{{ {'y': '✔', 'n': '✘', 'd': '✔*'}[m] }}</td>{% endfor %}</tr>
+    {% endfor %}
+    {% endfor %}
+  </table></div>
+  <ul class="hint">{% for n in p.matrix_notes %}<li>{{ n }}</li>{% endfor %}</ul>
+</details>

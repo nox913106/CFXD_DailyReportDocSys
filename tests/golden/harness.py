@@ -45,7 +45,8 @@ _CLEAR_ENV = (
     "DATABASE_URL", "UPLOAD_DIR", "AUTH_MODE", "PDF_TEMPLATE_XLSX", "FONT_DIR", "CHECK_MD_DIR", "DR_BACKUP_DIR",
     "LDAP_URL", "AD_DOMAIN", "LDAP_BASE_DN", "LDAP_REQUIRED_GROUP", "LDAP_CA_CERT", "PUBLIC_URL", "COOKIE_SECURE",
     "BEHIND_PROXY", "MAX_UPLOAD_MB", "SECRET_KEY", "FLASK_DEBUG", "DR_PROJECT", "DR_PROJECT_NAME", "DR_INSTANCE_DIR",
-    "DR_ROLE", "DR_PROXY_TOKEN",
+    "DR_ROLE", "DR_PROXY_TOKEN", "DR_KIND", "DR_PORTAL_URL", "DR_PORTAL_PUBKEY_FILE", "DR_PORTAL_SOCKET",
+    "DR_PORTAL_DOMAIN", "DR_PORTAL_KEYS_DIR", "DR_PORTAL_REGISTRY_DIR",
 )
 
 
@@ -145,6 +146,29 @@ def _app(skip_check=False):
     return create_app({"TESTING": True, "DR_SKIP_DB_CHECK": True} if skip_check else {"TESTING": True})
 
 
+def _migrated_app():
+    """產生輸出前先以這一版程式自己的 Alembic 版本升級資料庫（資料庫由 BASE 版建立；BASE 版自己執行時不會有變更），
+    再做與正式啟動相同的檢查（結構是最新版、資料庫綁定的文件格式設定檔）。只執行結構升級，不改任何資料的產生方式。"""
+    import flask_migrate
+
+    from app import db
+
+    app = _app(skip_check=True)
+    with app.app_context():
+        flask_migrate.upgrade()
+        from app.dbcheck import verify_head
+
+        verify_head()
+        try:
+            from app import profile  # BASE 版（v5.0.1）還沒有文件格式設定檔
+        except ImportError:
+            profile = None
+        if hasattr(profile, "check_binding"):
+            profile.check_binding()
+        db.session.remove()
+    return app
+
+
 def do_build(work):
     import flask_migrate
 
@@ -224,7 +248,7 @@ def do_archive(work):
 
     info = json.load(open(os.path.join(work, "scenario.json"), encoding="utf-8"))
     pin_assets(rp, work)
-    app = _app()
+    app = _migrated_app()
     with app.app_context():
         for case in ("minimal", "imported", "full"):
             r = db.session.get(Report, info["cases"][case])
@@ -331,7 +355,7 @@ def do_render(work, out):
     require_carlito()
     info = json.load(open(os.path.join(work, "scenario.json"), encoding="utf-8"))
     scenario = load("scenario")
-    app = _app()
+    app = _migrated_app()
     upload_dir = app.config["UPLOAD_DIR"]
     manifest = {}
     beh = os.path.join(out, "behaviour")

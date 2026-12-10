@@ -1,10 +1,12 @@
 # Rally_DailyReportSys 主機部署與維運（v5）
 
-v5.0.0 起，一台主機可以放多個專案（例如 `cfxd`、`te`）。每個專案是完全獨立的系統，只共用主機、nginx 與 PostgreSQL 服務本身：
+v5.0.0 起，一台主機可以放多個專案（例如 `cfxd`、`te`）。每個專案是完全獨立的系統，只共用主機、nginx 與 PostgreSQL 服務本身。
+v5.2.0 起，所有專案共用**平台入口** `https://drs.rallytech.com.tw/`：一次登入、一份帳號清單（各專案的角色由平台管理員在入口設定），
+入口的設計、信任模型與進入票協定見 [portal.md](portal.md)。
 
 | 項目 | 每個專案 `<p>` 各自一份 |
 |---|---|
-| 網址 | `https://<p>.drs.rallytech.com.tw/`（入口頁 `https://drs.rallytech.com.tw/` 不含任何專案資料） |
+| 網址 | `https://<p>.drs.rallytech.com.tw/`（平台入口 `https://drs.rallytech.com.tw/` 不含任何專案資料） |
 | 系統帳號 | `rallydrs_<p>`（服務以這個帳號執行，讀不到其他專案的檔案） |
 | 程式 | `/opt/rallydrs/<p>`（root 擁有，含自己的 `.venv`） |
 | 設定 | `/etc/rallydrs/<p>/app.env`（640 root:rallydrs_<p>，含 SECRET_KEY）、`install.conf`（600，連接埠、記憶體上限等） |
@@ -16,19 +18,67 @@ v5.0.0 起，一台主機可以放多個專案（例如 `cfxd`、`te`）。每�
 | nginx | `/etc/nginx/sites-available/rallydrs-<p>.conf`（600 root；自己的登入限流區 `rallydrs_<p>_login`） |
 | 網頁服務 | gunicorn 聽 `127.0.0.1:<連接埠>`，只接受 nginx 帶著這個專案代理權杖（app.env 的 `DR_PROXY_TOKEN`）的請求：主機上其他帳號（包括其他專案的服務帳號）直接連線一律 403，不能繞過 nginx 限速或偽造來源 IP |
 | 外部服務 | Microsoft 365 寄信 / SharePoint、Teams、AI 金鑰都在各專案自己的系統設定頁設定，不共用 |
+| 登入（v5.2.0） | `app.env` 的 `AUTH_MODE`：`portal` = 從平台入口進入（`DR_PORTAL_URL`、`DR_PORTAL_PUBKEY_FILE=/etc/rallydrs/<p>/portal.pub`、`DR_PORTAL_SOCKET`）；`ldap` = 專案自己的登入（v5.1.0 的方式，切換前與退回時使用） |
 
 主機層（所有專案共用，只有主機管理員以 root 執行）：`/etc/rallydrs/host.conf`、憑證 `/etc/rallydrs/tls/`、
-入口頁與預設站台 `/etc/nginx/sites-available/00-rallydrs-host.conf`（不認得的網址一律 444）、主機層程式來源 `/opt/rallydrs/_src`、
-`/usr/local/sbin/rallydrs` 指令。
+預設站台 `/etc/nginx/sites-available/00-rallydrs-host.conf`（不認得的網址一律 444；平台入口沒有安裝或已停止時，
+`drs.rallytech.com.tw` 顯示靜態頁）、主機層程式來源 `/opt/rallydrs/_src`、`/usr/local/sbin/rallydrs` 指令、
+系統群組 `rallydrs_portalc`（沒有成員；專案的網頁與維護服務以 `SupplementaryGroups=` 取得連到入口內部 API 的權限，寫在每個專案的 drop-in `40-rallydrs-portal-client.conf`，不在服務範本）。
+
+### 平台入口（instance `portal`）
+
+入口與專案用同一套程式，安裝成一個名為 `portal` 的執行個體（`DR_KIND=portal`），有自己的帳號、資料庫與程式目錄：
+
+| 項目 | 平台入口 |
+|---|---|
+| 網址 | `https://drs.rallytech.com.tw/`（nginx `sites-available/01-rallydrs-portal.conf`，600 root；入口停止時 502/503/504 顯示 `/var/www/rallydrs-portal/index.html`） |
+| 系統帳號 / 資料庫 | `rallydrs_portal`（與專案相同的隔離：peer 驗證、撤銷 PUBLIC 連線；不在任何專案的群組裡） |
+| 程式 | `/opt/rallydrs/portal`（自己的 git 與 `.venv`，與專案分開升級） |
+| 設定 | `/etc/rallydrs/portal/`（750 root:rallydrs_portal）：`app.env`（`DR_KIND=portal`、`DR_PORTAL_DOMAIN`、`DR_PORTAL_KEYS_DIR`、`DR_PORTAL_REGISTRY_DIR`、`DR_PORTAL_SOCKET`、`AUTH_MODE=ldap`）、`install.conf`（`KIND=portal`） |
+| 進入票金鑰 | `/etc/rallydrs/portal/keys/<p>/<kid>.key` 與 `active`（640 root:rallydrs_portal）；專案的公鑰 `/etc/rallydrs/<p>/portal.pub`（640 root:rallydrs_<p>）。都不在備份裡 |
+| 專案登記 | `/etc/rallydrs/portal/projects.d/<p>.json`（640 root:rallydrs_portal；root 以 `flask portal-info` 產生，網址由 root 決定） |
+| 資料、備份 | `/var/lib/rallydrs/portal/`、`/var/backups/rallydrs/portal`（與專案相同的格式；備份不含金鑰） |
+| 服務 | `rallydrs@portal.target` → `rallydrs-web@portal`、`rallydrs-maint@portal`（OCR、AI 遮蔽）；`rallydrs-portal-api.service`（內部 API，只聽 `/run/rallydrs-portal/portal.sock`，讀不到金鑰）；網頁升級 `rallydrs-upgrade@portal.path`；HTTPS 憑證上傳 `rallydrs-tls.path`（只在入口主機啟用） |
+| socket 資料夾 | `/run/rallydrs-portal`（750 rallydrs_portal:rallydrs_portalc，`/etc/tmpfiles.d/rallydrs-portal.conf` 開機時建立） |
+
+### 隔離（v5.2.0）
+
+| 帳號 ↓ / 對象 → | 專案 p 的 app.env | 專案 p 的資料庫 | 其他專案 | p 的 portal.pub | 入口 app.env | 入口 keys/ | 入口資料庫 | 入口 socket | projects.d |
+|---|---|---|---|---|---|---|---|---|---|
+| root | 讀寫 | 經 postgres | 讀寫 | 讀寫 | 讀寫 | 讀寫 | 經 postgres | 以專案帳號測試 | 讀寫 |
+| `rallydrs_<p>` 網頁、維護 | 讀 | 讀寫 | – | 讀 | – | – | – | 連線（依 uid 限定範圍） | – |
+| `rallydrs_<p>` OCR、AI | 讀 | 讀寫 | – | 讀 | – | – | – | –（沒有群組） | – |
+| `rallydrs_portal` 網頁、維護 | – | – | – | – | 讀 | 讀 | 讀寫 | – | 讀 |
+| `rallydrs_portal` 內部 API | – | – | – | – | 讀 | –（`InaccessiblePaths=`） | 讀寫 | 提供 | 讀 |
+| 主機上其他帳號 | – | – | – | – | – | – | – | –（資料夾擋住） | – |
+
+`sudo rallydrs doctor` 的主機與入口段落逐項檢查這張表（群組成員、`has_database_privilege` 兩個方向、檔案權限、
+專案目錄下不能有私鑰、socket 以專案帳號可以連、以 `nobody` 必須被拒絕）。
 
 ## 安裝
 
-全新主機，一行完成（主機層設定 → 專案安裝）：
+順序：`host-setup` → `portal install` → 專案 `install`。全新主機一行完成（三步依序自動執行）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh \
   | sudo bash -s -- --project cfxd install
 ```
+
+平台入口還沒有安裝時，專案的 `install` 先執行 `rallydrs portal install`（詢問平台緊急帳號與密碼；`--no-prompt` 時產生隨機密碼，
+只顯示一次並存在 `/etc/rallydrs/portal/.admin-initial-password`，600）。分開執行時：
+
+```bash
+sudo rallydrs host-setup
+sudo rallydrs portal install --platform-group "CN=<群組>,OU=Groups,DC=example,DC=com" \
+     --ldap-url ldaps://dc01.example.internal:636 --ad-domain example.internal --base-dn "DC=example,DC=internal"
+sudo rallydrs --project cfxd install --name "CFXD SLA"
+```
+
+- 新安裝的專案直接使用入口登入（`AUTH_MODE=portal`），安裝時產生金鑰與登記資料；完成後到 `https://drs.rallytech.com.tw/admin`
+  以平台帳號登入，在「帳號管理」授權這個專案的使用者（至少指派一位系統管理員）。
+- AD 設定、允許登入的群組、登入安全與緊急帳號都在入口（`--ldap-url`、`--ad-domain`、`--base-dn`、`--required-group`、`--admin-user`
+  是 `portal install` 的選項；入口已安裝時給專案 `install` 會被拒絕「已移到入口」）。
+- `--platform-group` 可省略（只有平台緊急帳號能管理入口，健康檢查列為注意），之後在入口後台「AD 驗證」設定。群組 DN 不要寫進 repo。
 
 同一台主機再加一個專案（連接埠從 8101 起自動分配，不重複）：
 
@@ -46,13 +96,17 @@ DNS：`drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向這台主機。�
 （不是本機介面位址、127.0.0.0/8、::1）只提醒，可能經過 NAT 或負載平衡器。已安裝的專案重跑 `install` 時只提醒。
 確定要先安裝、之後再設定 DNS：加 `--skip-dns-check`。
 
-憑證預設自簽（涵蓋 `drs.rallytech.com.tw`、`*.drs.rallytech.com.tw`，以及每個專案 `install.conf` 的 `LEGACY_HOSTS` 舊網址；
+憑證預設自簽（涵蓋 `drs.rallytech.com.tw`（平台入口）、`*.drs.rallytech.com.tw`，以及每個專案 `install.conf` 的 `LEGACY_HOSTS` 舊網址；
 專案加入新的舊網址時自動重新產生自簽憑證，公司 CA 憑證不會變更，不包含舊網址時只提醒）。公司 CA 簽發的萬用憑證：
 
 ```bash
-sudo rallydrs host-tls --cert wildcard.pem --key wildcard.key   # 檢查配對、期限、涵蓋每個專案網址；只有 CA 憑證才加 HSTS
+sudo rallydrs host-tls --cert wildcard.pem --key wildcard.key   # 檢查配對、期限、涵蓋入口與每個專案網址；只有 CA 憑證才加 HSTS
 sudo rallydrs host-tls --self-signed                             # 改回自簽
 ```
+
+入口已安裝時，憑證一定要涵蓋 `drs.rallytech.com.tw`（不涵蓋時拒絕，`--force` 例外）。平台管理員也可以在入口後台「HTTPS 憑證」上傳：
+入口檢查格式、配對、期限與涵蓋的網址後寫入要求檔，`rallydrs-tls.path` 以 root 執行 `rallydrs host-tls --from-request`
+（同樣的檢查、`nginx -t` 失敗自動還原、舊憑證保留為 `.previous`），結果顯示在同一頁並記入入口的稽核紀錄。專案的 HTTPS 憑證分頁維持唯讀。
 
 ## 日常指令
 
@@ -61,11 +115,33 @@ sudo rallydrs list                              # 這台主機的專案、網址
 sudo rallydrs doctor                            # 主機與所有專案的健康檢查（--project <p> 只檢查一個）
 sudo rallydrs --project <p> upgrade             # 備份 → 更新程式 → 套件 → flask db upgrade + flask seed → 重啟 → 健檢
 sudo rallydrs --project <p> backup | restore <備份> | restart | status | template <xlsx>
-sudo rallydrs --project <p> flask <指令…>         # 以專案帳號執行 flask（例如 create-admin）
+sudo rallydrs --project <p> flask <指令…>         # 以專案帳號執行 flask（例如 doctor-json；本機登入的專案：create-admin）
 sudo rallydrs --project <p> profile show         # 文件格式設定檔（代號、版本、sha256、資料庫綁定）
 sudo rallydrs --project <p> pdf-verify           # 升級前比對新舊程式產生的正式 PDF（見下方「升級前的 PDF 比對」）
-sudo rallydrs host-setup                        # 重新套用主機層設定（套件、PostgreSQL、nginx 入口頁、時間同步）
+sudo rallydrs host-setup                        # 重新套用主機層設定（套件、PostgreSQL、nginx、群組、時間同步）
+sudo rallydrs audit-reconcile [--days 7]        # 比對每個專案接受的進入票都由入口發出（不一致時結束代碼 1）
 ```
+
+平台入口（`--project` 是 enroll / rotate-key / import 的對象專案）：
+
+```bash
+sudo rallydrs portal install [選項]                       # 安裝或重新套用（可重跑；資料、金鑰與密碼不變）
+sudo rallydrs portal upgrade | backup | restore <備份> | restart | status | doctor
+sudo rallydrs portal flask <指令…>                         # 例如 flask create-admin --username <帳號>（平台緊急帳號、重設密碼）
+sudo rallydrs portal import --project <p> [--dry-run] [--overwrite] [--emergency-accounts]   # 專案的帳號與角色匯入入口
+sudo rallydrs portal enroll --project <p> | --all          # 專案的進入票金鑰與登記資料（安裝時自動做）
+sudo rallydrs portal rotate-key --project <p> | --all      # 更換進入票金鑰（不必重新啟動，約 2 分鐘）
+sudo rallydrs portal stop | start                          # 暫停入口（drs. 顯示靜態替代頁）/ 恢復
+sudo rallydrs portal remove [--purge] [--yes]              # 移除入口（所有專案都已退回本機登入時）
+sudo rallydrs portal rescue-link [--user U] [--admin]      # 入口的一次性救援連結
+sudo rallydrs --project <p> portal-enable | portal-disable # 專案改用入口登入 / 退回本機登入
+sudo rallydrs --project <p> rescue-link [--user U] [--admin] [--minutes N]   # 專案的一次性救援連結（預設 10 分鐘，最多 60）
+```
+
+- 鎖的順序：主機 → 入口 → 專案。`enroll` 與 `rotate-key` 只鎖目標專案（只寫它自己的檔案，tmp + mv；入口依修改時間重新讀取）。
+- 入口的網頁升級（入口後台「版本紀錄」）與專案相同，只升級入口；升級時入口網站重新啟動的幾秒內 nginx 顯示替代頁，
+  專案的使用者在寬限時間內不受影響。**先升級入口，再升級專案**：升級後兩邊沒有共同的進入票版本時，`_post_upgrade` 自動退回原本的程式
+  （「入口版本太舊，請先 sudo rallydrs portal upgrade」）。
 
 - 網頁「升級」按鈕：要求檔 `instance/upgrade_request/request.json` 由 `rallydrs-upgrade@<p>.path` 觸發，
   以 root 執行 `rallydrs --project <p> web-upgrade`；進度與記錄寫在 `/var/lib/rallydrs/<p>/upgrade/`（status.json、upgrade.log）。
@@ -153,6 +229,73 @@ runuser -p -u rallydrs_<p> -- /opt/rallydrs/<p>/.venv/bin/python -I $W/cand/scri
 cd / && rm -rf $W
 ```
 
+## v5.1.0 → v5.2.0（CFXD）：改用平台入口
+
+升級程式本身不改變登入方式（專案維持 `AUTH_MODE=ldap`，與 v5.1.0 相同）；第 6 步才切換。每一步都可以停下來，隔天再繼續。
+
+| 步驟 | 指令 | 使用者感受 | 復原 |
+|---|---|---|---|
+| 0 | `sudo rallydrs --project cfxd backup` | – | – |
+| 1 | `sudo rallydrs host-setup`（由目前 v5.1.0 的指令執行：取得新的 `rallydrs` 指令、服務範本、內部 API 服務檔；CFXD 照常執行） | 無 | – |
+| 2 | `sudo rallydrs --project cfxd upgrade`（或網頁「升級」）→ v5.2.0，仍是本機登入；建立 `rallydrs_portalc` 群組並寫入專案服務的 drop-in（`SupplementaryGroups=`），重新啟動時取得群組 | 短暫重新啟動 | 先用 v5.2.0 的程式降級資料庫，再換回 v5.1.0 的程式（見下方「退回」表的「專案程式退回 v5.1.0」；v5.1.0 的程式在 v5.2.0 的資料庫結構上不會啟動） |
+| 3 | `sudo rallydrs portal install --import-from cfxd --platform-group "CN=<群組>,OU=Groups,DC=example,DC=com"`（AD 與登入安全設定經 root 的管線從專案帶入；平台緊急帳號在沒有匯入時詢問） | `https://drs.rallytech.com.tw/` 顯示入口登入頁；CFXD 卡片顯示「此專案尚未改用入口登入」 | `sudo rallydrs portal stop` |
+| 4 | `sudo rallydrs portal import --project cfxd --emergency-accounts --dry-run`，確認表格（特別是「新增：平台緊急帳號」的列）後去掉 `--dry-run` 再執行 | – | 授權可在入口修改 |
+| 5 | 到 `https://drs.rallytech.com.tw/admin` 以平台帳號登入，檢查「帳號管理」 | – | – |
+| 6 | `sudo rallydrs --project cfxd portal-enable` | 每個人從入口重新進入一次 | `portal-disable` |
+| 7 | `sudo rallydrs doctor`；以 Edge 與 Chrome 確認（見下方清單）；通知使用者新的入口網址 | | |
+
+**匯入規則**（`portal import`）：
+
+| 專案的帳號 | 匯入入口後 |
+|---|---|
+| AD 帳號，角色不是訪客 | 入口帳號（平台帳號）+ CFXD 的授權（角色、系統管理員） |
+| AD 帳號，訪客 | 入口帳號，沒有授權（等待開通） |
+| 本機緊急帳號（有密碼、名稱沒有 `#`） | 只有加 `--emergency-accounts` 時：平台緊急帳號（同一個密碼雜湊；平台管理員，每個專案都是本機緊急帳號）。與入口既有的本機帳號同名：密碼相同就合併，不同就匯入為 `<名稱>-cfxd` 並列出。沒有加時略過並列出（專案自己的本機帳號留在專案，退回本機登入時使用）。只在第一次轉換時使用：之後的專案（例如 TE）由專案的系統管理員建立的本機帳號不應成為整個平台的管理員 |
+| 已停用（`#停用`） | 略過 |
+| 同名但 AD / 本機類型不同 | 略過並列出原因 |
+
+可重跑（已存在的授權不變；`--overwrite` 改成專案目前的角色）。表格最後列出專案的系統管理員中不在平台管理員群組的人
+（他們仍是 CFXD 的系統管理員，但不能管理入口）。入口記「匯入帳號」，專案記一筆主機操作。
+
+**`portal-enable` 先檢查，全部通過才切換**：入口網站正常、專案的金鑰已登記且公鑰相符、以專案帳號（加上 `rallydrs_portalc` 群組）
+能連到內部 API、兩邊有共同的進入票版本、入口有人能管理這個專案（系統管理員授權或平台緊急帳號）、入口至少有一位平台管理員。
+切換：`AUTH_MODE=portal` → 更新登記 → 重新啟動 → 清除所有登入中的工作階段 → 排入成員同步 → 健康檢查。
+
+**第 7 步確認清單**：卡片進入；直接開專案的網址（深層連結）；以後台身分進入與前台降級提示；全部登出；
+刪除正式文件與下載備份前的確認身分；在入口變更角色後 2 秒內專案的權限跟著變；停用帳號；入口重新啟動時在寬限內仍可使用；
+`rescue-link` 救援連結。
+
+### 退回
+
+| 層級 | 指令 | 結果 |
+|---|---|---|
+| 一個專案回到本機登入 | `sudo rallydrs --project cfxd portal-disable` | `AUTH_MODE=ldap`、清除工作階段、入口卡片改連到專案原網址。角色維持最後一次同步的結果；切換前的本機帳號密碼與專案的「AD 驗證」設定恢復使用。**在入口變更的密碼與 AD 設定不會帶回專案**（指令會提醒） |
+| 入口暫停對外 | `sudo rallydrs portal stop` | `drs.rallytech.com.tw` 顯示靜態替代頁；入口登入的專案在寬限時間後需要救援連結或 `portal-disable` |
+| 移除入口 | `sudo rallydrs portal remove [--purge]` | 只有所有專案都已退回本機登入時可以；刪除金鑰與各專案的 `portal.pub`，`--purge` 另外刪除入口的資料庫、資料與程式（備份保留） |
+| 專案程式退回 v5.1.0 | 只限本機登入（入口登入時先 `portal-disable`）：以目前 v5.2.0 的程式執行 `sudo rallydrs --project cfxd flask db downgrade v5_0_0_baseline`，再換回 v5.1.0 的程式。順序不能顛倒：v5.1.0 的程式只接受自己的資料庫版本，在 v5.2.0 的結構上拒絕啟動 | 資料庫回到 v5.1.0 的結構 |
+| 主機退回 v4 | `portal remove` 之後 `rollback-legacy` | 入口安裝時 `rollback-legacy` 拒絕 |
+
+v5.2.0 不刪除專案的密碼雜湊、專案的 AD 設定與登入失敗紀錄（退回用）；入口正式使用一段時間後再移除（見 TODO.md）。
+
+### 新增專案（例如 TE）
+
+DNS 與憑證涵蓋 `te.drs.rallytech.com.tw` →
+`sudo rallydrs --project te install --name "TotalEnergies" --profile te --profile-dir <目錄>`（直接使用入口登入、登記金鑰）→
+入口「帳號管理」出現 TE 欄 → 授權或「複製權限」（從 CFXD 複製一個專案的全部授權）、至少指派一位 TE 系統管理員 →
+TE 的維護服務 5 分鐘內同步成員，核准人與 Teams @提及在任何人進入之前就能選到。
+
+### 健康檢查
+
+`sudo rallydrs doctor`（不指定專案）先檢查主機與平台入口，再檢查每個專案：
+
+- 主機與入口：入口的服務（啟用、執行中、重啟次數）、OCR / AI 已遮蔽；檔案與資料夾權限（含 socket 資料夾 750
+  rallydrs_portal:rallydrs_portalc）；隔離（`rallydrs_portal` 不在任何專案群組、`rallydrs_portalc` 沒有成員、資料庫權限兩個方向都沒有、
+  沒有超級使用者）；每個登記專案的私鑰可讀、公鑰在 `portal.pub` 裡、專案目錄下沒有私鑰；登記資料與已安裝的專案相符；
+  nginx 443 只有一個 `drs.rallytech.com.tw`；入口 healthz（直接與經過 nginx）與 `/login`；憑證涵蓋入口與每個專案；
+  每個入口登入的專案帳號都能連到內部 API、`nobody` 被拒絕；進入票版本相容；`audit-reconcile` 7 天；入口程式本身的健康檢查。
+- 專案（入口登入）：`/login` 轉到 `/portal/start`、`/portal/enter` 的 GET 回 405；專案自己的「入口金鑰」「入口連線」「成員同步」
+  「系統管理員」「入口網域」等項目（網頁「系統狀態」也有）。
+
 ## 舊版（v4，/opt/dailyreport）轉換
 
 舊版主機不會自動轉換。v4 的網頁升級或 `dailyreport.sh upgrade` 抓到 v5 時，相容腳本會把程式退回 v4.52.0、
@@ -228,10 +371,18 @@ sudo rallydrs rollback-legacy        # 新資料庫改名保留、資料搬回 /
 否則舊版會用空的資料庫啟動）：確認那些檔案不需要後移走再重跑。舊位置只有標記檔時照常搬回；備份位置兩邊都有檔案時不覆蓋並提醒。
 退回後可以再執行 `migrate-legacy`。
 
+v5.2.0：轉換的結果與 v5.0.1 相同（本機登入，`AUTH_MODE=ldap`，v4 的 AD 設定與本機管理員帳號沿用），另外清除從 v4 複製過來的
+登入中工作階段。轉換完成後依畫面提示改用平台入口：上方「v5.1.0 → v5.2.0」的第 1、3–7 步（`host-setup`、
+`portal install --import-from cfxd`、`portal import --project cfxd --emergency-accounts --dry-run`、`portal-enable`）。只寫在 v4 `.env` 的 AD 設定也會帶入入口。
+平台入口安裝後 `rollback-legacy` 拒絕執行：先 `sudo rallydrs --project cfxd portal-disable` 與 `sudo rallydrs portal remove`。
+
 ## 相容指令
 
 - `scripts/dailyreport.sh`：新架構主機上轉給 `rallydrs --project <p>`；舊版主機上先退回 v4.52.0 再交給 v4 的腳本。
 - `scripts/bootstrap.sh`：舊版主機（尚未轉換）不帶 `--project` 的 `install`、`doctor`、`status`、`backup` 照舊交給 v4；
-  `upgrade` 不會跨到 v5。轉換後只有一個專案時，不帶 `--project` 的 `upgrade` / `status` / `backup` 自動用那個專案。
-- `scripts/stab-monitor.sh`（暫時性的穩定性驗證）：自動偵測所有專案的服務，網站檢查經過 nginx
-  （`https://<p>.drs.rallytech.com.tw/healthz`，連本機 443）；舊版主機維持原本的檢查方式。
+  `upgrade` 不會跨到 v5。轉換後只有一個專案時，不帶 `--project` 的 `upgrade` / `status` / `backup` 自動用那個專案（`portal` 不算專案）。
+  `bootstrap.sh … portal <指令>` 轉給 `rallydrs portal <指令>`（主機還沒設定時先做主機層設定）。
+- 專案代號不能用 `portal www admin api static host src`（保留給入口與主機）。
+- `scripts/stab-monitor.sh`（暫時性的穩定性驗證）：自動偵測所有專案的服務與平台入口（`web@portal`、`maint@portal`、
+  `rallydrs-portal-api`），網站檢查經過 nginx（`https://<p>.drs.rallytech.com.tw/healthz`、`https://drs.rallytech.com.tw/healthz`，
+  連本機 443）；舊版主機維持原本的檢查方式。

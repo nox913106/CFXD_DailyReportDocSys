@@ -220,6 +220,44 @@ def audit_after(last):
             for a in AuditLog.query.filter(AuditLog.id > last).order_by(AuditLog.id)]
 
 
+def before_restore():
+    """還原前（網頁與主機指令）：平台入口記下目前每個專案的名單版本（after_restore 用）。專案回傳 None。"""
+    from . import naming
+
+    if not naming.is_portal():
+        return None
+    from .models import PortalProject
+
+    return {r.code: int(r.rev or 1) for r in PortalProject.query.all()}
+
+
+def after_restore(prev_revs=None):
+    """還原後（網頁與主機指令）：平台入口登入時要求重新同步成員名單（備份當時的角色不能沿用）。不 commit。
+    入口還原：每個專案的名單版本改成「還原前、備份中較大的一個 + 1」，一定和專案上次看到的不同，專案會重新同步
+    （只 + 1 時，備份的版本可能剛好等於專案看過的版本）；入口的工作階段已在還原時清除。"""
+    from . import members, naming
+
+    if naming.portal_auth():
+        sysconf.put("portal_sync_request", "")  # 備份裡可能有舊的要求
+        members.request_sync()
+    if naming.is_portal():
+        from .models import PortalProject
+        from .portal import grants, registry
+
+        # 還原後帳號的編號序號回到備份當時，之後新增的帳號會重複使用編號：換一個世代，專案依帳號名稱重新連結；
+        # 備份之後發出的進入票紀錄已不在：audit-reconcile 只比對還原之後的
+        grants.new_epoch()
+        sysconf.put("ticket_log_since", datetime.now().isoformat(timespec="seconds"))
+        rows = {r.code: r for r in PortalProject.query.all()}
+        codes = set(rows) | set(prev_revs or {}) | set(registry.load_all())
+        for code in sorted(codes):
+            row = rows.get(code)
+            if row is None:
+                row = PortalProject(code=code, rev=1)
+                db.session.add(row)
+            row.rev = max(int(row.rev or 1), int((prev_revs or {}).get(code, 1))) + 1
+
+
 def end_stale_jobs():
     """還原後：備份當時正在執行的工作（至少有產生那份備份的工作本身）也一起回來了，標成結束。"""
     from .models import MaintJob
@@ -260,9 +298,11 @@ def _run_job(job):
             username = user.username if user else ""
             newer = _audit_since(info["param"])
             notes = []
+            revs = before_restore()
             pre = backup.restore(info["param"], user, notes=notes)
             # 資料庫已換成備份當時的內容：這筆工作與稽核紀錄要重新寫入（原本的 job 物件已不能用）
-            msg, ok = f"已還原 {info['param']}；還原前的資料已備份為 {pre}" + "".join(f"；注意：{n}" for n in notes), True
+            msg, ok = f"已還原 {info['param']}；還原前的資料已備份為 {pre}；所有人需重新登入" + "".join(f"；注意：{n}" for n in notes), True
+            after_restore(revs)
             actor = User.query.filter_by(username=username).first() if username else None
             info["requested_by_id"] = actor.id if actor else None
             end_stale_jobs()
@@ -281,6 +321,11 @@ def _run_job(job):
     job.status = "done" if ok else "error"
     job.message, job.finished_at = msg, datetime.now()
     db.session.add(job)
+    if not ok:
+        from . import teams
+        from .models import MAINT_KIND_LABELS
+
+        teams.portal_event("p_job_failed", job=MAINT_KIND_LABELS.get(info["kind"], info["kind"]), error=msg[:500])
     db.session.commit()
     return ok
 
@@ -320,6 +365,49 @@ def purge_audit(now=None):
     return n
 
 
+def purge_entry_tickets(now=None):
+    """用過的進入票（過期一天以上）與救援連結（過期或用過一天以上）：每輪清除。回傳刪除筆數。"""
+    from .models import EntryTicket, RescueToken
+
+    cutoff = (now or datetime.now()) - timedelta(days=1)
+    n = EntryTicket.query.filter(EntryTicket.exp < cutoff).delete(synchronize_session=False)
+    n += RescueToken.query.filter((RescueToken.expires_at < cutoff) | (RescueToken.used_at < cutoff)).delete(
+        synchronize_session=False)
+    db.session.commit()
+    return n
+
+
+TICKET_LOG_DAYS = 30  # 入口：發出的進入票紀錄保留天數（與專案的接受紀錄比對用）
+
+
+def purge_ticket_issue(now=None):
+    """平台入口：清除超過 TICKET_LOG_DAYS 天的進入票發出紀錄。回傳刪除筆數。"""
+    from .models import TicketIssue
+
+    cutoff = (now or datetime.now()) - timedelta(days=TICKET_LOG_DAYS)
+    n = TicketIssue.query.filter(TicketIssue.issued_at < cutoff).delete(synchronize_session=False)
+    db.session.commit()
+    return n
+
+
+def portal_tick(now=None):
+    """平台入口登入（AUTH_MODE=portal）：每 5 分鐘或有要求時同步成員名單；清除用過的進入票。回傳是否做了事。
+    平台入口本身（DR_KIND=portal）：清除過期的進入票發出紀錄與救援連結。"""
+    from . import members, naming
+
+    now = now or datetime.now()
+    purge_entry_tickets(now)
+    if naming.is_portal():
+        purge_ticket_issue(now)
+        return False
+    if not naming.portal_auth() or not members.sync_due(now):
+        return False
+    r = members.sync(now=now)
+    if not r.get("ok"):
+        log.warning("入口成員同步：%s", r.get("error"))
+    return True
+
+
 def tick(now=None):
     """一輪：排程備份 → 排隊中的工作 → 健康檢查。回傳是否做了事。"""
     from .models import MaintJob
@@ -340,13 +428,14 @@ def tick(now=None):
     if job:
         _run_job(job)
         did = True
-    from . import delivery
+    from . import delivery, naming
 
     try:
-        did = delivery.tick(now) or did  # 結案後的正式 PDF、SharePoint、寄信
-        if delivery.reminder_due(now):
-            delivery.send_reminder(now)
-            did = True
+        if not naming.is_portal():  # 平台入口沒有日報：不產生 PDF、不上傳、不寄信、不提醒（INV-15）
+            did = delivery.tick(now) or did  # 結案後的正式 PDF、SharePoint、寄信
+            if delivery.reminder_due(now):
+                delivery.send_reminder(now)
+                did = True
         from . import teams
 
         did = bool(teams.flush()) or did  # 網頁動作排入的 Teams 通知（日報狀態變更）
@@ -360,6 +449,11 @@ def tick(now=None):
         did = purge_audit(now) or did
     except Exception:
         log.exception("清除過期稽核紀錄失敗")
+        db.session.rollback()
+    try:
+        did = portal_tick(now) or did
+    except Exception:
+        log.exception("入口成員同步 / 清除用過的進入票失敗")
         db.session.rollback()
     if health_due(now):
         try:
@@ -416,10 +510,11 @@ def _run_worker(once, lock_alive=lambda: True):
     for j in MaintJob.query.filter_by(status="running"):
         j.status, j.message, j.finished_at = "error", "維護服務中斷，工作未完成", datetime.now()
     db.session.commit()
-    from . import delivery
+    from . import delivery, naming
 
     try:
-        delivery.recover_interrupted(all_running=True)  # 上次被終止時停在「執行中」的發送 → 中止，可重試
+        if not naming.is_portal():
+            delivery.recover_interrupted(all_running=True)  # 上次被終止時停在「執行中」的發送 → 中止，可重試
     except Exception:
         log.exception("檢查中斷的發送流程失敗")
         db.session.rollback()

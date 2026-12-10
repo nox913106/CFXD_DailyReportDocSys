@@ -1,0 +1,51 @@
+{# 平台緊急帳號（重用 settings.local_* 的路由；每項變更需再次確認身分，自己改密碼時以目前的密碼確認） #}
+{% macro reauth() %}
+  <label>身分確認：你的帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
+  <label>你的密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>
+{% endmacro %}
+<section class="card" id="local">
+  <h3>平台緊急帳號</h3>
+  <p class="hint">不經 AD、密碼存在入口（雜湊），是平台管理員，並以系統管理員（本機緊急帳號）身分進入每個專案。供 AD 或網域控制站故障時使用，平時不要使用。
+    至少要保留一個；密碼至少 {{ min_pw }} 個字元。每項變更都需要再次輸入你本人的帳號與密碼。</p>
+  <table class="list">
+    <tr><th>帳號</th><th>顯示名稱</th><th>最後登入</th><th>密碼</th><th></th></tr>
+    {% for u in local_accounts %}
+    <tr>
+      <td>{{ u.username }}{% if u.id == current_user.id %} <span class="sev sev-info">目前登入</span>{% endif %}</td>
+      <td>{{ u.display_name or '' }}</td>
+      <td>{{ u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '從未' }}</td>
+      <td>
+        <details><summary>{{ '變更我的密碼' if u.id == current_user.id else '重設密碼' }}</summary>
+          <form method="post" action="{{ url_for('settings.local_password', uid=u.id) }}" class="stack">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if u.id == current_user.id %}<input name="current_password" type="password" placeholder="目前的密碼" autocomplete="current-password" required>{% endif %}
+            <input name="password" type="password" placeholder="新密碼（至少 {{ min_pw }} 個字元）" minlength="{{ min_pw }}" autocomplete="new-password" required>
+            <input name="password2" type="password" placeholder="再輸入一次" minlength="{{ min_pw }}" autocomplete="new-password" required>
+            {% if u.id != current_user.id %}{{ reauth() }}{% endif %}
+            <button type="submit" class="secondary small">更新密碼</button>
+          </form>
+        </details>
+      </td>
+      <td>{% if u.id != current_user.id and local_accounts|length > 1 %}
+        <details><summary class="danger">停用</summary>
+          <form method="post" action="{{ url_for('settings.local_disable', uid=u.id) }}" class="stack" data-confirm="停用 {{ u.username }}？">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {{ reauth() }}
+            <button type="submit" class="danger small">停用 {{ u.username }}</button>
+          </form>
+        </details>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <details class="top-gap"><summary>新增平台緊急帳號</summary>
+    <form method="post" action="{{ url_for('settings.local_create') }}" class="form-grid top-gap">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>帳號（英數字與 . _ -，不能和 AD 帳號同名）<input name="username" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}" autocomplete="off"></label>
+      <label>顯示名稱<input name="display_name" placeholder="System Administrator"></label>
+      <label>密碼<input name="password" type="password" minlength="{{ min_pw }}" autocomplete="new-password" required></label>
+      <label>再輸入一次<input name="password2" type="password" minlength="{{ min_pw }}" autocomplete="new-password" required></label>
+      {{ reauth() }}
+      <div><button type="submit">新增</button></div>
+    </form>
+  </details>
+</section>

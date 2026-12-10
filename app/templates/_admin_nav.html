@@ -4,7 +4,7 @@
       ('status', 'settings.index', '系統狀態'),
       ('ldap', 'settings.ldap', 'AD 驗證'),
       ('security', 'settings.login_security', '登入安全'),
-      ('users', 'views.users', '帳號管理'),
+      ('users', 'views.users', '專案成員' if PORTAL_AUTH else '帳號管理'),
       ('audit', 'views.audit', '稽核紀錄'),
       ('delegations', 'views.delegations', '代理權限'),
       ('backup', 'settings.backup', '備份還原'),
@@ -15,6 +15,6 @@
       ('warroom', 'settings.warroom', '戰情室'),
       ('sysinfo', 'settings.sysinfo', '系統資訊'),
       ('versions', 'settings.versions', '版本紀錄')] %}
-  <a href="{{ url_for(endpoint) }}" class="{{ 'active' if tab == key }}">{{ label }}</a>
+  {% if not (PORTAL_AUTH and key in ('ldap', 'security')) %}<a href="{{ url_for(endpoint) }}" class="{{ 'active' if tab == key }}">{{ label }}</a>{% endif %}
   {% endfor %}
 </nav>

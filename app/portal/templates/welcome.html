@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}歡迎 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_portal_tiles.html" %}
+<section class="card welcome">
+  <h2>歡迎使用 {{ SITE_TITLE }}，{{ current_user.name }}</h2>
+  <p>帳號已建立，等待平台管理員開通專案權限。</p>
+  <p>請告訴平台管理員你的帳號 <code>{{ current_user.username }}</code> 與需要的專案、角色。開通後重新整理這個頁面即可看到專案。</p>
+  {% if admins %}
+  <table class="list">
+    <tr><th>平台管理員</th><th>Email</th></tr>
+    {% for a in admins %}
+    <tr><td>{{ a.name }}</td><td>{% if a.email %}<a href="mailto:{{ a.email }}?subject={{ (SITE_TITLE ~ ' 權限申請：' ~ current_user.username)|urlencode }}">{{ a.email }}</a>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="hint">請聯絡負責這套系統的 IT 人員。</p>
+  {% endif %}
+  {% if pending %}<p><a href="{{ url_for('portal.accounts', pending=1) }}">{{ pending }} 位等待開通</a></p>{% endif %}
+  <p><a class="button secondary" href="{{ url_for('portal.cards') }}">重新整理</a>
+    {% if real_admin %}<a class="button secondary" href="{{ url_for('settings.index') }}">入口後台</a>{% endif %}
+    <a class="button secondary" data-logout href="{{ url_for('auth.logout') }}">登出</a></p>
+</section>
+{% endblock %}

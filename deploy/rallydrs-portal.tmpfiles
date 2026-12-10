@@ -1,0 +1,4 @@
+# 平台入口內部 API 的 socket 資料夾（安裝到 /etc/tmpfiles.d/rallydrs-portal.conf；開機時重建 /run 底下的資料夾）。
+# 只有 rallydrs_portal（API 服務）與 rallydrs_portalc 群組（專案的網頁與維護服務，經 SupplementaryGroups）進得去；
+# socket 本身的權限無法控制（gunicorn 綁定後會 chown），存取一律由這個資料夾決定。
+d /run/rallydrs-portal 0750 rallydrs_portal rallydrs_portalc -

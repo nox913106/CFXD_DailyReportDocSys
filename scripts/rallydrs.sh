@@ -2,15 +2,31 @@
 #
 # Rally_DailyReportSys 主機管理指令（安裝在 /usr/local/sbin/rallydrs）。
 # 一台主機可以放多個專案，每個專案是完全獨立的系統（自己的帳號、資料庫、資料夾、服務、網址）：
-#   https://drs.rallytech.com.tw            入口頁（不含任何專案資料）
+#   https://drs.rallytech.com.tw            平台入口：一次登入、一份帳號清單、各專案的權限與卡片（不含專案資料）
 #   https://<專案>.drs.rallytech.com.tw      專案（例如 cfxd、te）
+# 安裝順序：host-setup → portal install → 專案 install（一行安裝會依序自動完成）。
 #
 # 主機層（影響所有專案，只能由主機管理員以 root 執行）：
 #   rallydrs host-setup [--ntp <伺服器,…>|none] [--domain <網域>]   系統套件、PostgreSQL、nginx 入口頁、時間同步
 #   rallydrs host-tls --cert <檔案> --key <檔案>                    套用公司 CA 簽發的憑證（*.drs.rallytech.com.tw）
 #   rallydrs host-tls --self-signed                                 改回自簽憑證
-#   rallydrs list                                                   列出這台主機上的專案
-#   rallydrs doctor                                                 檢查主機與所有專案
+#   rallydrs list                                                   列出這台主機上的平台入口與專案
+#   rallydrs doctor                                                 檢查主機、平台入口與所有專案
+#   rallydrs audit-reconcile [--days 7] [--project <p>]             比對專案接受的進入票都由入口發出
+#
+# 平台入口（portal；一次登入、帳號與各專案的權限、AD 與登入安全設定都在入口）：
+#   rallydrs portal install [選項]           安裝或重新套用設定；--platform-group "<DN>" 平台管理員 AD 群組、
+#                                             --import-from <p> 沿用專案的 AD 與登入安全設定、--admin-user <帳號>（預設 platform-admin）、
+#                                             --ldap-url / --ad-domain / --base-dn / --required-group、--no-prompt
+#   rallydrs portal import --project <p> [--dry-run] [--overwrite] [--emergency-accounts]
+#                                            專案的帳號與角色匯入入口；--emergency-accounts 本機緊急帳號也匯入為平台緊急帳號
+#   rallydrs portal enroll --project <p> | --all       專案的進入票金鑰與登記資料（install 會自動做）
+#   rallydrs portal rotate-key --project <p> | --all   更換進入票金鑰（不必重新啟動，約 2 分鐘）
+#   rallydrs portal upgrade | backup | restore <資料夾> | restart | status | doctor
+#   rallydrs portal stop | start                       暫停入口（drs.rallytech.com.tw 改顯示替代頁）/ 恢復
+#   rallydrs portal remove [--purge] [--yes]           移除入口（所有專案都是本機登入時）
+#   rallydrs portal rescue-link [--user U] [--admin]   入口的一次性救援登入連結
+#   rallydrs portal flask <指令…>                       例如 flask create-admin --username <帳號>（平台緊急帳號）
 #
 # 專案（--project <代號>，代號為 2～16 個小寫英數字、英文字母開頭）：
 #   rallydrs --project <p> install [選項]     安裝或重新套用設定（可重跑，不會覆蓋資料與金鑰）
@@ -20,7 +36,11 @@
 #   rallydrs --project <p> restore <資料夾>    停止服務後從備份還原（網頁無法開啟時用）
 #   rallydrs --project <p> template <xlsx>    放入 CheckList 範本
 #   rallydrs --project <p> restart | status
-#   rallydrs --project <p> flask <指令…>       以專案帳號執行 flask 指令（例如 flask create-admin）
+#   rallydrs --project <p> flask <指令…>       以專案帳號執行 flask 指令（例如 flask doctor-json）
+#   rallydrs --project <p> portal-enable      改用平台入口登入（先檢查入口、金鑰、內部 API、管理員）
+#   rallydrs --project <p> portal-disable     退回本機登入（AD／本機緊急帳號）
+#   rallydrs --project <p> rescue-link [--user <帳號>] [--admin] [--minutes N]
+#                                             入口無法使用時：一次性的主機救援登入連結（預設 10 分鐘，最多 60）
 #
 # 文件格式設定檔（文件編號、工作表、封面文字、檢查規則、主檔；只有資料，不含程式）：
 #   rallydrs --project <p> profile show                 目前的設定檔（代號、版本、sha256、資料庫綁定）
@@ -44,12 +64,12 @@
 #   --profile-dir <目錄>     客戶自有（不公開）的設定檔目錄，複製到 /etc/rallydrs/<專案>/profile（與 --profile 一起用）
 #   --port <連接埠>          專案網頁服務的本機連接埠（預設從 8101 起自動分配，不與其他專案重複）
 #   --workers <數量>         gunicorn worker 數（預設依 CPU 與記憶體自動決定）
-#   --admin-user <帳號>      本機緊急帳號名稱（預設 sysadmin）
-#   --ldap-url <ldaps://…> --ad-domain <網域> --base-dn <DN> --required-group <DN>
+#   --admin-user、--ldap-url、--ad-domain、--base-dn、--required-group：已移到 portal install（AD 與緊急帳號在入口）；
+#                            只有還沒安裝平台入口、已經存在的專案（本機登入）才接受
 #   --template <CheckList.xlsx>
 #   --repo <Git 來源> --branch <分支>
 #   --skip-ocr-model         不預先下載 OCR 模型（離線安裝時用，之後再跑 install 補上）
-#   --no-prompt              不詢問本機管理員帳號與密碼（自動化安裝用）
+#   --no-prompt              不詢問緊急帳號與密碼（自動化安裝用）
 #   --skip-dns-check         <專案>.<網域> 還查不到 DNS 也繼續安裝（預設停止，避免裝好後使用者連不到）
 #   --host-setup [--ntp …] [--domain …]  先執行主機層設定（一行安裝用；主機尚未設定時會自動執行）
 # 記憶體 / CPU 上限（MEM_WEB、MEM_OCR、MEM_AI、MEM_MAINT、CPU_*）在 /etc/rallydrs/<專案>/install.conf 修改後重跑 install。
@@ -89,6 +109,19 @@ PORT_FIRST=8101
 PORT_LAST=8199
 UPLOAD_CEILING_MB=200   # 與 app/sysconf.py 相同；實際上限在系統設定頁設定
 KINDS=(web ocr ai maint)
+# 平台入口（v5.2.0）：與專案同樣的獨立執行個體 portal（自己的帳號、資料庫、資料夾、服務），網址是 https://$DOMAIN/
+RESERVED_CODES="portal www admin api static host src"   # 不能當專案代號（與 app/naming.py 相同）
+PORTAL_CODE=portal
+PORTAL_ETC="$ETC_BASE/$PORTAL_CODE"
+PORTAL_KEYS="$PORTAL_ETC/keys"                # keys/<專案>/<kid>.key（0640 root:rallydrs_portal）與 keys/<專案>/active
+PORTAL_REG="$PORTAL_ETC/projects.d"           # projects.d/<專案>.json：專案登記資料（root 寫入，入口只讀）
+PORTAL_CLIENT_GROUP=rallydrs_portalc          # 專案的網頁與維護服務以 SupplementaryGroups 取得；/etc/group 中沒有成員
+PORTAL_SOCK_DIR="$ROOT/run/rallydrs-portal"
+PORTAL_SOCK="$PORTAL_SOCK_DIR/portal.sock"
+PORTAL_API_UNIT=rallydrs-portal-api.service
+PORTAL_TLS_PATH=rallydrs-tls.path
+PORTAL_NGINX="$NGINX_DIR/sites-available/01-rallydrs-portal.conf"   # 排在專案的設定前面；不可叫 rallydrs-portal.conf
+TMPFILES="$ROOT/etc/tmpfiles.d/rallydrs-portal.conf"
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 SELF_SRC="$(cd "$(dirname "$SELF")/.." 2>/dev/null && pwd)"
@@ -137,9 +170,15 @@ save_host_conf() {
   mv -f "$HOST_CONF.tmp" "$HOST_CONF"
 }
 
+is_reserved() { [[ " $RESERVED_CODES " == *" $1 "* ]]; }
+
 set_project() {
   P="$1"
   [[ "$P" =~ $PROJECT_RE ]] || die "專案代號 '$P' 格式不正確：2～16 個字元，小寫英文字母開頭，只能用小寫英數字（例如 cfxd、te）。"
+  if is_reserved "$P" && ! [[ "${ALLOW_PORTAL:-}" == 1 && "$P" == "$PORTAL_CODE" ]]; then
+    if [[ "$P" == "$PORTAL_CODE" ]]; then die "portal 是平台入口，請用 sudo rallydrs portal <指令>（rallydrs --help 查看說明）。"; fi
+    die "專案代號 '$P' 是保留字（$RESERVED_CODES），請換一個。"
+  fi
   P_USER="rallydrs_$P"
   P_DB="rallydrs_$P"
   P_CODE="$OPT_BASE/$P"
@@ -149,22 +188,37 @@ set_project() {
   P_CONF="$P_ETC/install.conf"
   P_PROFILE_DIR="$P_ETC/profile"        # 客戶自有的文件格式設定檔（root:rallydrs_<p>，0750 / 0640）
   P_PROFILE_STAGE="$P_ETC/profile.new"  # 檢查中的新設定檔
+  P_PUB="$P_ETC/portal.pub"             # 入口公鑰（root:rallydrs_<p> 0640；不在 app.env、不在備份裡）
   P_LIB="$LIB_BASE/$P"
   P_INST="$P_LIB/instance"
   P_STATE="$P_LIB/upgrade"   # 網頁「升級」的進度與記錄（root 寫入，網頁服務只能讀）
   P_BAK="$BAK_BASE/$P"
-  P_HOSTNAME="$P.$DOMAIN"
-  P_NGINX="$NGINX_DIR/sites-available/rallydrs-$P.conf"
   P_TARGET="rallydrs@$P.target"
-  P_UNITS=("rallydrs-web@$P" "rallydrs-ocr@$P" "rallydrs-ai@$P" "rallydrs-maint@$P")
+  if [[ "$P" == "$PORTAL_CODE" ]]; then
+    P_KIND=portal
+    P_HOSTNAME="$DOMAIN"
+    P_NGINX="$PORTAL_NGINX"
+    P_KINDS=(web maint)                 # OCR、AI 服務遮蔽（mask）；內部 API 另外處理（PORTAL_API_UNIT）
+  else
+    P_KIND=project
+    P_HOSTNAME="$P.$DOMAIN"
+    P_NGINX="$NGINX_DIR/sites-available/rallydrs-$P.conf"
+    P_KINDS=("${KINDS[@]}")
+  fi
+  P_NGINX_LINK="$NGINX_DIR/sites-enabled/$(basename "$P_NGINX")"
+  P_UNITS=()
+  local k
+  for k in "${P_KINDS[@]}"; do P_UNITS+=("rallydrs-$k@$P"); done
 }
+
+is_portal_p() { [[ "${P_KIND:-}" == portal ]]; }
 
 load_project_conf() {
   NAME="" PORT="" WORKERS="" ADMIN_USER="sysadmin" REPO="" BRANCH=""
   # 以間接參照（${!k}）讀取
   # shellcheck disable=SC2034
   MEM_WEB="1G" MEM_OCR="1536M" MEM_AI="512M" MEM_MAINT="2G" CPU_WEB="" CPU_OCR="" CPU_AI="" CPU_MAINT=""
-  LEGACY_HOSTS="" MIGRATED_FROM="" PROFILE="" PROFILE_DIR=""
+  LEGACY_HOSTS="" MIGRATED_FROM="" PROFILE="" PROFILE_DIR="" KIND="" PORTAL_STOPPED=""
   # shellcheck disable=SC1090
   [[ -f "$P_CONF" ]] && source "$P_CONF"
   return 0
@@ -176,8 +230,9 @@ save_project_conf() {
     echo "# 由 rallydrs --project $P install 產生；升級時沿用。修改後執行 rallydrs --project $P install 套用。"
     echo "# 記憶體上限（systemd MemoryMax，例如 1G、1536M）與 CPU 上限（CPUQuota，例如 100% = 1 核；空白 = 不限制）"
     local k
+    is_portal_p && KIND=portal
     for k in NAME PORT WORKERS ADMIN_USER REPO BRANCH PROFILE PROFILE_DIR MEM_WEB MEM_OCR MEM_AI MEM_MAINT CPU_WEB CPU_OCR CPU_AI CPU_MAINT \
-             LEGACY_HOSTS MIGRATED_FROM; do
+             LEGACY_HOSTS MIGRATED_FROM KIND PORTAL_STOPPED; do
       printf '%s=%q\n' "$k" "${!k}"
     done
   } > "$P_CONF.tmp"
@@ -188,14 +243,30 @@ save_project_conf() {
 project_installed() { [[ -f "$P_CONF" && -f "$P_ENV" ]]; }
 need_project() { project_installed || die "專案 $P 尚未安裝（找不到 $P_CONF）。安裝：sudo rallydrs --project $P install"; }
 
-projects() {  # 這台主機上已安裝的專案代號
+projects() {  # 這台主機上已安裝的專案代號（不含平台入口與其他保留字）
   local f p
   for f in "$ETC_BASE"/*/install.conf; do
     [[ -f "$f" ]] || continue
     p="$(basename "$(dirname "$f")")"
-    [[ "$p" =~ $PROJECT_RE ]] && echo "$p"
+    [[ "$p" =~ $PROJECT_RE ]] && ! is_reserved "$p" && echo "$p"
   done
   return 0
+}
+
+portal_installed() { [[ -f "$PORTAL_ETC/install.conf" && -f "$PORTAL_ETC/app.env" ]]; }
+portal_running() {  # 入口已安裝且沒有以 rallydrs portal stop 停止（nginx 由入口回應 $DOMAIN）
+  portal_installed && [[ "$(conf_value "$PORTAL_ETC/install.conf" PORTAL_STOPPED)" != 1 ]]
+}
+
+instances() {  # 平台入口（已安裝時）在前，然後是各專案
+  portal_installed && echo "$PORTAL_CODE"
+  projects
+}
+
+auth_mode_of() {  # auth_mode_of <專案>：app.env 的 AUTH_MODE（沒有時 ldap）
+  local m
+  m="$(env_get "$ETC_BASE/$1/app.env" AUTH_MODE)"
+  printf '%s' "${m:-ldap}"
 }
 
 conf_value() {  # conf_value 檔案 鍵：讀另一個 install.conf 的一個值（在子程序讀取，不影響目前專案的變數）
@@ -258,10 +329,19 @@ FLASK_EXTRA_ENV=()
 FLASK_TIMEOUT=""
 flask_p() {  # 以 rallydrs_<p> 執行 flask，環境變數與 systemd 服務相同（FLASK_TIMEOUT=秒數 可限制執行時間）
   read_envfile "$P_ENV"
-  ${FLASK_TIMEOUT:+timeout "$FLASK_TIMEOUT"} runuser -u "$P_USER" -- env -i -C "$P_CODE" \
+  # 專案：與網頁、維護服務相同，加上入口內部 API 的用戶端群組（doctor、portal-sync、rescue-link 要連 socket）
+  local ug=(-u "$P_USER")
+  if ! is_portal_p && getent group "$PORTAL_CLIENT_GROUP" >/dev/null 2>&1; then ug=(-u "$P_USER" -g "$P_USER" -G "$PORTAL_CLIENT_GROUP"); fi
+  ${FLASK_TIMEOUT:+timeout "$FLASK_TIMEOUT"} runuser "${ug[@]}" -- env -i -C "$P_CODE" \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="$P_LIB" LANG=C.UTF-8 \
-    "${ENVV[@]}" DR_PROJECT="$P" "${FLASK_EXTRA_ENV[@]}" "$P_VENV/bin/flask" --app wsgi "$@"
+    "${ENVV[@]}" DR_PROJECT="$P" SUDO_USER="${SUDO_USER:-root}" "${FLASK_EXTRA_ENV[@]}" "$P_VENV/bin/flask" --app wsgi "$@"
 }
+
+flask_in() {  # flask_in <執行個體> flask 參數…：在子程序切換到另一個執行個體（專案或 portal）執行 flask_p
+  local who="$1"; shift
+  ( ALLOW_PORTAL=1; set_project "$who"; flask_p "$@" )
+}
+flask_portal() { flask_in "$PORTAL_CODE" "$@"; }
 
 pg_admin() {  # PostgreSQL 超級使用者（本機 postgres 帳號，peer 驗證）
   runuser -u postgres -- env -C / psql -X -q -v ON_ERROR_STOP=1 "$@"
@@ -386,7 +466,31 @@ update_host_src() {
 render_unit() {  # 服務範本換成實際路徑（正式環境路徑不變；測試時加上 RALLYDRS_ROOT）
   if [[ -z "$ROOT" ]]; then cat "$1"; return; fi
   sed -e "s#/opt/rallydrs/#$ROOT/opt/rallydrs/#g" -e "s#/etc/rallydrs/#$ROOT/etc/rallydrs/#g" \
-      -e "s#/var/lib/rallydrs/#$ROOT/var/lib/rallydrs/#g" -e "s#/usr/local/sbin/rallydrs#$SBIN#g" "$1"
+      -e "s#/var/lib/rallydrs/#$ROOT/var/lib/rallydrs/#g" -e "s#/usr/local/sbin/rallydrs#$SBIN#g" \
+      -e "s#/run/rallydrs-portal#$PORTAL_SOCK_DIR#g" "$1"
+}
+
+ensure_client_group() {  # 入口內部 API 的用戶端群組：專案服務的 drop-in（SupplementaryGroups）用到，必須在啟動服務之前存在
+  getent group "$PORTAL_CLIENT_GROUP" >/dev/null && return 0
+  groupadd --system "$PORTAL_CLIENT_GROUP"
+  info "已建立群組 $PORTAL_CLIENT_GROUP（入口內部 API 的用戶端；沒有成員，專案服務在 unit 中取得）"
+}
+
+install_tmpfiles() {  # /run/rallydrs-portal（入口內部 API 的 socket 資料夾）：入口的系統帳號存在時才寫入並建立
+  local src
+  src="$(src_dir)/deploy/rallydrs-portal.tmpfiles"
+  [[ -f "$src" ]] || return 0
+  if ! id rallydrs_portal >/dev/null 2>&1; then
+    rm -f "$TMPFILES"   # 帳號不存在時 systemd-tmpfiles 會出錯；入口安裝時再寫
+    return 0
+  fi
+  install -d "$(dirname "$TMPFILES")"
+  render_unit "$src" > "$TMPFILES.tmp"
+  chmod 644 "$TMPFILES.tmp"
+  mv -f "$TMPFILES.tmp" "$TMPFILES"
+  if [[ -z "$ROOT" ]]; then systemd-tmpfiles --create "$TMPFILES" || warn "systemd-tmpfiles --create 失敗：sudo systemd-tmpfiles --create $TMPFILES"
+  else install -d -m 750 "$PORTAL_SOCK_DIR"; fi
+  info "socket 資料夾 /run/rallydrs-portal（0750 rallydrs_portal:$PORTAL_CLIENT_GROUP，$TMPFILES）"
 }
 
 install_host_units() {
@@ -560,11 +664,13 @@ cmd_host_tls() {
       --cert) cert="$2"; mode=custom; shift 2 ;;
       --key) key="$2"; shift 2 ;;
       --self-signed) mode=self-signed; shift ;;
+      --from-request) mode=request; shift ;;
       --force) force=1; shift ;;
       *) die "不認得的選項 $1（host-tls --cert <檔案> --key <檔案> 或 host-tls --self-signed）" ;;
     esac
   done
   [[ -n "$mode" ]] || die "用法：rallydrs host-tls --cert <憑證> --key <私鑰> 或 rallydrs host-tls --self-signed"
+  if [[ "$mode" == request ]]; then tls_from_request; return; fi
   lock_host
   load_host_conf
   [[ -f "$HOST_CONF" ]] || die "主機尚未設定：先執行 sudo rallydrs host-setup"
@@ -578,7 +684,12 @@ cmd_host_tls() {
     b="$(openssl pkey -in "$key" -pubout 2>/dev/null | openssl sha256 2>/dev/null || true)"
     [[ -n "$a" && "$a" == "$b" ]] || die "憑證格式錯誤，或私鑰與憑證不配對。"
     openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1 || die "憑證已過期。"
-    cert_covers "$cert" "$DOMAIN" || warn "憑證不包含 $DOMAIN（入口頁會出現憑證警告）"
+    if ! cert_covers "$cert" "$DOMAIN"; then
+      if portal_installed && [[ $force != 1 ]]; then
+        die "憑證不包含 $DOMAIN：平台入口（登入與進入專案）會無法安全連線。請使用涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證（或加 --force 仍要套用）。"
+      fi
+      warn "憑證不包含 $DOMAIN（入口頁會出現憑證警告）"
+    fi
     while read -r p; do [[ -n "$p" ]] && ! cert_covers "$cert" "$p.$DOMAIN" && bad+=("$p.$DOMAIN"); done < <(projects)
     if ((${#bad[@]})) && [[ $force != 1 ]]; then
       die "憑證不包含 ${bad[*]}：這些專案會無法安全連線。請使用涵蓋 *.$DOMAIN 的憑證（或加 --force 仍要套用）。"
@@ -604,6 +715,70 @@ cmd_host_tls() {
     nginx_apply || true
     die "nginx 不接受這份憑證（nginx -t 失敗），已還原成原本的憑證。"
   fi
+}
+
+# 平台入口後台「HTTPS 憑證」的要求（rallydrs-tls.path → rallydrs-tls.service，以 root 執行）：
+# 要求檔在入口服務帳號可以修改的資料夾，一律以入口帳號讀取與刪除（root 不跟隨符號連結），複製到 root 的暫存資料夾後
+# 以與 host-tls --cert/--key 相同的檢查套用（nginx -t 失敗還原）；結果寫在 upgrade/tls_status.json（root 寫入，入口只讀）
+tls_from_request() {
+  local inst="$LIB_BASE/$PORTAL_CODE/instance" d st tmp action by rc msg f
+  d="$inst/tls_request"
+  st="$LIB_BASE/$PORTAL_CODE/upgrade"
+  lock_host
+  load_host_conf
+  portal_installed || { warn "沒有平台入口，不處理憑證要求"; return 0; }
+  [[ -d "$inst" && ! -L "$inst" && ! -L "$d" ]] || { warn "$d 不存在或是符號連結，不處理"; return 0; }
+  as_portal() { runuser -u "rallydrs_$PORTAL_CODE" -- env -C / "$@"; }
+  as_portal test -f "$d/request.json" -a ! -L "$d/request.json" || return 0
+  tmp="$(mktemp -d)"
+  chmod 700 "$tmp"
+  tls_status() {  # tls_status ok(true/false) 訊息
+    install -d -o root -g "rallydrs_$PORTAL_CODE" -m 750 "$st"
+    OK="$1" MSG="$2" AT="$(date '+%Y-%m-%d %H:%M:%S')" python3 -c \
+      'import json, os; print(json.dumps({"ok": os.environ["OK"] == "true", "at": os.environ["AT"], "message": os.environ["MSG"][:500]}, ensure_ascii=False))' \
+      > "$st/tls_status.json.tmp"
+    chgrp "rallydrs_$PORTAL_CODE" "$st/tls_status.json.tmp"
+    chmod 640 "$st/tls_status.json.tmp"
+    mv -f "$st/tls_status.json.tmp" "$st/tls_status.json"
+  }
+  as_portal head -c 4096 "$d/request.json" > "$tmp/request.json" 2>/dev/null || true
+  read -r action by < <(python3 -c 'import json, re, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    d = {}
+a = d.get("action") if isinstance(d, dict) else None
+b = str(d.get("by") or "?") if isinstance(d, dict) else "?"
+print(a if a in ("custom", "self-signed") else "invalid", re.sub(r"[^A-Za-z0-9._@-]", "_", b)[:64] or "?")' "$tmp/request.json" 2>/dev/null || echo "invalid ?")
+  rc=0
+  if [[ "$action" == custom ]]; then
+    for f in cert.pem key.pem; do
+      if ! as_portal test -f "$d/$f" -a ! -L "$d/$f"; then rc=1; msg="要求缺少 $f 或是符號連結"; break; fi
+      as_portal head -c 600000 "$d/$f" > "$tmp/$f" 2>/dev/null || { rc=1; msg="無法讀取 $f"; break; }
+    done
+  elif [[ "$action" != self-signed ]]; then
+    rc=1; msg="要求檔格式不正確"
+  fi
+  as_portal rm -f "$d/request.json" "$d/cert.pem" "$d/key.pem" "$d/request.json.tmp" 2>/dev/null || true
+  if [[ $rc == 0 ]]; then
+    if [[ "$action" == custom ]]; then
+      ( cmd_host_tls --cert "$tmp/cert.pem" --key "$tmp/key.pem" ) > "$tmp/log" 2>&1 || rc=$?
+    else
+      ( cmd_host_tls --self-signed ) > "$tmp/log" 2>&1 || rc=$?
+    fi
+    sed 's/\x1b\[[0-9;]*m//g' "$tmp/log" | sed 's/^/    /'
+    if [[ $rc == 0 ]]; then
+      msg="已套用$([[ "$action" == self-signed ]] && echo 自簽憑證)：$(openssl x509 -in "$TLS_CERT" -noout -subject -enddate 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')"
+    else
+      msg="$(sed 's/\x1b\[[0-9;]*m//g' "$tmp/log" | grep -F '[錯誤]' | tail -n1 | sed 's/^\[錯誤\] *//')"
+      msg="${msg:-套用失敗（sudo journalctl -u rallydrs-tls.service）}；已維持原本的憑證"
+    fi
+  fi
+  rm -rf -- "${tmp:?}"
+  tls_status "$([[ $rc == 0 ]] && echo true || echo false)" "$msg"
+  flask_portal audit-host --action tls_apply --detail "$([[ $rc == 0 ]] || echo "失敗：")$msg（要求者 $by）" >/dev/null 2>&1 || true
+  if [[ $rc == 0 ]]; then info "$msg"; else warn "$msg"; fi
+  return 0
 }
 
 # ---------------------------------------------------------------- nginx
@@ -655,76 +830,113 @@ h1{font-size:20px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}code{font-siz
 <body>
 <main>
 <h1>Rally_DailyReportSys</h1>
+EOF
+  # 平台入口已安裝：這一頁是入口停止或無法回應時的替代頁（不列出任何專案）；沒有入口時是原本的說明頁
+  if portal_installed; then
+    echo '<p>入口暫時無法使用，請稍後再試；緊急時請洽主機管理員。</p>' >> "$PORTAL_DIR/index.html.tmp"
+  else
+    cat >> "$PORTAL_DIR/index.html.tmp" <<'EOF'
 <p>日報系統。每個專案有自己的網址，請使用專案提供的網址登入：</p>
 <p><code>https://&lt;專案代號&gt;.drs.rallytech.com.tw/</code></p>
 <p>不知道網址請洽專案的系統管理員。</p>
-</main>
-</body>
-</html>
 EOF
+  fi
+  printf '</main>\n</body>\n</html>\n' >> "$PORTAL_DIR/index.html.tmp"
   chmod 644 "$PORTAL_DIR/index.html.tmp"
   mv -f "$PORTAL_DIR/index.html.tmp" "$PORTAL_DIR/index.html"
 }
 
-write_host_nginx() {
-  step "nginx 入口頁與預設站台"
+render_host_nginx() {  # 主機層 nginx 設定（stdout）；平台入口執行中時 $DOMAIN 由入口的設定（01-rallydrs-portal.conf）回應
+  echo "# 由 rallydrs host-setup 產生（主機層），重跑會覆蓋。"
+  echo "# 依主機名稱分流（不依路徑）：$DOMAIN = 平台入口（入口停止或沒有安裝時是靜態頁），<專案>.$DOMAIN = 各專案"
+  echo "# （rallydrs-<專案>.conf），其他主機名稱或直接用 IP 連線一律拒絕。"
+  echo
+  echo "# HTTP：不認得的主機名稱直接斷線；本系統的主機名稱轉到 HTTPS"
+  echo "server {"
+  listen_lines "80 default_server"
+  echo "    server_name _;"
+  echo "    server_tokens off;"
+  echo "    return 444;"
+  echo "}"
+  echo
+  echo "server {"
+  listen_lines 80
+  echo "    server_name $DOMAIN *.$DOMAIN;"
+  echo "    server_tokens off;"
+  echo "    return 301 https://\$host\$request_uri;"
+  echo "}"
+  echo
+  echo "# HTTPS：TLS 交握時的主機名稱（SNI）不是本系統的一律拒絕，不送出憑證"
+  echo "server {"
+  listen_lines "443 ssl default_server"
+  echo "    server_name _;"
+  echo "    ssl_reject_handshake on;"
+  echo "    server_tokens off;"
+  echo "    return 444;"
+  echo "}"
+  if portal_running; then
+    echo
+    echo "# $DOMAIN（HTTPS）由平台入口回應：$PORTAL_NGINX"
+    return 0
+  fi
+  echo
+  echo "# 入口頁：靜態、中性內容（不含專案名稱與任何資料）"
+  echo "server {"
+  listen_lines "443 ssl"
+  echo "    server_name $DOMAIN;"
+  echo "    include $TLS_SNIPPET;"
+  security_headers
+  echo "    add_header Content-Security-Policy \"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\" always;"
+  echo "    root $PORTAL_DIR;"
+  echo "    location = / { try_files /index.html =404; }"
+  echo "    location / { return 404; }"
+  echo "}"
+}
+
+# 主機層設定與入口的設定一起換：寫入 → nginx -t → 失敗時兩個都還原（host-setup、入口 install / start / stop / remove 共用）
+# swap_nginx <1 = 重寫主機層設定 | 0> [入口設定：keep | link | unlink]
+swap_nginx() {
+  local host="$1" portal="${2:-keep}" had_h="" had_l="" plink
   install -d "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"
-  write_portal
-  {
-    echo "# 由 rallydrs host-setup 產生（主機層），重跑會覆蓋。"
-    echo "# 依主機名稱分流（不依路徑）：$DOMAIN = 入口頁，<專案>.$DOMAIN = 各專案（rallydrs-<專案>.conf），"
-    echo "# 其他主機名稱或直接用 IP 連線一律拒絕。"
-    echo
-    echo "# HTTP：不認得的主機名稱直接斷線；本系統的主機名稱轉到 HTTPS"
-    echo "server {"
-    listen_lines "80 default_server"
-    echo "    server_name _;"
-    echo "    server_tokens off;"
-    echo "    return 444;"
-    echo "}"
-    echo
-    echo "server {"
-    listen_lines 80
-    echo "    server_name $DOMAIN *.$DOMAIN;"
-    echo "    server_tokens off;"
-    echo "    return 301 https://\$host\$request_uri;"
-    echo "}"
-    echo
-    echo "# HTTPS：TLS 交握時的主機名稱（SNI）不是本系統的一律拒絕，不送出憑證"
-    echo "server {"
-    listen_lines "443 ssl default_server"
-    echo "    server_name _;"
-    echo "    ssl_reject_handshake on;"
-    echo "    server_tokens off;"
-    echo "    return 444;"
-    echo "}"
-    echo
-    echo "# 入口頁：靜態、中性內容（不含專案名稱與任何資料）"
-    echo "server {"
-    listen_lines "443 ssl"
-    echo "    server_name $DOMAIN;"
-    echo "    include $TLS_SNIPPET;"
-    security_headers
-    echo "    add_header Content-Security-Policy \"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\" always;"
-    echo "    root $PORTAL_DIR;"
-    echo "    location = / { try_files /index.html =404; }"
-    echo "    location / { return 404; }"
-    echo "}"
-  } > "$HOST_NGINX.tmp"
-  local had=""
-  [[ -f "$HOST_NGINX" ]] && cp -p "$HOST_NGINX" "$HOST_NGINX.previous" && had=1
-  mv -f "$HOST_NGINX.tmp" "$HOST_NGINX"
-  ln -sfn "$HOST_NGINX" "$NGINX_DIR/sites-enabled/$(basename "$HOST_NGINX")"
+  plink="$NGINX_DIR/sites-enabled/$(basename "$PORTAL_NGINX")"
+  if [[ "$host" == 1 ]]; then
+    write_portal
+    (umask 077; render_host_nginx > "$HOST_NGINX.tmp")
+    chmod 600 "$HOST_NGINX.tmp"
+    [[ -f "$HOST_NGINX" ]] && cp -p "$HOST_NGINX" "$HOST_NGINX.previous" && had_h=1
+    mv -f "$HOST_NGINX.tmp" "$HOST_NGINX"
+    ln -sfn "$HOST_NGINX" "$NGINX_DIR/sites-enabled/$(basename "$HOST_NGINX")"
+  fi
+  [[ -L "$plink" ]] && had_l=1
+  case "$portal" in
+    link) [[ -f "$PORTAL_NGINX" ]] && ln -sfn "$PORTAL_NGINX" "$plink" ;;
+    unlink) rm -f "$plink" ;;
+  esac
   # 系統預設站台也是 default_server，會衝突
   if [[ -L "$NGINX_DIR/sites-enabled/default" ]]; then rm -f "$NGINX_DIR/sites-enabled/default"; info "停用 nginx 預設站台"; fi
   if nginx_apply; then
     rm -f "$HOST_NGINX.previous"
-    info "$HOST_NGINX"
-  else
-    if [[ -n "$had" ]]; then mv -f "$HOST_NGINX.previous" "$HOST_NGINX"; else rm -f "$HOST_NGINX" "$NGINX_DIR/sites-enabled/$(basename "$HOST_NGINX")"; fi
-    nginx_apply || true
-    die "nginx 設定錯誤（見上方訊息），已還原。"
+    return 0
   fi
+  if [[ "$host" == 1 ]]; then
+    if [[ -n "$had_h" ]]; then mv -f "$HOST_NGINX.previous" "$HOST_NGINX"; else rm -f "$HOST_NGINX" "$NGINX_DIR/sites-enabled/$(basename "$HOST_NGINX")"; fi
+  fi
+  if [[ -n "$had_l" ]]; then ln -sfn "$PORTAL_NGINX" "$plink"; else rm -f "$plink"; fi
+  nginx_apply || true
+  return 1
+}
+
+write_host_nginx() {
+  step "nginx 入口頁與預設站台"
+  local mode=keep
+  if portal_installed; then
+    if portal_running && [[ -f "$PORTAL_NGINX" ]]; then mode="link"; else mode="unlink"; fi
+  fi
+  if portal_running && [[ ! -f "$PORTAL_NGINX" ]]; then
+    warn "平台入口的 nginx 設定 $PORTAL_NGINX 不存在：$DOMAIN 暫時沒有回應，請執行 sudo rallydrs portal install"
+  fi
+  swap_nginx 1 "$mode" || die "nginx 設定錯誤（見上方訊息），已還原。"
+  info "$HOST_NGINX"
 }
 
 proxy_lines() {
@@ -748,9 +960,12 @@ EOF
 
 render_project_nginx() {
   local zone="rallydrs_${P}_login" h legacy=()
-  echo "# 由 rallydrs --project $P install / upgrade 產生（只屬於專案 $P），重跑會覆蓋。"
+  if is_portal_p; then echo "# 由 rallydrs portal install / upgrade 產生（平台入口 https://$P_HOSTNAME/），重跑會覆蓋。"
+  else echo "# 由 rallydrs --project $P install / upgrade 產生（只屬於專案 $P），重跑會覆蓋。"; fi
   # 登入頁限速（每個來源每分鐘 10 次，可突發 20 次）：擋大量猜密碼，也避免把請求灌到 AD。每個專案自己的計數區。
   echo "limit_req_zone \$binary_remote_addr zone=$zone:10m rate=10r/m;"
+  if is_portal_p; then echo "limit_req_zone \$binary_remote_addr zone=rallydrs_portal_go:10m rate=60r/m;"
+  else echo "limit_req_zone \$binary_remote_addr zone=rallydrs_${P}_entry:10m rate=60r/m;"; fi
   echo
   echo "server {"
   listen_lines "443 ssl"
@@ -758,6 +973,9 @@ render_project_nginx() {
   echo "    include $TLS_SNIPPET;"
   security_headers
   echo "    client_max_body_size ${UPLOAD_CEILING_MB}m;   # 實際上限在系統設定頁設定"
+  if is_portal_p; then
+    echo "    error_page 502 503 504 = @down;"
+  fi
   echo
   echo "    # 靜態檔：程式目錄（root 擁有、所有人可讀），不是資料"
   echo "    location /static/ {"
@@ -770,6 +988,30 @@ render_project_nginx() {
   echo "        limit_req_status 429;"
   proxy_lines
   echo "    }"
+  echo
+  if is_portal_p; then
+    # 進入專案（/go/<專案> 發出進入票）：每個來源每分鐘 60 次，可突發 30 次
+    echo "    location ^~ /go/ {"
+    echo "        limit_req zone=rallydrs_portal_go burst=30 nodelay;"
+    echo "        limit_req_status 429;"
+    proxy_lines
+    echo "    }"
+    echo
+    echo "    # 入口網頁服務停止或沒有回應時：靜態替代頁（不含專案名稱）"
+    echo "    location @down {"
+    echo "        root $PORTAL_DIR;"
+    echo "        try_files /index.html =503;"
+    echo "    }"
+  else
+    # 從入口進入（進入票）與主機救援連結：另一個限速區，與入口的 /go/ 相同（每個來源每分鐘 60 次，可突發 30 次）。
+    # 進入票有簽章且只能用一次、救援連結是 256 位元亂數，沒有猜測的問題；權限變更或換專案時會自動重新進入，
+    # 同一個 NAT 後面的多位使用者在切換當天一起重新進入，不能與登入頁共用每分鐘 10 次的限制
+    echo "    location ~ ^/portal/(start|enter|rescue)(/|\$) {"
+    echo "        limit_req zone=rallydrs_${P}_entry burst=30 nodelay;"
+    echo "        limit_req_status 429;"
+    proxy_lines
+    echo "    }"
+  fi
   echo
   echo "    # 部署檢查只允許本機"
   echo "    location = /healthz {"
@@ -810,13 +1052,22 @@ write_project_nginx() {
   local had=""
   [[ -f "$P_NGINX" ]] && cp -p "$P_NGINX" "$P_NGINX.previous" && had=1
   mv -f "$P_NGINX.tmp" "$P_NGINX"
-  ln -sfn "$P_NGINX" "$NGINX_DIR/sites-enabled/rallydrs-$P.conf"
+  if is_portal_p; then
+    # 入口：主機層設定（$DOMAIN 的靜態頁拿掉或放回）在同一次 nginx -t 一起換，失敗時兩個都還原
+    local link=link
+    [[ "${PORTAL_STOPPED:-}" == 1 ]] && link="unlink"
+    if swap_nginx 1 "$link"; then rm -f "$P_NGINX.previous"; info "$P_NGINX"; return 0; fi
+    if [[ -n "$had" ]]; then mv -f "$P_NGINX.previous" "$P_NGINX"; else rm -f "$P_NGINX" "$P_NGINX_LINK"; fi
+    nginx_apply || true
+    die "nginx 不接受平台入口的設定（見上方訊息），已還原成原本的設定。"
+  fi
+  ln -sfn "$P_NGINX" "$P_NGINX_LINK"
   if nginx_apply; then
     rm -f "$P_NGINX.previous"
     info "$P_NGINX"
   else
     # 只還原這個專案自己的檔案
-    if [[ -n "$had" ]]; then mv -f "$P_NGINX.previous" "$P_NGINX"; else rm -f "$P_NGINX" "$NGINX_DIR/sites-enabled/rallydrs-$P.conf"; fi
+    if [[ -n "$had" ]]; then mv -f "$P_NGINX.previous" "$P_NGINX"; else rm -f "$P_NGINX" "$P_NGINX_LINK"; fi
     nginx_apply || true
     die "nginx 不接受專案 $P 的設定（見上方訊息），已還原成原本的設定。"
   fi
@@ -844,7 +1095,7 @@ cmd_host_setup() {
   [[ -n "$o_branch" ]] && HOST_BRANCH="$o_branch"
   if [[ -n "$o_domain" ]]; then
     [[ "$o_domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "--domain 格式不正確"
-    [[ -z "$(projects)" || "$o_domain" == "$DOMAIN" ]] || die "已有專案時不能變更網域（每個專案的網址、Cookie 與憑證都依網域設定）。"
+    [[ -z "$(instances)" || "$o_domain" == "$DOMAIN" ]] || die "已有專案或平台入口時不能變更網域（每個專案的網址、Cookie、進入票與憑證都依網域設定）。"
     DOMAIN="$o_domain"
   fi
   # 舊版單一系統的 nginx 站台是 default_server，與入口頁衝突：必須先轉換
@@ -855,14 +1106,24 @@ cmd_host_setup() {
   if [[ "${PKGS_DONE:-}" != 1 ]]; then preflight; install_packages; fi
   setup_ntp
   update_host_src
+  local drift_before
+  drift_before="$(host_drift "$(src_dir)")"
+  # 專案服務的 drop-in 以 SupplementaryGroups=rallydrs_portalc 執行：群組必須先存在，否則 systemd 拒絕啟動
+  ensure_client_group
   install_host_units
+  install_tmpfiles
   install -d -m 755 "$ETC_BASE" "$OPT_BASE" "$LIB_BASE" "$BAK_BASE"
   setup_postgresql
   ensure_tls
   save_host_conf
   write_host_nginx
-  echo "${G}${B}主機設定完成${N}（$(( SECONDS - t0 )) 秒）：入口頁 https://$DOMAIN/"
-  [[ "${RALLYDRS_FROM_MIGRATE:-}" == 1 ]] || info "安裝專案：sudo rallydrs --project <代號> install --name <顯示名稱>"
+  echo "${G}${B}主機設定完成${N}（$(( SECONDS - t0 )) 秒）：$(portal_installed && echo 平台入口 || echo 入口頁) https://$DOMAIN/"
+  if [[ "$drift_before" == *.service* && -n "$(projects)" ]]; then
+    info "服務範本已更新：已在執行的專案重新啟動後才會套用（例如 sudo rallydrs --project <代號> restart）"
+  fi
+  [[ "${RALLYDRS_FROM_MIGRATE:-}" == 1 ]] && return 0
+  if portal_installed; then info "安裝專案：sudo rallydrs --project <代號> install --name <顯示名稱>"
+  else info "下一步：sudo rallydrs portal install [--platform-group \"<平台管理員 AD 群組 DN>\"]，再安裝專案 sudo rallydrs --project <代號> install --name <顯示名稱>"; fi
 }
 
 # ---------------------------------------------------------------- 專案：帳號、程式、套件、資料夾、設定
@@ -989,7 +1250,7 @@ write_app_env() {
 # 由 rallydrs 產生的專案 $P 基礎設施設定（systemd EnvironmentFile），平常不需要修改。
 # AD、上傳上限、備份、健康檢查、範本、Microsoft 365、Teams、AI 金鑰都在網頁「系統設定」設定（存在這個專案自己的資料庫）。
 SECRET_KEY=$(openssl rand -hex 32)
-AUTH_MODE=ldap
+AUTH_MODE=$(new_auth_mode)
 EOF
     )
     [[ -n "${LEGACY_SECRET_LINE:-}" ]] && info "已產生" || info "已產生（含這個專案專用的隨機 SECRET_KEY）"
@@ -1005,6 +1266,19 @@ EOF
   set_env "$P_ENV" DR_PROJECT_NAME "$name"
   set_env "$P_ENV" DR_PROFILE "$PROFILE"
   set_env "$P_ENV" DR_PROFILE_DIR "$PROFILE_DIR"
+  if is_portal_p; then
+    set_env "$P_ENV" DR_KIND portal
+    set_env "$P_ENV" DR_PORTAL_DOMAIN "$DOMAIN"
+    set_env "$P_ENV" DR_PORTAL_KEYS_DIR "$PORTAL_KEYS"
+    set_env "$P_ENV" DR_PORTAL_REGISTRY_DIR "$PORTAL_REG"
+    set_env "$P_ENV" DR_PORTAL_SOCKET "$PORTAL_SOCK"
+    set_env "$P_ENV" AUTH_MODE ldap
+  else
+    # 入口的網址、公鑰與 socket 一律寫入（AUTH_MODE=ldap 時不使用）；改用入口登入：portal-enable
+    set_env "$P_ENV" DR_PORTAL_URL "https://$DOMAIN"
+    set_env "$P_ENV" DR_PORTAL_PUBKEY_FILE "$P_PUB"
+    set_env "$P_ENV" DR_PORTAL_SOCKET "$PORTAL_SOCK"
+  fi
   set_env "$P_ENV" DR_INSTANCE_DIR "$P_INST"
   set_env "$P_ENV" DR_DIR "$P_CODE"
   set_env "$P_ENV" DR_BACKUP_DIR "$P_BAK"
@@ -1018,6 +1292,10 @@ EOF
   set_env "$P_ENV" DR_WEB_WORKERS "${WORKERS:-$(auto_workers)}"
   chown root:"$P_USER" "$P_ENV"
   chmod 640 "$P_ENV"
+}
+
+new_auth_mode() {  # 新的 app.env：平台入口已安裝的專案直接用入口登入（轉換舊版時一律 ldap）
+  if ! is_portal_p && [[ "${FORCE_LDAP:-0}" != 1 ]] && portal_installed; then echo portal; else echo ldap; fi
 }
 
 validate_project_conf() {
@@ -1099,6 +1377,7 @@ profile_check_uninstalled() {  # 尚未安裝的專案：用這台主機已安�
   [[ -d "$src" && -f "$src/profile.toml" ]] || die "$src 不是文件格式設定檔目錄（找不到 profile.toml）"
   for f in "$ETC_BASE"/*/install.conf; do
     [[ -f "$f" ]] || continue
+    is_reserved "$(basename "$(dirname "$f")")" && continue   # 平台入口沒有文件格式設定檔
     d="$OPT_BASE/$(basename "$(dirname "$f")")"
     if [[ -x "$d/.venv/bin/python" && -f "$d/app/profile/__main__.py" ]]; then code="$d"; break; fi
   done
@@ -1464,32 +1743,58 @@ db_migrate() {
 
 write_dropins() {
   local k u d mem cpu
-  for k in "${KINDS[@]}"; do
+  # 網頁與維護服務以 SupplementaryGroups=rallydrs_portalc 連入口內部 API。寫在 drop-in 而不是服務範本：
+  # 舊版 rallydrs 的 host-setup 會先裝上新範本，群組不存在時 systemd 拒絕啟動服務（v5.1.0 → v5.2.0 第 1 步）
+  [[ -n "$ROOT" ]] || ensure_client_group
+  for k in "${P_KINDS[@]}"; do
     u="rallydrs-$k@$P.service"
     d="$SYSTEMD_DIR/$u.d"
     mem="MEM_${k^^}"; cpu="CPU_${k^^}"
     install -d "$d"
     printf '# 由 rallydrs --project %s install 產生（install.conf 的 %s / %s），重跑會覆蓋。\n[Service]\nMemoryMax=%s\nCPUQuota=%s\n' \
       "$P" "$mem" "$cpu" "${!mem}" "${!cpu}" > "$d/50-rallydrs-limits.conf"
+    if [[ "$k" == web || "$k" == maint ]]; then
+      printf '# 由 rallydrs 產生：平台入口內部 API 的用戶端群組（/etc/group 中沒有成員），重跑會覆蓋。\n[Service]\nSupplementaryGroups=%s\n' \
+        "$PORTAL_CLIENT_GROUP" > "$d/40-rallydrs-portal-client.conf"
+    fi
   done
 }
 
 units_active() { local u; for u in "${P_UNITS[@]}"; do systemctl is-active -q "$u" 2>/dev/null && return 0; done; return 1; }
 
 stop_project_units() {
-  if units_active; then step "停止專案 $P 的服務"; systemctl stop "$P_TARGET" "${P_UNITS[@]}"; fi
+  if units_active || { is_portal_p && systemctl is-active -q "$PORTAL_API_UNIT" 2>/dev/null; }; then
+    step "停止$(is_portal_p && echo 平台入口 || echo "專案 $P ")的服務"
+    systemctl stop "$P_TARGET" "${P_UNITS[@]}"
+    is_portal_p && systemctl stop "$PORTAL_API_UNIT"
+  fi
   return 0
 }
 
+mask_portal_extras() {  # 入口沒有 OCR 與 AI 服務（rallydrs@portal.target 的 Wants 會略過被遮蔽的服務）
+  local u
+  for u in "rallydrs-ocr@$PORTAL_CODE.service" "rallydrs-ai@$PORTAL_CODE.service"; do
+    [[ "$(systemctl is-enabled "$u" 2>/dev/null)" == masked ]] || systemctl mask -q "$u" 2>/dev/null || systemctl mask "$u"
+  done
+}
+
 start_project_units() {
-  step "啟動專案 $P 的服務"
+  step "啟動$(is_portal_p && echo 平台入口 || echo "專案 $P ")的服務"
   write_dropins
+  is_portal_p && mask_portal_extras
   systemctl daemon-reload
   systemctl enable -q "$P_TARGET" "rallydrs-upgrade@$P.path"
-  systemctl restart "$P_TARGET"
+  if is_portal_p; then
+    systemctl enable -q "$PORTAL_API_UNIT" "$PORTAL_TLS_PATH"
+    systemctl restart "$P_TARGET" "$PORTAL_API_UNIT"
+    systemctl restart "$PORTAL_TLS_PATH" 2>/dev/null || true
+  else
+    systemctl restart "$P_TARGET"
+  fi
   # 網頁按鈕觸發的升級正在執行時不要重啟它自己的觸發器
   [[ "${DR_WEB_UPGRADE:-}" == 1 ]] || systemctl restart "rallydrs-upgrade@$P.path"
-  info "網頁 $(env_get "$P_ENV" DR_WEB_WORKERS) 個 worker、OCR、AI、維護背景服務（記憶體上限 $MEM_WEB / $MEM_OCR / $MEM_AI / $MEM_MAINT）"
+  if is_portal_p; then info "網頁 $(env_get "$P_ENV" DR_WEB_WORKERS) 個 worker、維護背景服務、內部 API（$PORTAL_SOCK）"
+  else info "網頁 $(env_get "$P_ENV" DR_WEB_WORKERS) 個 worker、OCR、AI、維護背景服務（記憶體上限 $MEM_WEB / $MEM_OCR / $MEM_AI / $MEM_MAINT）"; fi
 }
 
 healthz_get() {  # healthz_get 連接埠 app.env [逾時秒數]：直接連到專案的網頁服務（不經 nginx）
@@ -1500,8 +1805,8 @@ healthz_get() {  # healthz_get 連接埠 app.env [逾時秒數]：直接連到�
     | curl --noproxy "*" -fsS -m "${3:-5}" --config - "http://127.0.0.1:$1/healthz" 2>/dev/null || true
 }
 
-healthz_ok() {  # healthz_ok <JSON>：status 為 ok，且有回報專案時必須是這個專案（避免連到別的專案）
-  P_CHECK="$P" python3 -c '
+healthz_ok() {  # healthz_ok <JSON> [專案]：status 為 ok，且有回報專案時必須是這個專案（避免連到別的專案）
+  P_CHECK="${2:-$P}" python3 -c '
 import json, os, sys
 try:
     d = json.loads(sys.stdin.read())
@@ -1526,14 +1831,16 @@ wait_healthy() {
 # ---------------------------------------------------------------- 專案：初始管理員、AD 選項、範本
 
 init_admin() {
-  step "本機緊急帳號"
+  local what
+  what="$(is_portal_p && echo 平台緊急帳號 || echo 本機緊急帳號)"
+  step "$what"
   local pw out
   pw="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
   FLASK_EXTRA_ENV=(DR_ADMIN_PASSWORD="$pw")
-  out="$(flask_p create-admin --if-missing --username "$ADMIN_USER" 2>&1)" || { FLASK_EXTRA_ENV=(); die "建立本機緊急帳號失敗：$out"; }
+  out="$(flask_p create-admin --if-missing --username "$ADMIN_USER" 2>&1)" || { FLASK_EXTRA_ENV=(); die "建立${what}失敗：$out"; }
   FLASK_EXTRA_ENV=()
   if [[ "$out" == *略過* ]]; then
-    info "已有本機緊急帳號，不變更密碼"
+    info "已有${what}，不變更密碼"
     ADMIN_PW=""
   else
     (umask 077; printf '%s\n' "帳號：$ADMIN_USER" "密碼：$pw" > "$P_ETC/.admin-initial-password")
@@ -1547,8 +1854,13 @@ tty_ok() { [[ "${OPT_NO_PROMPT:-0}" != 1 ]] && { : < /dev/tty; } 2>/dev/null; }
 
 prompt_admin() {
   [[ -n "${ADMIN_PW:-}" ]] && tty_ok || return 0
-  step "設定專案 $P 的本機管理員帳號"
-  info "AD 尚未設定前，只能用本機帳號登入網頁；之後 AD 故障時也用它救援。"
+  if is_portal_p; then
+    step "設定平台緊急帳號"
+    info "AD 尚未設定前，只能用平台緊急帳號登入入口；之後 AD 故障時也用它救援（可進入每個專案的後台）。"
+  else
+    step "設定專案 $P 的本機管理員帳號"
+    info "AD 尚未設定前，只能用本機帳號登入網頁；之後 AD 故障時也用它救援。"
+  fi
   info "目前已建立 ${B}$ADMIN_USER${N}（隨機密碼）。可以改成你自己的帳號與密碼。"
   local name pw pw2 out tries=0
   while :; do
@@ -1590,7 +1902,7 @@ apply_options() {  # install 帶入的 AD 選項寫進這個專案的資料庫�
   done
   (( n )) && info "AD 設定已寫入系統設定（$n 項）"
   if [[ "$(flask_p config-get ldap_url 2>/dev/null | tail -n1)" == "" ]]; then
-    warn "尚未設定 AD：AD 帳號暫時無法登入。用本機緊急帳號從 https://$P_HOSTNAME/admin 登入後，在「系統設定 → AD 驗證」設定。"
+    warn "尚未設定 AD：AD 帳號暫時無法登入。用$(is_portal_p && echo 平台緊急帳號 || echo 本機緊急帳號)從 https://$P_HOSTNAME/admin 登入後，在「系統設定 → AD 驗證」設定。"
   fi
   return 0
 }
@@ -1612,7 +1924,7 @@ install_template() {
 
 cmd_install() {
   need_root
-  local host_opts=() do_host=0 o_domain=""
+  local host_opts=() do_host=0 o_domain="" login_opts=() with_portal=0
   # OPT_* 由 apply_options 以間接參照讀取
   # shellcheck disable=SC2034
   while [[ $# -gt 0 ]]; do
@@ -1622,13 +1934,13 @@ cmd_install() {
       --profile-dir) O_PROFILE_DIR="$2"; shift 2 ;;
       --port) O_PORT="$2"; shift 2 ;;
       --workers) O_WORKERS="$2"; shift 2 ;;
-      --admin-user) O_ADMIN="$2"; shift 2 ;;
+      --admin-user) O_ADMIN="$2"; login_opts+=("$1"); shift 2 ;;
       --repo) O_REPO="$2"; shift 2 ;;
       --branch) O_BRANCH="$2"; shift 2 ;;
-      --ldap-url) OPT_LDAP_URL="${OPT_LDAP_URL:+$OPT_LDAP_URL;}$2"; shift 2 ;;
-      --ad-domain) OPT_AD_DOMAIN="$2"; shift 2 ;;
-      --base-dn) OPT_BASE_DN="$2"; shift 2 ;;
-      --required-group) OPT_REQUIRED_GROUP="${OPT_REQUIRED_GROUP:+$OPT_REQUIRED_GROUP;}$2"; shift 2 ;;
+      --ldap-url) OPT_LDAP_URL="${OPT_LDAP_URL:+$OPT_LDAP_URL;}$2"; login_opts+=("$1"); shift 2 ;;
+      --ad-domain) OPT_AD_DOMAIN="$2"; login_opts+=("$1"); shift 2 ;;
+      --base-dn) OPT_BASE_DN="$2"; login_opts+=("$1"); shift 2 ;;
+      --required-group) OPT_REQUIRED_GROUP="${OPT_REQUIRED_GROUP:+$OPT_REQUIRED_GROUP;}$2"; login_opts+=("$1"); shift 2 ;;
       --template) OPT_TEMPLATE="$2"; shift 2 ;;
       --skip-ocr-model) OPT_SKIP_OCR=1; shift ;;
       --no-prompt) OPT_NO_PROMPT=1; shift ;;
@@ -1643,6 +1955,10 @@ cmd_install() {
       *) die "不認得的選項 $1（rallydrs --help 查看說明）" ;;
     esac
   done
+  # 平台入口（v5.2.0）：AD 與緊急帳號的設定在入口；入口還沒有安裝時，新專案先安裝入口
+  if ((${#login_opts[@]})) && { portal_installed || [[ ! -f "$P_CONF" ]]; }; then
+    die "${login_opts[*]} 已移到入口：sudo rallydrs portal install [--ldap-url …] [--ad-domain …] [--base-dn …] [--required-group …] [--platform-group …] [--admin-user …]（入口已安裝時在入口後台「AD 驗證」修改）"
+  fi
   # 還沒有做任何變更前：全新專案的網址查不到 DNS 就停止（已安裝的專案重新套用設定時只提醒）
   local d0="$DOMAIN"
   DOMAIN="${o_domain:-$DOMAIN}"; set_project "$P"
@@ -1658,6 +1974,18 @@ cmd_install() {
   if [[ $do_host == 1 ]]; then cmd_host_setup "${host_opts[@]}"; fi
   load_host_conf
   set_project "$P"
+  if [[ ! -f "$P_CONF" ]] && ! portal_installed; then
+    # 一行安裝：主機還沒有平台入口時先安裝入口（鎖的順序：主機 → 入口 → 專案）
+    local popts=()
+    [[ -n "${O_REPO:-}" ]] && popts+=(--repo "$O_REPO")
+    [[ -n "${O_BRANCH:-}" ]] && popts+=(--branch "$O_BRANCH")
+    [[ "${OPT_NO_PROMPT:-0}" == 1 ]] && popts+=(--no-prompt)
+    [[ "${OPT_SKIP_DNS:-0}" == 1 ]] && popts+=(--skip-dns-check)
+    [[ "${OPT_OFFLINE:-0}" == 1 ]] && popts+=(--offline)
+    step "這台主機還沒有平台入口：先安裝入口"
+    bash "$SELF" portal install "${popts[@]}" || die "平台入口安裝失敗（見上方訊息），專案 $P 尚未安裝。修正後重跑同一個指令。"
+  fi
+  portal_installed && with_portal=1
   lock_project
   if [[ -f "$P_CONF" ]]; then info "專案 $P 已安裝過：重新套用設定（資料、金鑰與密碼不變）"; fi
   load_project_conf
@@ -1678,23 +2006,42 @@ cmd_install() {
   swap_profile
   write_app_env
   save_project_conf
+  # 入口公鑰要在應用程式載入前就位（AUTH_MODE=portal 啟動時會檢查）
+  if [[ $with_portal == 1 ]]; then step "入口金鑰"; portal_enroll "$P"; fi
   check_profile_loads || die "文件格式設定檔 $PROFILE 無法載入（見上方訊息）。"
   tls_legacy_names
   provision_db
   db_migrate
-  init_admin
-  apply_options
+  if [[ $with_portal == 1 ]]; then
+    enroll_audit "$P" "$ENROLLED_KID"
+    step "入口登記資料"
+    write_registry "$P"
+  else
+    init_admin
+    apply_options
+  fi
   [[ -n "${OPT_TEMPLATE:-}" ]] && { step "CheckList 範本"; install_template "$OPT_TEMPLATE"; }
   ensure_ocr_model
   write_project_nginx
   start_project_units
   wait_healthy
-  prompt_admin
+  [[ $with_portal == 1 ]] || prompt_admin
   echo
   echo "${G}${B}專案 $P 安裝完成${N}（$(( SECONDS - t0 )) 秒）"
   echo "  網址：${B}https://$P_HOSTNAME/${N}$([[ "$TLS" == self-signed ]] && echo "（自簽憑證，瀏覽器第一次會警告）")"
-  echo "  後台：${B}https://$P_HOSTNAME/admin${N}（本機緊急帳號只能從這裡登入）"
   echo "  文件格式設定檔：$PROFILE（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）"
+  if [[ "$(auth_mode_of "$P")" == portal ]]; then
+    echo "  登入：平台入口 ${B}https://$DOMAIN/${N}（專案沒有自己的登入頁）"
+    echo "  下一步："
+    echo "   - 到 https://$DOMAIN/admin 以平台帳號登入，在帳號管理授權 $P 的使用者（至少指派一位系統管理員）"
+    [[ -f "$P_INST/templates/checklist.xlsx" ]] || echo "   - 專案後台「PDF 與上傳」：上傳 CheckList 範本"
+    echo "   - 通知、AI 建議、備份還原：在這個專案的後台設定（每個專案各自設定，不會共用）"
+    [[ "$TLS" == self-signed ]] && echo "   - HTTPS 憑證（主機層）：入口後台「HTTPS 憑證」或 sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+    echo
+    cmd_doctor || true
+    return 0
+  fi
+  echo "  後台：${B}https://$P_HOSTNAME/admin${N}（本機緊急帳號只能從這裡登入）"
   if [[ -n "${ADMIN_PW:-}" ]]; then
     echo "  本機緊急帳號：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}"
     echo "  ${D}（只顯示這一次；也存在 $P_ETC/.admin-initial-password，記下後可刪除）${N}"
@@ -1712,6 +2059,584 @@ cmd_install() {
   echo "   - AI 建議：這個專案自己的 AI 服務金鑰（可不設定）"
   echo "   - 備份還原：確認備份時間與位置（建議設到 NAS，每個專案用不同資料夾）"
   [[ "$TLS" == self-signed ]] && echo "   - HTTPS 憑證（主機層）：sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+  echo
+  cmd_doctor || true
+}
+
+# ---------------------------------------------------------------- 平台入口（v5.2.0）：金鑰、登記、匯入、切換、救援
+
+own() {  # chown；RALLYDRS_ROOT（只給測試用）時帳號或群組不存在就略過
+  if [[ -n "$ROOT" ]]; then chown "$@" 2>/dev/null || true; else chown "$@"; fi
+}
+
+key_pub_line() {  # key_pub_line <私鑰 PEM>：portal.pub 的一行 <kid>\t<base64 原始 32 位元組公鑰>（與 app/portal/tickets.py 相同）
+  local der kid b64
+  der="$(openssl pkey -in "$1" -pubout -outform DER 2>/dev/null | base64 -w0)" || return 1
+  [[ -n "$der" ]] || return 1
+  # Ed25519 的 SubjectPublicKeyInfo 是 44 位元組，最後 32 位元組是原始公鑰
+  [[ "$(base64 -d <<<"$der" | wc -c)" == 44 ]] || return 1
+  b64="$(base64 -d <<<"$der" | tail -c 32 | base64 -w0)"
+  kid="$(base64 -d <<<"$b64" | sha256sum | cut -c1-16)"
+  printf '%s\t%s' "$kid" "$b64"
+}
+
+active_kid() {  # active_kid <專案>：入口目前用來簽進入票的 kid（金鑰檔存在且與 kid 相符時；否則空白）
+  local d="$PORTAL_KEYS/$1" kid line
+  [[ -f "$d/active" && ! -L "$d/active" ]] || return 0
+  kid="$(head -c 64 "$d/active" | tr -d '[:space:]')"
+  [[ "$kid" =~ ^[0-9a-f]{16}$ && -f "$d/$kid.key" && ! -L "$d/$kid.key" ]] || return 0
+  line="$(key_pub_line "$d/$kid.key")" || return 0
+  [[ "${line%%$'\t'*}" == "$kid" ]] && printf '%s' "$kid"
+  return 0
+}
+
+new_portal_key() {  # new_portal_key <專案>：產生一組 Ed25519 金鑰（root 產生，私鑰只在入口的 keys/<專案>/），印出 kid
+  local d="$PORTAL_KEYS/$1" tmp kid
+  install -d -m 750 "$PORTAL_KEYS" "$d"
+  own root:rallydrs_portal "$PORTAL_KEYS" "$d"
+  tmp="$d/.new-$$.key"
+  (umask 077; openssl genpkey -algorithm ed25519 -out "$tmp" >/dev/null 2>&1) \
+    || { rm -f -- "${tmp:?}"; die "產生專案 $1 的金鑰失敗（openssl genpkey -algorithm ed25519）"; }
+  kid="$(key_pub_line "$tmp")" || { rm -f -- "${tmp:?}"; die "無法讀取剛產生的金鑰"; }
+  kid="${kid%%$'\t'*}"
+  chmod 640 "$tmp"
+  own root:rallydrs_portal "$tmp"
+  mv -f "$tmp" "$d/$kid.key"
+  printf '%s' "$kid"
+}
+
+set_active_kid() {  # set_active_kid <專案> <kid>
+  local d="$PORTAL_KEYS/$1"
+  printf '%s\n' "$2" > "$d/active.tmp"
+  chmod 640 "$d/active.tmp"
+  own root:rallydrs_portal "$d/active.tmp"
+  mv -f "$d/active.tmp" "$d/active"
+}
+
+write_pub() {  # write_pub <專案> <kid>…：專案的 portal.pub 改成這些 kid 的公鑰（最多 2 行；tmp + mv，專案不必重新啟動）
+  local p="$1" f="$ETC_BASE/$1/portal.pub" kid line out=""
+  shift
+  (($# >= 1 && $# <= 2)) || die "portal.pub 需要 1～2 把公鑰"
+  for kid in "$@"; do
+    line="$(key_pub_line "$PORTAL_KEYS/$p/$kid.key")" || die "找不到專案 $p 的金鑰 $kid"
+    out+="$line"$'\n'
+  done
+  install -d -m 750 "$ETC_BASE/$p"
+  printf '%s' "$out" > "$f.tmp"
+  chmod 640 "$f.tmp"
+  own "root:rallydrs_$p" "$f.tmp"
+  mv -f "$f.tmp" "$f"
+}
+
+pub_kids() {  # pub_kids <專案>：portal.pub 裡的 kid（一行一個）
+  local f="$ETC_BASE/$1/portal.pub"
+  [[ -f "$f" ]] || return 0
+  awk -F'\t' 'NF == 2 && $1 ~ /^[0-9a-f]+$/ && length($1) == 16 {print $1}' "$f"
+}
+
+ENROLLED_KID=""
+portal_enroll() {  # portal_enroll <專案>：入口簽進入票用的金鑰（已有就沿用）與專案的 portal.pub；新產生時 ENROLLED_KID=kid
+  local p="$1" kid k kids=() have
+  ENROLLED_KID=""
+  portal_installed || return 0
+  kid="$(active_kid "$p")"
+  if [[ -z "$kid" ]]; then
+    kid="$(new_portal_key "$p")"
+    set_active_kid "$p" "$kid"
+    ENROLLED_KID="$kid"
+    info "專案 $p：新的入口金鑰 $kid"
+  fi
+  # 公鑰檔：目前的金鑰一定在；更換中的另一把（金鑰檔還在）保留
+  kids=("$kid")
+  while read -r k; do
+    [[ -n "$k" && "$k" != "$kid" && -f "$PORTAL_KEYS/$p/$k.key" && ${#kids[@]} -lt 2 ]] && kids+=("$k")
+  done < <(pub_kids "$p")
+  have="$(for k in "${kids[@]}"; do key_pub_line "$PORTAL_KEYS/$p/$k.key"; echo; done)"
+  if [[ "$have" != "$(cat "$ETC_BASE/$p/portal.pub" 2>/dev/null)" ]]; then
+    write_pub "$p" "${kids[@]}"
+    info "專案 $p：$ETC_BASE/$p/portal.pub（kid ${kids[*]}）"
+  fi
+  return 0
+}
+
+enroll_audit() {  # enroll_audit <專案> <說明> [action]：入口與專案兩邊都記稽核（資料庫還不能用時只提醒）
+  local p="$1" kid="$2" action="${3:-key_enroll}" what
+  [[ -n "$kid" ]] || return 0
+  what="$([[ "$action" == key_rotate ]] && echo "更換入口金鑰" || echo "登記入口金鑰")"
+  flask_portal audit-host --action "$action" --detail "專案 $p：$what $kid" >/dev/null 2>&1 \
+    || warn "入口的稽核紀錄沒有寫入（$action $p $kid）"
+  flask_in "$p" audit-host --action "$action" --detail "$what $kid" >/dev/null 2>&1 \
+    || warn "專案 $p 的稽核紀錄沒有寫入（$action $kid；專案版本早於 v5.2.0？）"
+}
+
+# 專案登記資料：flask portal-info（以專案帳號執行）加上 root 知道的 {code, name, url, kid}；網址不採用專案自己的設定
+registry_json() {  # registry_json <專案> <portal-info 輸出或空白> <名稱> <kid>：stdout 為 JSON
+  CODE="$1" INFO="$2" NAME_="$3" URL="https://$1.$DOMAIN" KID="$4" python3 - <<'PY'
+import json, os
+info = os.environ["INFO"].strip()
+try:
+    data = json.loads(info) if info else None
+except ValueError:
+    data = None
+if not isinstance(data, dict) or data.get("code") != os.environ["CODE"] or not isinstance(data.get("protocols"), list):
+    data = {"protocols": [], "auth_mode": "ldap"}   # v5.2.0 以前的專案（沒有 portal-info）
+data.update(code=os.environ["CODE"], url=os.environ["URL"], kid=os.environ["KID"])
+if os.environ["NAME_"]:
+    data["name"] = os.environ["NAME_"]
+out = json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1)
+if len(out.encode("utf-8")) > 64 * 1024:
+    raise SystemExit("登記資料超過 64 KB")
+print(out)
+PY
+}
+
+write_registry() {  # write_registry <專案>：/etc/rallydrs/portal/projects.d/<專案>.json（tmp + mv；入口依修改時間重新讀取）
+  local p="$1" out name f
+  portal_installed || return 0
+  install -d -m 750 "$PORTAL_REG"
+  own root:rallydrs_portal "$PORTAL_REG"
+  out="$(FLASK_TIMEOUT=90 flask_in "$p" portal-info 2>/dev/null | tail -n1 || true)"
+  name="$(conf_value "$ETC_BASE/$p/install.conf" NAME)"
+  f="$PORTAL_REG/$p.json"
+  registry_json "$p" "$out" "$name" "$(active_kid "$p")" > "$f.tmp" || { rm -f -- "${f:?}.tmp"; die "專案 $p 的登記資料無法產生"; }
+  chmod 640 "$f.tmp"
+  own root:rallydrs_portal "$f.tmp"
+  mv -f "$f.tmp" "$f"
+  [[ "$out" == \{* ]] || warn "專案 $p 沒有回報 portal-info（版本早於 v5.2.0，或應用程式無法載入）：入口卡片顯示「此專案尚未改用入口登入」"
+  return 0
+}
+
+json_protocols() {  # stdin 的 JSON 物件 → protocols 清單（以空白分隔）；第一個參數不是空白時，service 必須是它
+  WANT="${1:-}" python3 -c 'import json, os, sys
+try:
+    d = json.loads(sys.stdin.read())
+except ValueError:
+    d = {}
+if not isinstance(d, dict) or (os.environ["WANT"] and d.get("service") != os.environ["WANT"]):
+    d = {}
+p = d.get("protocols")
+print(" ".join(str(x) for x in (p if isinstance(p, list) else []) if isinstance(x, int) and not isinstance(x, bool)))' 2>/dev/null || true
+}
+
+project_protocols() {  # project_protocols <專案>：專案接受的進入票版本（空白 = v5.2.0 以前）
+  FLASK_TIMEOUT=90 flask_in "$1" portal-info 2>/dev/null | tail -n1 | json_protocols
+}
+
+code_protocols() {  # code_protocols <帳號> <程式目錄> <venv>：這份程式（升級後、重新啟動前）支援的進入票版本
+  runuser -u "$1" -- env -i -C "$2" PATH=/usr/bin:/bin LANG=C.UTF-8 "$3/bin/python" -c '
+import sys
+sys.path.insert(0, ".")
+try:
+    from app.portal.client import PROTOCOLS
+except ImportError:
+    PROTOCOLS = ()
+print(" ".join(str(int(x)) for x in PROTOCOLS))' 2>/dev/null || true
+}
+
+common_protocol() {  # common_protocol "<版本…>" "<版本…>"：有共同的版本時回傳 0
+  local a b
+  for a in $1; do for b in $2; do [[ "$a" == "$b" ]] && return 0; done; done
+  return 1
+}
+
+portal_api_as() {  # portal_api_as <帳號> <路徑>：以這個帳號（專案帳號加上入口用戶端群組，與專案服務相同）向入口內部 API 發 GET
+  if [[ "$1" == nobody ]]; then
+    runuser -u nobody -- curl --noproxy '*' -fsS -m 5 --unix-socket "$PORTAL_SOCK" "http://portal$2" 2>/dev/null
+  else
+    runuser -u "$1" -g "$1" -G "$PORTAL_CLIENT_GROUP" -- curl --noproxy '*' -fsS -m 5 --unix-socket "$PORTAL_SOCK" "http://portal$2" 2>/dev/null
+  fi
+}
+
+portal_db_q() {  # portal_db_q <SQL>：入口資料庫的查詢結果（無法查詢時空白）
+  psql_q "$1" "rallydrs_$PORTAL_CODE" 2>/dev/null || true
+}
+
+restart_and_wait() {
+  systemctl restart "$P_TARGET"
+  wait_healthy
+}
+
+target_list() {  # target_list [--all]：portal enroll / rotate-key 的專案（--project 或 --all）→ 陣列 TARGETS
+  TARGETS=()
+  if [[ "${1:-}" == --all ]]; then mapfile -t TARGETS < <(projects)
+  elif [[ -n "${PORTAL_TARGET:-}" ]]; then TARGETS=("$PORTAL_TARGET")
+  fi
+  return 0
+}
+
+cmd_portal_enroll() {  # rallydrs portal enroll --project <p> | --all
+  need_root
+  portal_installed || die "平台入口尚未安裝：sudo rallydrs portal install"
+  local p
+  target_list "$@"
+  ((${#TARGETS[@]})) || die "用法：rallydrs portal enroll --project <專案> | --all"
+  for p in "${TARGETS[@]}"; do
+    ( set_project "$p"; need_project; lock_project
+      step "專案 $p：入口金鑰與登記資料"
+      portal_enroll "$p"
+      enroll_audit "$p" "$ENROLLED_KID"
+      write_registry "$p"
+      info "完成（kid $(active_kid "$p")）" )
+  done
+}
+
+cmd_portal_rotate_key() {  # rallydrs portal rotate-key --project <p> | --all：新公鑰加入 → 換用新私鑰 → 等舊票過期 → 移除舊金鑰
+  need_root
+  portal_installed || die "平台入口尚未安裝：sudo rallydrs portal install"
+  local p old new wait="${RALLYDRS_ROTATE_WAIT:-120}" pairs=() x
+  target_list "$@"
+  ((${#TARGETS[@]})) || die "用法：rallydrs portal rotate-key --project <專案> | --all"
+  for p in "${TARGETS[@]}"; do
+    [[ -f "$ETC_BASE/$p/install.conf" ]] || die "專案 $p 尚未安裝"
+    old="$(active_kid "$p")"
+    [[ -n "$old" ]] || die "專案 $p 還沒有入口金鑰：sudo rallydrs portal enroll --project $p"
+    step "專案 $p：新增金鑰（舊金鑰 $old 暫時保留）"
+    # 先把新公鑰加進 portal.pub（專案兩把都接受），再讓入口改用新私鑰
+    new="$( set_project "$p"; lock_project; k="$(new_portal_key "$p")"; write_pub "$p" "$k" "$old"; set_active_kid "$p" "$k"; printf '%s' "$k" )"
+    [[ "$new" =~ ^[0-9a-f]{16}$ ]] || die "專案 $p 更換金鑰失敗"
+    info "公鑰 $new 已加入 portal.pub，入口改用新金鑰簽發"
+    pairs+=("$p:$old:$new")
+  done
+  step "等待以舊金鑰簽發的進入票過期（${wait} 秒）"
+  sleep "$wait"
+  for x in "${pairs[@]}"; do
+    IFS=: read -r p old new <<<"$x"
+    ( set_project "$p"; lock_project
+      write_pub "$p" "$new"
+      rm -f -- "${PORTAL_KEYS:?}/${p:?}/${old:?}.key"
+      enroll_audit "$p" "$new（取代 $old）" key_rotate
+      write_registry "$p" )
+    info "專案 $p：舊金鑰 $old 已移除"
+  done
+  echo "${G}金鑰更換完成${N}"
+}
+
+table() {  # 以 tab 分隔的表格對齊顯示（沒有 column 指令時原樣輸出）
+  if command -v column >/dev/null 2>&1; then column -t -s $'\t'; else cat; fi
+}
+
+cmd_portal_import() {  # rallydrs portal import --project <p> [--dry-run] [--overwrite] [--emergency-accounts]
+  need_root
+  portal_installed || die "平台入口尚未安裝：sudo rallydrs portal install"
+  local p="${PORTAL_TARGET:-}" opts=() a dry=0
+  [[ -n "$p" ]] || die "用法：rallydrs portal import --project <專案> [--dry-run] [--overwrite] [--emergency-accounts]"
+  for a in "$@"; do
+    case "$a" in
+      --dry-run) opts+=("$a"); dry=1 ;;
+      --overwrite|--emergency-accounts) opts+=("$a") ;;
+      *) die "portal import 不認得的選項 $a（--dry-run、--overwrite、--emergency-accounts）" ;;
+    esac
+  done
+  ( set_project "$p"; need_project ) || exit 1
+  [[ -n "$(project_protocols "$p")" ]] || die "請先升級此專案到 v5.2.0 以上（sudo rallydrs --project $p upgrade）"
+  ( set_project "$p"; lock_project; write_registry "$p" )
+  step "從專案 $p 匯入帳號到平台入口$([[ $dry == 1 ]] && echo "（試算，不寫入）")"
+  # 帳號清單（含本機帳號的密碼雜湊）只經過管線，不寫成檔案
+  flask_in "$p" export-accounts | flask_portal import-accounts --project "$p" "${opts[@]}" | table \
+    || die "匯入失敗（見上方訊息）"
+  if [[ $dry == 0 ]]; then
+    flask_in "$p" audit-host --action import_accounts --detail "帳號匯入平台入口${opts[*]:+（${opts[*]}）}" >/dev/null 2>&1 || true
+    info "接下來：到 https://$DOMAIN/admin 確認帳號管理，再執行 sudo rallydrs --project $p portal-enable"
+  fi
+}
+
+cmd_portal_enable() {  # rallydrs --project <p> portal-enable：改用入口登入（先檢查，全部通過才切換）
+  need_root
+  need_project
+  lock_project
+  load_project_conf
+  portal_installed || die "平台入口尚未安裝：sudo rallydrs portal install"
+  [[ "$(auth_mode_of "$P")" != portal ]] || { info "專案 $P 已經使用入口登入"; return 0; }
+  step "改用入口登入前的檢查"
+  local body port pp hp n kid
+  port="$(conf_value "$PORTAL_ETC/install.conf" PORT)"
+  body="$(healthz_get "$port" "$PORTAL_ETC/app.env")"
+  [[ -n "$body" ]] && healthz_ok "$body" "$PORTAL_CODE" || die "平台入口的網頁服務沒有正常回應：sudo rallydrs portal status"
+  info "平台入口正常"
+  portal_enroll "$P"
+  enroll_audit "$P" "$ENROLLED_KID"
+  kid="$(active_kid "$P")"
+  [[ -n "$kid" ]] && pub_kids "$P" | grep -qxF "$kid" || die "專案 $P 的入口金鑰不一致：sudo rallydrs portal enroll --project $P"
+  info "入口金鑰 $kid"
+  pp="$(project_protocols "$P")"
+  [[ -n "$pp" ]] || die "專案 $P 沒有回報接受的進入票版本：請先升級到 v5.2.0 以上"
+  write_registry "$P"
+  hp="$(portal_api_as "$P_USER" /v1/hello | json_protocols portal-api)"
+  [[ -n "$hp" ]] || die "專案帳號 $P_USER 連不到入口內部 API（$PORTAL_SOCK）：sudo systemctl status $PORTAL_API_UNIT；確認已執行 sudo rallydrs host-setup（群組 $PORTAL_CLIENT_GROUP）"
+  common_protocol "$pp" "$hp" || die "入口（版本 $hp）與專案 $P（版本 $pp）沒有共同的進入票版本：先升級較舊的一方（入口：sudo rallydrs portal upgrade）"
+  info "內部 API 可連線，進入票版本 入口 $hp／專案 $pp"
+  n="$(portal_api_as "$P_USER" /v1/members | python3 -c 'import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+except ValueError:
+    d = {}
+print(sum(1 for m in d.get("members", []) if isinstance(m, dict) and (m.get("role") == "admin" or m.get("sa") is True)))' 2>/dev/null || echo 0)"
+  [[ "$n" =~ ^[1-9] ]] || die "入口沒有任何人能管理專案 $P（沒有系統管理員授權，也沒有平台緊急帳號）：到 https://$DOMAIN/admin/accounts?project=$P 指派"
+  n="$(portal_db_q "SELECT count(*) FROM \"user\" WHERE (role = 'admin' OR sys_admin) AND disabled_at IS NULL AND position('#' in username) = 0")"
+  [[ "$n" =~ ^[1-9] ]] || die "平台入口沒有平台管理員（平台管理員 AD 群組成員或平台緊急帳號）：sudo rallydrs portal flask create-admin --username <帳號>"
+  info "可管理專案的帳號與平台管理員都已設定"
+  step "切換專案 $P 為入口登入"
+  set_env "$P_ENV" AUTH_MODE portal
+  write_registry "$P"
+  restart_and_wait
+  flask_p portal-cutover --enable
+  flask_p portal-sync --queue || warn "成員同步沒有排入：sudo rallydrs --project $P flask portal-sync --queue"
+  flask_p audit-host --action portal_enable --detail "改用平台入口登入" >/dev/null 2>&1 || true
+  flask_portal audit-host --action portal_enable --detail "專案 $P 改用平台入口登入" >/dev/null 2>&1 || true
+  echo "${G}${B}專案 $P 已改用入口登入${N}：使用者從 https://$DOMAIN/ 進入；退回本機登入：sudo rallydrs --project $P portal-disable"
+  cmd_doctor || true
+}
+
+cmd_portal_disable() {  # rallydrs --project <p> portal-disable：退回本機登入（AD／本機緊急帳號）
+  need_root
+  need_project
+  lock_project
+  load_project_conf
+  [[ "$(auth_mode_of "$P")" == portal ]] || { info "專案 $P 沒有使用入口登入（AUTH_MODE=$(auth_mode_of "$P")）"; return 0; }
+  step "專案 $P 退回本機登入"
+  set_env "$P_ENV" AUTH_MODE ldap
+  restart_and_wait
+  flask_p portal-cutover --disable
+  write_registry "$P"
+  flask_p audit-host --action portal_disable --detail "退回本機登入" >/dev/null 2>&1 || true
+  if portal_installed; then flask_portal audit-host --action portal_disable --detail "專案 $P 退回本機登入" >/dev/null 2>&1 || true; fi
+  warn "入口上變更的密碼與 AD 設定不會帶回專案：專案使用切換前的本機帳號密碼與「系統設定 → AD 驗證」；角色維持最後一次同步的結果。"
+  echo "${G}已退回本機登入${N}：https://$P_HOSTNAME/login；再改用入口：sudo rallydrs --project $P portal-enable"
+}
+
+cmd_portal_stop() {  # 入口暫停對外（$DOMAIN 改回靜態替代頁）；專案已登入的工作階段在寬限時間內可用
+  need_root
+  need_project
+  lock_project
+  load_project_conf
+  step "停止平台入口"
+  systemctl stop "$P_TARGET" "${P_UNITS[@]}" "$PORTAL_API_UNIT" 2>/dev/null || true
+  PORTAL_STOPPED=1
+  save_project_conf
+  swap_nginx 1 unlink || die "nginx 設定錯誤（見上方訊息），已還原。"
+  echo "${G}平台入口已停止${N}：https://$DOMAIN/ 顯示替代頁；入口登入的專案在寬限時間後需要重新進入（緊急時：sudo rallydrs --project <專案> rescue-link 或 portal-disable）。啟動：sudo rallydrs portal start"
+}
+
+cmd_portal_start() {
+  need_root
+  need_project
+  lock_project
+  load_project_conf
+  PORTAL_STOPPED=""
+  save_project_conf
+  start_project_units
+  wait_healthy
+  swap_nginx 1 link || die "nginx 設定錯誤（見上方訊息），已還原。"
+  echo "${G}平台入口已啟動${N}：https://$DOMAIN/"
+}
+
+cmd_portal_remove() {  # rallydrs portal remove [--purge] [--yes]：所有專案都是本機登入時才可移除
+  need_root
+  local purge=0 a p bad=()
+  for a in "$@"; do case "$a" in --purge) purge=1 ;; *) die "portal remove 不認得的選項 $a（--purge、--yes）" ;; esac; done
+  lock_host
+  need_project
+  lock_project
+  load_project_conf
+  for p in $(projects); do [[ "$(auth_mode_of "$p")" == portal ]] && bad+=("$p"); done
+  ((${#bad[@]} == 0)) || die "這些專案還在使用入口登入：${bad[*]}。先執行 sudo rallydrs --project <專案> portal-disable"
+  warn "移除平台入口：服務停止、nginx 改回靜態入口頁、刪除所有進入票金鑰與各專案的 portal.pub$([[ $purge == 1 ]] && echo "，並刪除入口的資料庫、資料、程式與設定（備份 $P_BAK 保留）")。"
+  if [[ "${OPT_YES:-0}" != 1 ]]; then
+    if { : < /dev/tty; } 2>/dev/null; then
+      local ans
+      read -r -p "    確定移除？輸入 yes 繼續：" ans < /dev/tty || ans=""
+      [[ "$ans" == yes ]] || die "已取消"
+    else die "非互動執行請加 --yes"; fi
+  fi
+  step "停止並停用平台入口的服務"
+  systemctl disable --now -q "$P_TARGET" "$PORTAL_API_UNIT" "$PORTAL_TLS_PATH" "rallydrs-upgrade@$P.path" 2>/dev/null || true
+  systemctl stop "${P_UNITS[@]}" 2>/dev/null || true
+  systemctl unmask -q "rallydrs-ocr@$P.service" "rallydrs-ai@$P.service" 2>/dev/null || true
+  mv -f "$P_CONF" "$P_CONF.removed"   # portal_installed 不再成立；重新安裝時沿用這份設定
+  step "nginx：$DOMAIN 改回靜態入口頁"
+  if ! swap_nginx 1 unlink; then
+    mv -f "$P_CONF.removed" "$P_CONF"
+    die "nginx 設定錯誤（見上方訊息），已還原；平台入口的服務已停止：sudo rallydrs portal start"
+  fi
+  rm -f -- "${PORTAL_NGINX:?}"
+  step "刪除進入票金鑰與專案的入口公鑰"
+  rm -rf -- "${PORTAL_KEYS:?}" "${PORTAL_REG:?}"
+  for p in $(projects); do rm -f -- "${ETC_BASE:?}/${p:?}/portal.pub"; done
+  if [[ $purge == 1 ]]; then
+    step "刪除入口的資料庫、資料、程式與設定"
+    if [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'" 2>/dev/null)" == 1 ]]; then
+      terminate_backends
+      pg_admin -c "DROP DATABASE \"$P_DB\""
+    fi
+    pg_admin -c "DROP ROLE IF EXISTS \"$P_DB\"" 2>/dev/null || true
+    rm -rf -- "${LIB_BASE:?}/${PORTAL_CODE:?}" "${ETC_BASE:?}/${PORTAL_CODE:?}" "${OPT_BASE:?}/${PORTAL_CODE:?}" \
+      "${SYSTEMD_DIR:?}/rallydrs-web@${PORTAL_CODE:?}.service.d" "${SYSTEMD_DIR:?}/rallydrs-maint@${PORTAL_CODE:?}.service.d"
+    info "備份 $P_BAK 保留（不需要時自行刪除）；系統帳號 $P_USER 保留"
+  fi
+  systemctl daemon-reload
+  echo "${G}平台入口已移除${N}$([[ $purge == 1 ]] || echo "（資料庫與資料保留；重新安裝：sudo rallydrs portal install）")"
+}
+
+cmd_rescue_link() {  # rallydrs --project <p> rescue-link [--user U] [--admin] [--minutes N]（入口：rallydrs portal rescue-link）
+  need_root
+  need_project
+  flask_p rescue-link "$@"
+}
+
+cmd_audit_reconcile() {  # rallydrs audit-reconcile [--days 7] [--project p]：專案接受過、入口卻沒有發出的進入票
+  need_root
+  local days=7 only="${PORTAL_TARGET:-}" p since since2 entries issued complete nbad=0 nseen=0 nskip=0 at h
+  while (($#)); do
+    case "$1" in
+      --days) [[ "${2:-}" =~ ^[1-9][0-9]?$ ]] && (( $2 <= 30 )) || die "--days 需為 1～30（入口的發出紀錄只保留 30 天）"
+              days="$2"; shift 2 ;;
+      *) die "audit-reconcile 不認得的選項 $1（--days <天數>、--project <專案>）" ;;
+    esac
+  done
+  load_host_conf
+  portal_installed || { info "這台主機沒有平台入口，不需要比對"; return 0; }
+  since="$(date -d "-$days days" +%Y-%m-%dT%H:%M:%S)"
+  since2="$(date -d "-$((days + 1)) days" +%Y-%m-%dT%H:%M:%S)"   # 入口的發出時間比專案的接受時間早
+  for p in $(projects); do
+    [[ -z "$only" || "$p" == "$only" ]] || continue
+    entries="$(FLASK_TIMEOUT=120 flask_in "$p" portal-entries --since "$since" 2>/dev/null)" \
+      || { warn "專案 $p：無法讀取進入紀錄（版本早於 v5.2.0？）"; continue; }
+    issued="$(FLASK_TIMEOUT=120 flask_portal ticket-log --project "$p" --since "$since2" 2>/dev/null)" \
+      || die "無法讀取入口的發出紀錄（sudo rallydrs portal flask ticket-log --project $p --since $since2）"
+    # 入口的發出紀錄從這個時間起才完整（保留期限、入口還原）；之前的進入紀錄無法比對，不列為危險
+    complete="$(awk -F'\t' '$1 == "#complete" { print $2; exit }' <<<"$issued")"
+    while IFS=$'\t' read -r at h _; do
+      [[ "$h" =~ ^[0-9a-f]{32}$ ]] || continue
+      if [[ -n "$complete" && "$at" < "$complete" ]]; then nskip=$((nskip + 1)); continue; fi
+      nseen=$((nseen + 1))
+      if ! cut -f2 <<<"$issued" | grep -qxF "$h"; then
+        nbad=$((nbad + 1))
+        echo "${R}[危險]${N} 專案 $p 在 $at 接受了入口沒有發出的進入票（jti 雜湊 $h）"
+      fi
+    done <<<"$entries"
+  done
+  echo "比對 $days 天內的進入紀錄 $nseen 筆：$([[ $nbad == 0 ]] && echo "全部由入口發出" || echo "$nbad 筆不是入口發出（入口金鑰可能外洩：sudo rallydrs portal rotate-key --all）")$( ((nskip)) && echo "；入口還原或紀錄保留期限之前的 $nskip 筆無法比對")"
+  ((nbad == 0))
+}
+
+cmd_portal_install() {  # rallydrs portal install [選項]：平台入口（帳號、資料庫、程式、服務、nginx、每個專案的金鑰與登記）
+  need_root
+  local host_opts=() do_host=0 o_domain="" import_from="" p
+  # OPT_* 由 apply_options 以間接參照讀取
+  # shellcheck disable=SC2034
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name) O_NAME="$2"; shift 2 ;;
+      --port) O_PORT="$2"; shift 2 ;;
+      --workers) O_WORKERS="$2"; shift 2 ;;
+      --admin-user) O_ADMIN="$2"; shift 2 ;;
+      --repo) O_REPO="$2"; shift 2 ;;
+      --branch) O_BRANCH="$2"; shift 2 ;;
+      --ldap-url) OPT_LDAP_URL="${OPT_LDAP_URL:+$OPT_LDAP_URL;}$2"; shift 2 ;;
+      --ad-domain) OPT_AD_DOMAIN="$2"; shift 2 ;;
+      --base-dn) OPT_BASE_DN="$2"; shift 2 ;;
+      --required-group) OPT_REQUIRED_GROUP="${OPT_REQUIRED_GROUP:+$OPT_REQUIRED_GROUP;}$2"; shift 2 ;;
+      --platform-group) OPT_PLATFORM_GROUP="${OPT_PLATFORM_GROUP:+$OPT_PLATFORM_GROUP;}$2"; shift 2 ;;
+      --import-from) import_from="$2"; shift 2 ;;
+      --no-prompt) OPT_NO_PROMPT=1; shift ;;
+      --host-setup) do_host=1; shift ;;
+      --ntp) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
+      --domain) host_opts+=("$1" "$2"); o_domain="$2"; do_host=1; shift 2 ;;
+      --offline) host_opts+=("$1"); OPT_OFFLINE=1; shift ;;
+      --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "portal install 不認得的選項 $1（rallydrs --help 查看說明）" ;;
+    esac
+  done
+  if [[ -n "$import_from" ]]; then
+    [[ "$import_from" =~ $PROJECT_RE ]] && ! is_reserved "$import_from" && [[ -f "$ETC_BASE/$import_from/install.conf" ]] \
+      || die "--import-from：找不到專案 $import_from"
+  fi
+  local d0="$DOMAIN"
+  DOMAIN="${o_domain:-$DOMAIN}"; set_project "$P"
+  dns_preflight "$( [[ -f "$P_CONF" ]] && echo warn || echo die)" 安裝 "尚未做任何變更。"
+  DOMAIN="$d0"; set_project "$P"
+  lock_host
+  if [[ ! -f "$HOST_CONF" ]]; then
+    do_host=1
+    [[ -n "${O_REPO:-}" ]] && host_opts+=(--repo "$O_REPO")
+    [[ -n "${O_BRANCH:-}" ]] && host_opts+=(--branch "$O_BRANCH")
+  fi
+  if [[ $do_host == 1 ]]; then cmd_host_setup "${host_opts[@]}"; fi
+  load_host_conf
+  set_project "$P"
+  lock_project
+  if [[ ! -f "$P_CONF" && -f "$P_CONF.removed" ]]; then mv -f "$P_CONF.removed" "$P_CONF"; info "沿用移除前的設定 $P_CONF"; fi
+  local fresh=1
+  if [[ -f "$P_CONF" ]]; then fresh=0; info "平台入口已安裝過：重新套用設定（資料、金鑰與密碼不變）"; fi
+  load_project_conf
+  [[ $fresh == 1 ]] && ADMIN_USER=platform-admin
+  NAME="${O_NAME:-${NAME:-平台入口}}"
+  PORT="${O_PORT:-$PORT}" WORKERS="${O_WORKERS:-$WORKERS}" ADMIN_USER="${O_ADMIN:-$ADMIN_USER}"
+  REPO="${O_REPO:-${REPO:-$HOST_REPO}}" BRANCH="${O_BRANCH:-${BRANCH:-$HOST_BRANCH}}"
+  # shellcheck disable=SC2034  # save_project_conf 以間接參照寫入
+  PROFILE="" PROFILE_DIR="" KIND=portal PORTAL_STOPPED=""
+  [[ -n "$WORKERS" ]] || WORKERS=2
+  validate_project_conf
+  alloc_port
+  local t0=$SECONDS
+  create_project_user
+  ensure_client_group
+  fetch_code
+  setup_code_perms
+  setup_venv
+  stop_project_units
+  setup_project_dirs
+  write_app_env
+  save_project_conf
+  install -d -m 750 "$PORTAL_KEYS" "$PORTAL_REG"
+  own root:rallydrs_portal "$PORTAL_KEYS" "$PORTAL_REG"
+  install_tmpfiles
+  provision_db
+  db_migrate
+  if [[ -n "$import_from" ]]; then
+    step "匯入專案 $import_from 的 AD 與登入安全設定"
+    flask_in "$import_from" export-login-config | flask_p import-login-config --from "$import_from" \
+      || die "匯入登入設定失敗（專案 $import_from 需要 v5.2.0 以上：sudo rallydrs --project $import_from upgrade）"
+  fi
+  init_admin
+  apply_options
+  if [[ -n "${OPT_PLATFORM_GROUP:-}" ]]; then
+    flask_p config-set platform_admin_group "$OPT_PLATFORM_GROUP" >/dev/null
+    info "平台管理員 AD 群組已設定"
+  fi
+  for p in $(projects); do
+    ( set_project "$p"; lock_project
+      step "專案 $p：入口金鑰與登記資料"
+      portal_enroll "$p"
+      enroll_audit "$p" "$ENROLLED_KID"
+      write_registry "$p" )
+  done
+  write_project_nginx
+  start_project_units
+  wait_healthy
+  prompt_admin
+  echo
+  echo "${G}${B}平台入口安裝完成${N}（$(( SECONDS - t0 )) 秒）"
+  echo "  網址：${B}https://$DOMAIN/${N}$([[ "$TLS" == self-signed ]] && echo "（自簽憑證，瀏覽器第一次會警告）")"
+  echo "  後台：${B}https://$DOMAIN/admin${N}（平台管理員：平台管理員 AD 群組成員或平台緊急帳號）"
+  if [[ -n "${ADMIN_PW:-}" ]]; then
+    echo "  平台緊急帳號：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}"
+    echo "  ${D}（只顯示這一次；也存在 $P_ETC/.admin-initial-password，記下後可刪除）${N}"
+  elif [[ "${ADMIN_CUSTOM:-0}" == 1 ]]; then
+    echo "  平台緊急帳號：${B}$ADMIN_USER${N}（密碼是你剛設定的）"
+  fi
+  if [[ "$(flask_p config-get platform_admin_group 2>/dev/null | tail -n1)" =~ ^(\[\])?$ ]]; then
+    echo "  ${Y}尚未設定平台管理員 AD 群組${N}：只有平台緊急帳號能管理入口（後台 → AD 驗證 → 平台管理員群組）"
+  fi
+  echo "  下一步："
+  for p in $(projects); do
+    if [[ "$(auth_mode_of "$p")" != portal ]]; then
+      echo "   - 專案 $p：sudo rallydrs portal import --project $p --dry-run，確認後去掉 --dry-run，再 sudo rallydrs --project $p portal-enable"
+      echo "     （第一次轉換、專案的本機緊急帳號要成為平台緊急帳號時另加 --emergency-accounts）"
+    fi
+  done
+  echo "   - 新專案：sudo rallydrs --project <代號> install --name <顯示名稱>（自動使用入口登入）"
   echo
   cmd_doctor || true
 }
@@ -1754,31 +2679,60 @@ cmd_post_upgrade() {
   [[ -f "$TLS_SNIPPET" ]] || die "主機層尚未設定：sudo rallydrs host-setup"
   setup_code_perms
   setup_venv
-  ensure_ocr_model
+  is_portal_p || ensure_ocr_model
   [[ "$(psql_q "SELECT 1 FROM pg_database WHERE datname = '$P_DB'" 2>/dev/null)" == 1 ]] \
     || die "找不到資料庫 $P_DB：請由主機管理員執行 sudo rallydrs --project $P install"
   # 文件格式設定檔（v5.1.0 起）：install.conf 沒有記錄時用與專案同名的內建設定檔（cfxd）
-  [[ -n "$PROFILE" ]] || PROFILE="$(default_profile)"
+  is_portal_p || [[ -n "$PROFILE" ]] || PROFILE="$(default_profile)"
+  local rev_before
+  rev_before="$(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || true)"
+  # 進入票版本（重新啟動前檢查，不符時退回原本的程式）
+  upgrade_protocol_guard "$rev_before"
   stop_project_units
   setup_project_dirs
   write_app_env
-  local rev_before
-  rev_before="$(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || true)"
-  if [[ -z "$PROFILE" ]]; then
+  if ! is_portal_p && [[ -z "$PROFILE" ]]; then
     upgrade_failed "$rev_before" "沒有文件格式設定檔：在 $P_CONF 加上 PROFILE=<設定檔代號>（客戶自有的設定檔另加 PROFILE_DIR=$P_PROFILE_DIR 並放入設定檔）"
   fi
-  check_profile_loads || upgrade_failed "$rev_before" "文件格式設定檔 $PROFILE 無法載入（見上方訊息）"
+  is_portal_p || check_profile_loads || upgrade_failed "$rev_before" "文件格式設定檔 $PROFILE 無法載入（見上方訊息）"
   save_project_conf
   ( db_migrate ) || upgrade_failed "$rev_before"
   write_project_nginx
   start_project_units
   clear_pdf_cache
   wait_healthy
+  if ! is_portal_p && portal_installed; then write_registry "$P" || true; fi
   local drift
   drift="$(host_drift "$P_CODE")"
   [[ -n "$drift" ]] && warn "主機層的檔案有新版（$drift）：請由主機管理員執行 sudo rallydrs host-setup（影響所有專案，網頁升級不會變更）。"
   echo "${G}${B}專案 $P 升級完成${N}：v$(cat "$P_CODE/VERSION" 2>/dev/null || echo "?")（$(git -C "$P_CODE" rev-parse --short HEAD 2>/dev/null)）"
   cmd_doctor || true
+}
+
+# 升級後的程式與另一方（入口 / 專案）必須有共同的進入票版本，否則入口登入會全部失敗：
+# 專案（入口登入）：入口內部 API 的 /v1/hello 列出的版本；入口：每個入口登入的專案在登記資料列出的版本
+upgrade_protocol_guard() {  # upgrade_protocol_guard <升級前的結構版本>
+  local rev_before="$1" mine other f p bad=()
+  mine="$(code_protocols "$P_USER" "$P_CODE" "$P_VENV")"
+  if is_portal_p; then
+    [[ -d "$PORTAL_REG" ]] || return 0
+    for f in "$PORTAL_REG"/*.json; do
+      [[ -f "$f" ]] || continue
+      [[ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("auth_mode", ""))' "$f" 2>/dev/null)" == portal ]] || continue
+      p="$(basename "$f" .json)"
+      other="$(json_protocols < "$f")"
+      common_protocol "$mine" "$other" || bad+=("$p（$other）")
+    done
+    ((${#bad[@]} == 0)) || upgrade_failed "$rev_before" "新版入口（進入票版本 ${mine:-無}）與入口登入的專案 ${bad[*]} 沒有共同的版本：先升級這些專案"
+    return 0
+  fi
+  [[ "$(auth_mode_of "$P")" == portal ]] || return 0
+  other="$(portal_api_as "$P_USER" /v1/hello | json_protocols portal-api)"
+  if [[ -z "$other" ]]; then
+    warn "無法連到入口內部 API 確認進入票版本（入口停止中？）：升級後請執行 sudo rallydrs --project $P doctor"
+    return 0
+  fi
+  common_protocol "$mine" "$other" || upgrade_failed "$rev_before" "入口版本太舊，請先 sudo rallydrs portal upgrade（入口 $other／新版專案 ${mine:-無}）"
 }
 
 upgrade_failed() {  # upgrade_failed <升級前的結構版本> [原因]：資料庫結構升級（或升級前的檢查）失敗
@@ -1846,10 +2800,16 @@ cmd_status() {
   need_root
   need_project
   load_project_conf
-  local s body
-  echo "${B}專案 $P${N}（$NAME）https://$P_HOSTNAME/ → 127.0.0.1:$PORT"
-  echo "  文件格式設定檔：${PROFILE:-$(default_profile)}（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）"
-  for s in "$P_TARGET" "${P_UNITS[@]}" "rallydrs-upgrade@$P.path" nginx postgresql; do
+  local s body extra=()
+  if is_portal_p; then
+    echo "${B}平台入口${N}（$NAME）https://$P_HOSTNAME/ → 127.0.0.1:$PORT$([[ "$PORTAL_STOPPED" == 1 ]] && echo "（已停止：sudo rallydrs portal start）")"
+    extra=("$PORTAL_API_UNIT" "$PORTAL_TLS_PATH")
+  else
+    echo "${B}專案 $P${N}（$NAME）https://$P_HOSTNAME/ → 127.0.0.1:$PORT"
+    echo "  文件格式設定檔：${PROFILE:-$(default_profile)}（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）"
+    echo "  登入方式：$(auth_mode_of "$P" | sed 's/^portal$/平台入口（portal）/; s/^ldap$/本機登入（ldap）/')"
+  fi
+  for s in "$P_TARGET" "${P_UNITS[@]}" "${extra[@]}" "rallydrs-upgrade@$P.path" nginx postgresql; do
     printf '  %-28s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || true)"
   done
   body="$(healthz_get "$PORT" "$P_ENV")"
@@ -1861,6 +2821,13 @@ cmd_list() {
   local p port name st hz n=0
   load_host_conf
   echo "${B}這台主機的專案${N}（網域 $DOMAIN，憑證 ${TLS:-未設定}）"
+  if portal_installed; then
+    port="$(conf_value "$PORTAL_ETC/install.conf" PORT)"
+    st="$(systemctl is-active "rallydrs-web@$PORTAL_CODE" 2>/dev/null || true)"
+    hz="$(healthz_get "$port" "$PORTAL_ETC/app.env" 3 | grep -q '"ok"' && echo 正常 || echo 沒有回應)"
+    portal_running || st="已停止"
+    printf '  %-10s %-16s https://%-36s 127.0.0.1:%-6s 網頁 %-9s healthz %s\n' "入口" "平台入口" "$DOMAIN/" "$port" "${st:-?}" "$hz"
+  fi
   while read -r p; do
     [[ -n "$p" ]] || continue
     n=$((n + 1))
@@ -1868,7 +2835,7 @@ cmd_list() {
     name="$(conf_value "$ETC_BASE/$p/install.conf" NAME)"
     st="$(systemctl is-active "rallydrs-web@$p" 2>/dev/null || true)"
     hz="$(healthz_get "$port" "$ETC_BASE/$p/app.env" 3 | grep -q '"ok"' && echo 正常 || echo 沒有回應)"
-    printf '  %-10s %-16s https://%-36s 127.0.0.1:%-6s 網頁 %-9s healthz %s\n' "$p" "$name" "$p.$DOMAIN/" "$port" "${st:-?}" "$hz"
+    printf '  %-10s %-16s https://%-36s 127.0.0.1:%-6s 網頁 %-9s healthz %-8s 登入 %s\n' "$p" "$name" "$p.$DOMAIN/" "$port" "${st:-?}" "$hz" "$(auth_mode_of "$p")"
   done < <(projects)
   (( n )) || echo "  （沒有專案）安裝：sudo rallydrs --project <代號> install"
   return 0
@@ -1992,20 +2959,27 @@ perm_item() {  # perm_item 分組 名稱 路徑 期望權限（可多個，以 |
 
 cmd_doctor() {
   need_root
-  if [[ -z "${P:-}" ]]; then  # 沒有指定專案：主機與所有專案
+  if [[ -z "${P:-}" ]]; then  # 沒有指定專案：主機與平台入口，然後每個執行個體（入口在前）
     local p rc=0 list
-    list="$(projects)"
-    [[ -n "$list" ]] || { load_host_conf; echo "這台主機還沒有專案。安裝：sudo rallydrs --project <代號> install"; return 0; }
-    for p in $list; do ( load_host_conf; set_project "$p"; cmd_doctor ) || rc=1; echo; done
+    load_host_conf
+    list="$(instances)"
+    [[ -n "$list" ]] || { echo "這台主機還沒有專案。安裝：sudo rallydrs portal install，再 sudo rallydrs --project <代號> install"; return 0; }
+    ( doctor_host ) || rc=1
+    echo
+    for p in $list; do ( ALLOW_PORTAL=1; load_host_conf; set_project "$p"; cmd_doctor ) || rc=1; echo; done
     return $rc
   fi
   load_host_conf
+  [[ "$P" == "$PORTAL_CODE" ]] && ALLOW_PORTAL=1
   set_project "$P"
+  local RP="--project $P" mode=""
+  is_portal_p && RP="portal"
   N_OK=0; N_EVENT=0; N_WARN=0; N_FAIL=0; LAST_GROUP=""; ABNORMAL=()
-  echo "${B}Rally_DailyReportSys 健檢：專案 $P${N}  $(date '+%Y-%m-%d %H:%M:%S')  $(hostname)"
+  echo "${B}Rally_DailyReportSys 健檢：$(is_portal_p && echo 平台入口 || echo "專案 $P")${N}  $(date '+%Y-%m-%d %H:%M:%S')  $(hostname)"
   local g
-  if ! project_installed; then item fail "專案" "安裝" "專案 $P 尚未安裝" "sudo rallydrs --project $P install"; summary_doctor; return 1; fi
+  if ! project_installed; then item fail "專案" "安裝" "$(is_portal_p && echo 平台入口 || echo "專案 $P") 尚未安裝" "sudo rallydrs $RP install"; summary_doctor; return 1; fi
   load_project_conf
+  is_portal_p || mode="$(auth_mode_of "$P")"
 
   g="系統"
   # shellcheck disable=SC1091
@@ -2022,7 +2996,7 @@ cmd_doctor() {
     "確認防火牆允許 UDP 123 對外（chronyc sources 查看）；或改用公司時間伺服器：sudo rallydrs host-setup --ntp <伺服器>"; fi
 
   g="程式"
-  if [[ ! -f "$P_CODE/wsgi.py" ]]; then item fail "$g" "安裝位置" "$P_CODE 沒有程式" "sudo rallydrs --project $P install"; summary_doctor; return 1; fi
+  if [[ ! -f "$P_CODE/wsgi.py" ]]; then item fail "$g" "安裝位置" "$P_CODE 沒有程式" "sudo rallydrs $RP install"; summary_doctor; return 1; fi
   local rev behind=""
   rev="v$(cat "$P_CODE/VERSION" 2>/dev/null || echo ?) $(git -C "$P_CODE" log -1 --format='%h %cd' --date=format:'%Y-%m-%d' 2>/dev/null || echo 未知)"
   if timeout 15 git -C "$P_CODE" fetch -q origin "$BRANCH" 2>/dev/null; then
@@ -2030,14 +3004,16 @@ cmd_doctor() {
   fi
   if [[ -z "$behind" ]]; then item ok "$g" "版本" "$rev（無法連線檢查新版）"
   elif [[ "$behind" == 0 ]]; then item ok "$g" "版本" "$rev（最新）"
-  else item warn "$g" "版本" "$rev，有 $behind 個新版本" "sudo rallydrs --project $P upgrade（或系統設定 → 版本紀錄 → 升級）"; fi
+  else item warn "$g" "版本" "$rev，有 $behind 個新版本" "sudo rallydrs $RP upgrade（或系統設定 → 版本紀錄 → 升級）"; fi
   if "$P_VENV/bin/python" -c "import flask, flask_migrate, alembic, psycopg, reportlab, openpyxl, rapidocr, onnxruntime, anthropic, cryptography" 2>/dev/null; then
     item ok "$g" "Python 套件" "$("$P_VENV/bin/python" --version)"
-  else item fail "$g" "Python 套件" "缺少套件或虛擬環境損壞" "sudo rallydrs --project $P install"; fi
+  else item fail "$g" "Python 套件" "缺少套件或虛擬環境損壞" "sudo rallydrs $RP install"; fi
   local ver n dir
-  read -r ver n dir <<< "$(ocr_models "$P_VENV")"
-  if (( n >= 3 )); then item ok "$g" "OCR 模型" "$n 個模型檔"
-  else item fail "$g" "OCR 模型" "尚未下載（截圖第一次辨識時會失敗）" "sudo rallydrs --project $P install"; fi
+  if ! is_portal_p; then
+    read -r ver n dir <<< "$(ocr_models "$P_VENV")"
+    if (( n >= 3 )); then item ok "$g" "OCR 模型" "$n 個模型檔"
+    else item fail "$g" "OCR 模型" "尚未下載（截圖第一次辨識時會失敗）" "sudo rallydrs $RP install"; fi
+  fi
   local drift
   drift="$(host_drift "$P_CODE")"
   if [[ -z "$drift" ]]; then item ok "$g" "主機層檔案" "服務範本與 rallydrs 指令與這個版本一致"
@@ -2054,12 +3030,19 @@ cmd_doctor() {
     perm_item "$g" "文件格式設定檔" "$PROFILE_DIR" "750" "root:$P_USER" "$pfix"
     perm_item "$g" "profile.toml" "$PROFILE_DIR/profile.toml" "640" "root:$P_USER" "$pfix"
   fi
+  if is_portal_p; then
+    perm_item "$g" "設定資料夾" "$P_ETC" "750" "root:$P_USER" "sudo chown root:$P_USER $P_ETC && sudo chmod 750 $P_ETC"
+    perm_item "$g" "進入票金鑰" "$PORTAL_KEYS" "750" "root:$P_USER" "sudo chown -R root:$P_USER $PORTAL_KEYS && sudo chmod 750 $PORTAL_KEYS"
+    perm_item "$g" "專案登記資料" "$PORTAL_REG" "750" "root:$P_USER" "sudo rallydrs portal enroll --all"
+  elif [[ -f "$P_PUB" || "$mode" == portal ]]; then
+    perm_item "$g" "入口公鑰" "$P_PUB" "640" "root:$P_USER" "sudo rallydrs portal enroll --project $P"
+  fi
   local wr
   wr="$(find "$P_CODE" -path "$P_VENV" -prune -o ! -type l \( -perm -o+w -o ! -user root \) -print -quit 2>/dev/null)"
   if [[ -z "$wr" ]]; then item ok "$g" "程式目錄" "$P_CODE（root 擁有，服務帳號不能修改）"
-  else item fail "$g" "程式目錄" "$wr 不是 root 擁有或其他人可寫入" "sudo rallydrs --project $P install"; fi
+  else item fail "$g" "程式目錄" "$wr 不是 root 擁有或其他人可寫入" "sudo rallydrs $RP install"; fi
   if [[ "$(env_get "$P_ENV" SECRET_KEY | wc -c)" -gt 32 ]]; then item ok "$g" "SECRET_KEY" "已設定（這個專案專用）"
-  else item fail "$g" "SECRET_KEY" "沒有設定或太短" "在 $P_ENV 設定 SECRET_KEY=\$(openssl rand -hex 32)，再執行 sudo rallydrs --project $P restart"; fi
+  else item fail "$g" "SECRET_KEY" "沒有設定或太短" "在 $P_ENV 設定 SECRET_KEY=\$(openssl rand -hex 32)，再執行 sudo rallydrs $RP restart"; fi
 
   g="資料庫"
   if ! psql_q "SELECT 1" >/dev/null 2>&1; then
@@ -2069,10 +3052,10 @@ cmd_doctor() {
     su="$(psql_q "SELECT rolsuper FROM pg_roles WHERE rolname = '$P_DB'")"
     if [[ "$su" == f ]]; then item ok "$g" "角色" "$P_DB（不是超級使用者）"
     elif [[ "$su" == t ]]; then item fail "$g" "角色" "$P_DB 是超級使用者" "sudo -u postgres psql -c 'ALTER ROLE $P_DB NOSUPERUSER'"
-    else item fail "$g" "角色" "$P_DB 不存在" "sudo rallydrs --project $P install"; fi
+    else item fail "$g" "角色" "$P_DB 不存在" "sudo rallydrs $RP install"; fi
     coll="$(psql_q "SELECT datcollate FROM pg_database WHERE datname = '$P_DB'")"
     if [[ "$coll" == C ]]; then item ok "$g" "資料庫" "$P_DB（C 定序）"
-    elif [[ -z "$coll" ]]; then item fail "$g" "資料庫" "$P_DB 不存在" "sudo rallydrs --project $P install"
+    elif [[ -z "$coll" ]]; then item fail "$g" "資料庫" "$P_DB 不存在" "sudo rallydrs $RP install"
     else item warn "$g" "資料庫" "$P_DB 定序是 $coll（應為 C，排序會與舊版不同）"; fi
     pub="$(psql_q "SELECT has_database_privilege('public', '$P_DB', 'CONNECT')" 2>/dev/null || echo ?)"
     if [[ "$pub" == f ]]; then item ok "$g" "連線權限" "只有 $P_DB 能連線（PUBLIC 已撤銷）"
@@ -2080,7 +3063,7 @@ cmd_doctor() {
     local hba
     hba="${RALLYDRS_PG_HBA:-$(psql_q "SHOW hba_file")}"
     if grep -qE "^[[:space:]]*local[[:space:]]+${P_DB}[[:space:]]+${P_USER}[[:space:]]+peer" "$hba" 2>/dev/null; then item ok "$g" "pg_hba" "local $P_DB $P_USER peer"
-    else item warn "$g" "pg_hba" "沒有專案專用的 peer 規則" "sudo rallydrs --project $P install"; fi
+    else item warn "$g" "pg_hba" "沒有專案專用的 peer 規則" "sudo rallydrs $RP install"; fi
   fi
 
   # 應用程式內部檢查（設定、資料庫結構版本、備份工具、PDF、背景工作）
@@ -2093,13 +3076,17 @@ import json, sys
 for x in json.load(sys.stdin):
     print("\t".join(str(x[k]).replace("\t", " ").replace("\n", " ") for k in ("status", "group", "name", "detail", "fix")))')
   else
-    item fail "應用程式" "啟動" "應用程式無法載入" "sudo rallydrs --project $P flask doctor-json 查看錯誤"
+    item fail "應用程式" "啟動" "應用程式無法載入" "sudo rallydrs $RP flask doctor-json 查看錯誤"
     storage_item "$P_LIB"
   fi
 
   g="服務"
-  local s
-  for s in "${P_UNITS[@]}" nginx postgresql; do
+  local s units=("${P_UNITS[@]}")
+  is_portal_p && units+=("$PORTAL_API_UNIT")
+  if is_portal_p && [[ "$PORTAL_STOPPED" == 1 ]]; then
+    item warn "$g" "平台入口" "已停止（rallydrs portal stop）：$DOMAIN 顯示替代頁，使用者無法進入專案" "sudo rallydrs portal start"
+  fi
+  for s in "${units[@]}" nginx postgresql; do
     local active errs restarts
     active="$(systemctl is-active "$s" 2>/dev/null || true)"
     errs="$(journalctl -u "$s" -p err --since '-1h' -q --no-pager 2>/dev/null | wc -l)"
@@ -2111,6 +3098,14 @@ for x in json.load(sys.stdin):
   done
   if [[ "$(systemctl is-enabled "$P_TARGET" 2>/dev/null)" == enabled ]]; then item ok "$g" "$P_TARGET" "開機自動啟動"
   else item warn "$g" "$P_TARGET" "開機不會自動啟動" "sudo systemctl enable $P_TARGET"; fi
+  if is_portal_p; then
+    for s in "rallydrs-ocr@$P.service" "rallydrs-ai@$P.service"; do
+      if [[ "$(systemctl is-enabled "$s" 2>/dev/null)" == masked ]]; then item ok "$g" "$s" "已遮蔽（入口沒有 OCR、AI）"
+      else item warn "$g" "$s" "沒有遮蔽" "sudo systemctl mask --now $s"; fi
+    done
+    if [[ "$(systemctl is-active "$PORTAL_TLS_PATH" 2>/dev/null)" == active ]]; then item ok "$g" "憑證觸發器" "$PORTAL_TLS_PATH 等待中"
+    else item warn "$g" "憑證觸發器" "未啟用：入口後台上傳的 HTTPS 憑證不會套用" "sudo systemctl enable --now $PORTAL_TLS_PATH"; fi
+  fi
   if [[ "$(systemctl is-active "rallydrs-upgrade@$P.path" 2>/dev/null)" == active ]]; then item ok "$g" "網頁升級觸發器" "rallydrs-upgrade@$P.path 等待中"
   else item warn "$g" "網頁升級觸發器" "未啟用：系統設定頁的「升級」按鈕不會動作" "sudo systemctl enable --now rallydrs-upgrade@$P.path"; fi
 
@@ -2124,9 +3119,20 @@ for x in json.load(sys.stdin):
   body="$(curl --noproxy "*" -sk -m 10 "${via[@]}" "https://$P_HOSTNAME/healthz" 2>/dev/null || true)"
   if [[ -n "$body" ]] && healthz_ok "$body"; then item ok "$g" "經由 nginx" "https://$P_HOSTNAME/healthz 正常"
   else item fail "$g" "經由 nginx" "https://$P_HOSTNAME/healthz 沒有正常回應" "sudo nginx -t；確認 $P_NGINX 的 proxy_pass 是 127.0.0.1:$PORT"; fi
-  code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
-  if [[ "$code" == 200 ]]; then item ok "$g" "登入頁" "https://$P_HOSTNAME/login（HTTP $code）"
-  else item fail "$g" "登入頁" "https://$P_HOSTNAME/login 回應 HTTP $code" "sudo nginx -t；sudo systemctl status nginx rallydrs-web@$P"; fi
+  if [[ "$mode" == portal ]]; then
+    # 入口登入：/login 轉到 /portal/start；/portal/enter 只接受 POST
+    local loc
+    loc="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
+    if [[ "$loc" == 30[23]*"/portal/start"* ]]; then item ok "$g" "登入頁" "https://$P_HOSTNAME/login 轉到入口（HTTP ${loc%% *}）"
+    else item fail "$g" "登入頁" "https://$P_HOSTNAME/login 應轉到 /portal/start，實際 HTTP ${loc}" "sudo rallydrs $RP restart；確認 app.env 的 AUTH_MODE=portal"; fi
+    code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$P_HOSTNAME/portal/enter" 2>/dev/null || echo 000)"
+    if [[ "$code" == 405 ]]; then item ok "$g" "入口進入點" "/portal/enter 只接受 POST（HTTP 405）"
+    else item fail "$g" "入口進入點" "/portal/enter（GET）回應 HTTP $code，應為 405" "sudo nginx -t；sudo rallydrs $RP install"; fi
+  else
+    code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
+    if [[ "$code" == 200 ]]; then item ok "$g" "登入頁" "https://$P_HOSTNAME/login（HTTP $code）"
+    else item fail "$g" "登入頁" "https://$P_HOSTNAME/login 回應 HTTP $code" "sudo nginx -t；sudo systemctl status nginx rallydrs-web@$P"; fi
+  fi
   code="$(curl --noproxy "*" -s -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "http://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
   item "$([[ "$code" == 301 ]] && echo ok || echo warn)" "$g" "HTTP 轉 HTTPS" "HTTP $code" "sudo rallydrs host-setup"
   if [[ -f "$TLS_CERT" ]]; then
@@ -2140,12 +3146,135 @@ for x in json.load(sys.stdin):
   else item fail "$g" "憑證" "沒有主機憑證" "sudo rallydrs host-setup"; fi
   hdr="$(curl --noproxy "*" -skI -m 10 "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null | tr -d '\r')"
   if grep -qi '^x-content-type-options: nosniff' <<<"$hdr" && grep -qi '^x-frame-options' <<<"$hdr"; then item ok "$g" "安全標頭" "nosniff、X-Frame-Options"
-  else item warn "$g" "安全標頭" "缺少" "sudo rallydrs --project $P install"; fi
+  else item warn "$g" "安全標頭" "缺少" "sudo rallydrs $RP install"; fi
   if [[ "$TLS" == custom ]]; then
     if grep -qi '^strict-transport-security' <<<"$hdr"; then item ok "$g" "HSTS" "已送出（公司 CA 憑證）"
     else item warn "$g" "HSTS" "使用公司 CA 憑證但沒有送出 HSTS" "sudo rallydrs host-setup"; fi
   fi
 
+  summary_doctor
+}
+
+doctor_host() {  # 主機層與平台入口（rallydrs doctor 不指定專案時，最先檢查）
+  N_OK=0; N_EVENT=0; N_WARN=0; N_FAIL=0; LAST_GROUP=""; ABNORMAL=()
+  echo "${B}Rally_DailyReportSys 健檢：主機與平台入口${N}  $(date '+%Y-%m-%d %H:%M:%S')  $(hostname)"
+  local g p n f kid list bad=() out
+  g="主機"
+  if getent group "$PORTAL_CLIENT_GROUP" >/dev/null; then
+    out="$(getent group "$PORTAL_CLIENT_GROUP" | cut -d: -f4)"
+    if [[ -z "$out" ]]; then item ok "$g" "入口用戶端群組" "$PORTAL_CLIENT_GROUP（沒有成員；專案服務在 unit 中取得）"
+    else item danger "$g" "入口用戶端群組" "$PORTAL_CLIENT_GROUP 有成員 $out（任何成員都能連到入口內部 API）" "sudo gpasswd -d <帳號> $PORTAL_CLIENT_GROUP"; fi
+  else item fail "$g" "入口用戶端群組" "$PORTAL_CLIENT_GROUP 不存在（專案的網頁與維護服務無法啟動）" "sudo rallydrs host-setup"; fi
+  n="$(cat "$NGINX_DIR"/sites-enabled/* 2>/dev/null | grep -cE "^[[:space:]]*server_name[[:space:]]+${DOMAIN//./\\.};" || true)"
+  if [[ "$n" == 1 ]]; then item ok "$g" "nginx：$DOMAIN" "只有一個 HTTPS 站台"
+  else item fail "$g" "nginx：$DOMAIN" "HTTPS 站台 $n 個（應為 1：平台入口或靜態入口頁）" "sudo rallydrs host-setup"; fi
+  if [[ -f "$TLS_CERT" ]]; then
+    bad=()
+    cert_covers "$TLS_CERT" "$DOMAIN" || bad+=("$DOMAIN")
+    for p in $(projects); do cert_covers "$TLS_CERT" "$p.$DOMAIN" || bad+=("$p.$DOMAIN"); done
+    if ((${#bad[@]} == 0)); then item ok "$g" "憑證涵蓋" "$DOMAIN 與所有專案網址"
+    else item fail "$g" "憑證涵蓋" "不包含 ${bad[*]}" "sudo rallydrs host-tls --cert <涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證> --key <私鑰>"; fi
+  else item fail "$g" "憑證" "沒有主機憑證" "sudo rallydrs host-setup"; fi
+  if ! portal_installed; then
+    item event "平台入口" "安裝" "尚未安裝（各專案使用自己的登入）" "sudo rallydrs portal install --platform-group \"<平台管理員 AD 群組 DN>\""
+    summary_doctor
+    return
+  fi
+
+  g="平台入口：服務"
+  local u st en
+  for u in "rallydrs-web@$PORTAL_CODE" "rallydrs-maint@$PORTAL_CODE" "$PORTAL_API_UNIT"; do
+    st="$(systemctl is-active "$u" 2>/dev/null || true)"
+    n="$(systemctl show -p NRestarts --value "$u" 2>/dev/null || echo 0)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    if [[ "$st" != active ]]; then
+      if portal_running; then item fail "$g" "$u" "${st:-unknown}" "sudo systemctl restart $u；sudo journalctl -u $u -n 50"
+      else item warn "$g" "$u" "已停止（rallydrs portal stop）" "sudo rallydrs portal start"; fi
+    elif (( n > 3 )); then item warn "$g" "$u" "執行中；重啟 $n 次" "sudo journalctl -u $u -p err --since -1h"
+    else item ok "$g" "$u" "執行中"; fi
+  done
+  en="$(systemctl is-enabled "$PORTAL_API_UNIT" 2>/dev/null || true)"
+  [[ "$en" == enabled ]] && item ok "$g" "開機自動啟動" "$PORTAL_API_UNIT" \
+    || item warn "$g" "開機自動啟動" "$PORTAL_API_UNIT：${en:-未知}" "sudo systemctl enable $PORTAL_API_UNIT"
+  for u in "rallydrs-ocr@$PORTAL_CODE.service" "rallydrs-ai@$PORTAL_CODE.service"; do
+    [[ "$(systemctl is-enabled "$u" 2>/dev/null)" == masked ]] && item ok "$g" "$u" "已遮蔽" \
+      || item warn "$g" "$u" "沒有遮蔽" "sudo systemctl mask --now $u"
+  done
+
+  g="平台入口：權限"
+  perm_item "$g" "設定資料夾" "$PORTAL_ETC" "750" "root:rallydrs_portal" "sudo chown root:rallydrs_portal $PORTAL_ETC && sudo chmod 750 $PORTAL_ETC"
+  perm_item "$g" "app.env" "$PORTAL_ETC/app.env" "640|600" "root:rallydrs_portal" "sudo chown root:rallydrs_portal $PORTAL_ETC/app.env && sudo chmod 640 $PORTAL_ETC/app.env"
+  perm_item "$g" "install.conf" "$PORTAL_ETC/install.conf" "600" "root:root" "sudo chmod 600 $PORTAL_ETC/install.conf"
+  perm_item "$g" "進入票金鑰" "$PORTAL_KEYS" "750" "root:rallydrs_portal" "sudo chown -R root:rallydrs_portal $PORTAL_KEYS && sudo chmod 750 $PORTAL_KEYS"
+  perm_item "$g" "專案登記資料" "$PORTAL_REG" "750" "root:rallydrs_portal" "sudo rallydrs portal enroll --all"
+  perm_item "$g" "socket 資料夾" "$PORTAL_SOCK_DIR" "750" "rallydrs_portal:$PORTAL_CLIENT_GROUP" "sudo rallydrs host-setup（或 sudo systemd-tmpfiles --create $TMPFILES）"
+  perm_item "$g" "nginx 設定（含代理權杖）" "$PORTAL_NGINX" "600" "root:root" "sudo rallydrs portal install"
+  bad=()
+  while IFS= read -r -d '' f; do
+    [[ "$(stat -c '%a %U:%G' "$f")" == "640 root:rallydrs_portal" ]] || bad+=("$f")
+  done < <(find "$PORTAL_KEYS" -mindepth 2 -maxdepth 2 -type f -print0 2>/dev/null)
+  ((${#bad[@]} == 0)) && item ok "$g" "金鑰檔" "0640 root:rallydrs_portal" \
+    || item fail "$g" "金鑰檔" "${bad[*]} 權限不正確" "sudo chown root:rallydrs_portal <檔案> && sudo chmod 640 <檔案>"
+
+  g="平台入口：隔離"
+  out="$(id -nG rallydrs_portal 2>/dev/null | tr ' ' '\n' | grep -E '^rallydrs_' | grep -vx rallydrs_portal | paste -sd ' ' || true)"
+  [[ -z "$out" ]] && item ok "$g" "入口帳號的群組" "不在任何專案的群組" \
+    || item danger "$g" "入口帳號的群組" "rallydrs_portal 在 $out（可讀專案的檔案）" "sudo gpasswd -d rallydrs_portal <群組>"
+  bad=()
+  for p in $(projects); do
+    id -nG "rallydrs_$p" 2>/dev/null | tr ' ' '\n' | grep -qxE "rallydrs_portal|$PORTAL_CLIENT_GROUP" && bad+=("rallydrs_$p")
+  done
+  ((${#bad[@]} == 0)) && item ok "$g" "專案帳號的群組" "沒有專案帳號在入口的群組（/etc/group）" \
+    || item danger "$g" "專案帳號的群組" "${bad[*]} 在 rallydrs_portal 或 $PORTAL_CLIENT_GROUP 群組" "sudo gpasswd -d <帳號> <群組>"
+  if psql_q "SELECT 1" >/dev/null 2>&1; then
+    bad=()
+    [[ "$(psql_q "SELECT rolsuper FROM pg_roles WHERE rolname = 'rallydrs_portal'")" == f ]] || bad+=("rallydrs_portal 是超級使用者或不存在")
+    for p in $(projects); do
+      [[ "$(psql_q "SELECT has_database_privilege('rallydrs_portal', 'rallydrs_$p', 'CONNECT')" 2>/dev/null)" == t ]] && bad+=("rallydrs_portal → rallydrs_$p")
+      [[ "$(psql_q "SELECT has_database_privilege('rallydrs_$p', 'rallydrs_portal', 'CONNECT')" 2>/dev/null)" == t ]] && bad+=("rallydrs_$p → rallydrs_portal")
+    done
+    ((${#bad[@]} == 0)) && item ok "$g" "資料庫權限" "入口與專案互相不能連線" \
+      || item danger "$g" "資料庫權限" "${bad[*]}" "sudo rallydrs portal install；sudo rallydrs --project <專案> install（重新撤銷 PUBLIC 的連線權限）"
+  else item fail "$g" "資料庫權限" "PostgreSQL 沒有回應" "sudo systemctl restart postgresql"; fi
+
+  g="平台入口：金鑰與登記"
+  list="$(projects)"
+  for p in $list; do
+    kid="$(active_kid "$p")"
+    if [[ -z "$kid" ]]; then item fail "$g" "$p 金鑰" "沒有入口金鑰（使用者無法從入口進入）" "sudo rallydrs portal enroll --project $p"; continue; fi
+    if pub_kids "$p" | grep -qxF "$kid"; then item ok "$g" "$p 金鑰" "kid $kid（portal.pub $(pub_kids "$p" | wc -l) 把）"
+    else item fail "$g" "$p 金鑰" "portal.pub 沒有入口目前使用的公鑰 $kid" "sudo rallydrs portal enroll --project $p"; fi
+    out="$(find "$ETC_BASE/$p" -xdev -type f -size -1024k -exec grep -l -- 'PRIVATE KEY-----' {} + 2>/dev/null | head -n3 | paste -sd ' ' || true)"
+    [[ -z "$out" ]] || item danger "$g" "$p 私鑰" "專案的設定資料夾有私鑰檔：$out（專案不應持有任何私鑰）" "確認來源後刪除，並執行 sudo rallydrs portal rotate-key --project $p"
+    f="$PORTAL_REG/$p.json"
+    if [[ ! -f "$f" ]]; then item fail "$g" "$p 登記" "沒有登記資料（入口看不到這個專案）" "sudo rallydrs portal enroll --project $p"; continue; fi
+    out="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d.get("auth_mode", ""))' "$f" 2>/dev/null || echo ?)"
+    if [[ "$out" != "$(auth_mode_of "$p")" ]]; then
+      item warn "$g" "$p 登記" "登記的登入方式 $out 與專案 $(auth_mode_of "$p") 不同" "sudo rallydrs portal enroll --project $p"
+    else item ok "$g" "$p 登記" "登入方式 $out、進入票版本 $(json_protocols < "$f")"; fi
+  done
+  for f in "$PORTAL_REG"/*.json; do
+    [[ -f "$f" ]] || continue
+    p="$(basename "$f" .json)"
+    grep -qxF "$p" <<<"$list" || item warn "$g" "$p 登記" "專案 $p 不在這台主機，登記資料還在" "sudo rm $f"
+  done
+
+  g="平台入口：連線"
+  local mine other
+  mine="$(code_protocols rallydrs_portal "$OPT_BASE/$PORTAL_CODE" "$OPT_BASE/$PORTAL_CODE/.venv")"
+  for p in $list; do
+    [[ "$(auth_mode_of "$p")" == portal ]] || continue
+    other="$(portal_api_as "rallydrs_$p" /v1/hello | json_protocols portal-api)"
+    if [[ -z "$other" ]]; then item fail "$g" "$p 內部 API" "rallydrs_$p 連不到 $PORTAL_SOCK" "sudo systemctl status $PORTAL_API_UNIT；sudo rallydrs --project $p restart"
+    elif ! common_protocol "$other" "$(json_protocols < "$PORTAL_REG/$p.json" 2>/dev/null)"; then
+      item fail "$g" "$p 進入票版本" "入口 $other／專案 $(json_protocols < "$PORTAL_REG/$p.json" 2>/dev/null) 沒有共同的版本" "先升級較舊的一方（sudo rallydrs portal upgrade 或 sudo rallydrs --project $p upgrade）"
+    else item ok "$g" "$p 內部 API" "可連線（入口進入票版本 ${mine:-$other}）"; fi
+  done
+  if [[ -S "$PORTAL_SOCK" ]] && portal_api_as nobody /v1/hello >/dev/null; then
+    item danger "$g" "其他帳號" "nobody 可以連到 $PORTAL_SOCK" "sudo systemd-tmpfiles --create $TMPFILES（資料夾 0750 rallydrs_portal:$PORTAL_CLIENT_GROUP）"
+  else item ok "$g" "其他帳號" "nobody 不能連到內部 API"; fi
+  out="$(cmd_audit_reconcile --days 7 2>&1)" && item ok "$g" "進入紀錄比對" "$(tail -n1 <<<"$out")" \
+    || item danger "$g" "進入紀錄比對" "$(grep -F '[危險]' <<<"$out" | sed 's/\x1b\[[0-9;]*m//g' | head -n1 | sed 's/^\[危險\] *//')；$(tail -n1 <<<"$out")" \
+       "sudo rallydrs audit-reconcile --days 7；確認後 sudo rallydrs portal rotate-key --all"
   summary_doctor
 }
 
@@ -2435,7 +3564,7 @@ legacy_app_env() {
   [[ "$(env_get "$P_ENV" SECRET_KEY)" == "$(env_get "$SNAP/legacy.env" SECRET_KEY)" ]] || die "SECRET_KEY 沿用失敗（解析結果不同）"
   info "SECRET_KEY 已沿用（sha256 $(env_get "$P_ENV" SECRET_KEY | sha256sum | cut -c1-12)… 與舊版相同）"
   # 其他舊版設定（例如 LDAP_CA_CERT）原樣帶到這個專案的 app.env，舊路徑改成新路徑
-  local managed=" SECRET_KEY DATABASE_URL PUBLIC_URL BEHIND_PROXY COOKIE_SECURE DR_PROJECT DR_PROJECT_NAME DR_PROFILE DR_PROFILE_DIR DR_INSTANCE_DIR DR_DIR DR_BACKUP_DIR UPGRADE_STATE_DIR DR_NO_DOTENV DR_PORT DR_WEB_WORKERS DR_PROXY_TOKEN FLASK_DEBUG "
+  local managed=" SECRET_KEY DATABASE_URL PUBLIC_URL BEHIND_PROXY COOKIE_SECURE DR_PROJECT DR_PROJECT_NAME DR_PROFILE DR_PROFILE_DIR DR_INSTANCE_DIR DR_DIR DR_BACKUP_DIR UPGRADE_STATE_DIR DR_NO_DOTENV DR_PORT DR_WEB_WORKERS DR_PROXY_TOKEN FLASK_DEBUG DR_PORTAL_URL DR_PORTAL_PUBKEY_FILE DR_PORTAL_SOCKET DR_KIND DR_PORTAL_DOMAIN DR_PORTAL_KEYS_DIR DR_PORTAL_REGISTRY_DIR "
   read_envfile "$SNAP/legacy.env"
   for kv in "${ENVV[@]}"; do
     k="${kv%%=*}"
@@ -2616,6 +3745,7 @@ cmd_migrate_legacy() {
   validate_project_conf
   alloc_port
   create_project_user
+  FORCE_LDAP=1         # 轉換結果一律是本機登入（AUTH_MODE=ldap），改用入口登入是之後的步驟
   stop_project_units   # 上次未完成的轉換可能已啟動新服務：root 操作資料夾前先停止
   legacy_clone
   legacy_guard_script
@@ -2634,6 +3764,8 @@ cmd_migrate_legacy() {
   legacy_create_db
   legacy_convert
   legacy_park_db
+  # 舊版的登入中工作階段不帶過來（轉換程式已清除；再確認一次，可重跑）
+  psql_q "DELETE FROM user_session" "$P_DB" >/dev/null 2>&1 || true
   db_migrate
   init_admin   # 舊版已有本機緊急帳號時不變更
   if [[ "$(st_get RESET_BACKUP_SETTING)" == 1 ]] && ! st_done backup_setting_reset; then
@@ -2668,6 +3800,15 @@ cmd_migrate_legacy() {
   fi
   echo "  [ ] 用 IP 或其他名稱（例如完整網域名稱）連線會被拒絕、不會轉址：請使用者一律改用 https://$P_HOSTNAME/"
   echo "      （其他舊名稱可加到 $P_CONF 的 LEGACY_HOSTS，以逗號分隔，再執行 sudo rallydrs --project $P install）"
+  echo
+  echo "${B}改用平台入口登入（v5.2.0，確認轉換結果正常後再做）${N}："
+  echo "  1. sudo rallydrs host-setup"
+  echo "  2. sudo rallydrs portal install --import-from $P --platform-group \"<平台管理員 AD 群組 DN>\""
+  echo "  3. sudo rallydrs portal import --project $P --emergency-accounts --dry-run（確認後去掉 --dry-run；本機緊急帳號成為平台緊急帳號）"
+  echo "  4. 以平台帳號登入 https://$DOMAIN/admin，確認帳號管理"
+  echo "  5. sudo rallydrs --project $P portal-enable"
+  echo "  6. sudo rallydrs doctor"
+  echo "  （安裝平台入口後就不能再用 rollback-legacy 退回舊版）"
   echo
   cmd_doctor || true
 }
@@ -2744,6 +3885,9 @@ cmd_rollback_legacy() {
   need_root
   lock_host
   load_host_conf
+  if portal_installed; then
+    die "這台主機已安裝平台入口，無法退回單一系統的舊版。先執行 sudo rallydrs --project ${P:-<專案>} portal-disable 與 sudo rallydrs portal remove"
+  fi
   SNAP="$(find_snapshot "${P:-}")"
   [[ -n "$SNAP" ]] || die "找不到轉換快照（$LIB_BASE/_legacy-*），沒有可以退回的轉換。"
   set_project "$(st_get PROJECT)"
@@ -2838,6 +3982,55 @@ cmd_rollback_legacy() {
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
+PORTAL_SELF_CMDS="install upgrade web-upgrade _post_upgrade backup restore restart status doctor check flask rescue-link stop start remove"
+
+main_portal() {  # rallydrs portal <指令>（--project 是 enroll / rotate-key / import 的對象專案）
+  local sub="${1:-}"
+  shift || true
+  load_host_conf
+  case "$sub" in
+    ""|-h|--help|help) usage; return 0 ;;
+    enroll) cmd_portal_enroll "$@"; return ;;
+    rotate-key) cmd_portal_rotate_key "$@"; return ;;
+    import) cmd_portal_import "$@"; return ;;
+  esac
+  [[ " $PORTAL_SELF_CMDS " == *" $sub "* ]] || die "rallydrs portal 不認得的指令 $sub（rallydrs --help 查看說明）"
+  [[ -z "${PORTAL_TARGET:-}" || "$sub" == flask ]] || die "rallydrs portal $sub 不需要 --project"
+  ALLOW_PORTAL=1
+  export ALLOW_PORTAL
+  set_project "$PORTAL_CODE"
+  case "$sub" in
+    stop) cmd_portal_stop ;;
+    start) cmd_portal_start ;;
+    remove) cmd_portal_remove "$@" ;;
+    *) run_instance_cmd "$sub" "$@" ;;
+  esac
+}
+
+run_instance_cmd() {  # run_instance_cmd <指令> 參數…：專案或平台入口（已 set_project）
+  local cmd="$1"
+  shift
+  case "$cmd" in
+    install) if is_portal_p; then cmd_portal_install "$@"; else cmd_install "$@"; fi ;;
+    upgrade) cmd_upgrade "$@" ;;
+    _post_upgrade) cmd_post_upgrade ;;
+    web-upgrade) cmd_web_upgrade ;;
+    backup) cmd_backup "$@" ;;
+    restore) cmd_restore "$@" ;;
+    restart) cmd_restart ;;
+    status) cmd_status ;;
+    doctor|check) need_root; cmd_doctor ;;
+    flask) need_root; need_project; flask_p "$@" ;;
+    rescue-link) cmd_rescue_link "$@" ;;
+    template) is_portal_p && die "平台入口沒有 CheckList 範本"; cmd_template "$@" ;;
+    profile) is_portal_p && die "平台入口沒有文件格式設定檔"; cmd_profile "$@" ;;
+    pdf-verify) is_portal_p && die "平台入口沒有日報 PDF"; cmd_pdf_verify "$@" ;;
+    portal-enable) cmd_portal_enable "$@" ;;
+    portal-disable) cmd_portal_disable "$@" ;;
+    *) die "不認得的指令 $cmd（rallydrs --help 查看說明）" ;;
+  esac
+}
+
 main() {
   local cmd="" args=() proj=""
   while (($#)); do
@@ -2849,6 +4042,8 @@ main() {
     if [[ -z "$cmd" ]]; then
       cmd="$1"; shift
       if [[ "$cmd" == flask ]]; then args=("$@"); break; fi
+      # rallydrs portal flask …：flask 的參數原樣交給 flask（例如 grant-admin --project <p>）
+      if [[ "$cmd" == portal && "${1:-}" == flask ]]; then args=("$@"); break; fi
       continue
     fi
     args+=("$1"); shift
@@ -2856,32 +4051,34 @@ main() {
   P=""
   case "$cmd" in
     ""|-h|--help|help) usage; return 0 ;;
+    portal) PORTAL_TARGET="$proj"; main_portal "${args[@]}"; return ;;
     host-setup) cmd_host_setup "${args[@]}"; return ;;
     host-tls) cmd_host_tls "${args[@]}"; return ;;
     list) cmd_list; return ;;
+    audit-reconcile) PORTAL_TARGET="$proj"; cmd_audit_reconcile "${args[@]}"; return ;;
     rollback-legacy) [[ -n "$proj" ]] && P="$proj"; cmd_rollback_legacy; return ;;
-    doctor|check) need_root; [[ -n "$proj" ]] && { load_host_conf; set_project "$proj"; }; cmd_doctor; return ;;
     migrate-legacy) [[ -n "$proj" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--repo <Git 來源>] [--branch <分支>] [--skip-dns-check]"; P="$proj"; cmd_migrate_legacy "${args[@]}"; return ;;
+  esac
+  # 服務範本（rallydrs-upgrade@portal）與升級交接以 --project portal 呼叫：只接受入口本身的指令
+  if [[ "$proj" == "$PORTAL_CODE" ]]; then
+    [[ " $PORTAL_SELF_CMDS " == *" $cmd "* ]] || die "portal 是平台入口：sudo rallydrs portal <指令>（rallydrs --help 查看說明）"
+    ALLOW_PORTAL=1
+    export ALLOW_PORTAL
+  fi
+  case "$cmd" in
+    doctor|check) need_root; [[ -n "$proj" ]] && { load_host_conf; set_project "$proj"; }; cmd_doctor; return ;;
   esac
   [[ -n "$proj" ]] || die "指令 $cmd 需要 --project <專案代號>（這台主機的專案：$(projects | tr '\n' ' ')）"
   load_host_conf
   set_project "$proj"
   case "$cmd" in
-    install) cmd_install "${args[@]}" ;;
-    upgrade) cmd_upgrade "${args[@]}" ;;
-    _post_upgrade) cmd_post_upgrade ;;
-    web-upgrade) cmd_web_upgrade ;;
-    backup) cmd_backup "${args[@]}" ;;
-    restore) cmd_restore "${args[@]}" ;;
-    template) cmd_template "${args[@]}" ;;
-    restart) cmd_restart ;;
-    status) cmd_status ;;
-    flask) need_root; need_project; flask_p "${args[@]}" ;;
-    profile) cmd_profile "${args[@]}" ;;
-    pdf-verify) cmd_pdf_verify "${args[@]}" ;;
-    *) die "不認得的指令 $cmd（rallydrs --help 查看說明）" ;;
+    stop|start|remove) is_portal_p || die "不認得的指令 $cmd（rallydrs --help 查看說明）"; main_portal "$cmd" "${args[@]}" ;;
+    *) run_instance_cmd "$cmd" "${args[@]}" ;;
   esac
 }
+
+# 測試（tests/test_host_script.py）以 source 載入函式，不執行 main
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 main "$@"
 exit $?

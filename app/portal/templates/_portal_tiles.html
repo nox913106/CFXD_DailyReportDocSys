@@ -1,0 +1,8 @@
+{# 手機、平板（MOB-03）：平台管理員的待辦數字卡 #}
+{% if admin %}
+<nav class="m-only m-tiles">
+  <a href="{{ url_for('portal.accounts', pending=1) }}" class="{{ 'hot' if pending }}"><b>{{ pending }}</b>等待開通</a>
+  <a href="{{ url_for('settings.index') }}" class="{{ 'bad' if health_alert }}"><b>{{ health_alert['items']|length if health_alert else 0 }}</b>健康檢查</a>
+  <a href="{{ url_for('portal.projects') }}" class="{{ 'bad' if attention }}"><b>{{ attention }}</b>專案異常</a>
+</nav>
+{% endif %}

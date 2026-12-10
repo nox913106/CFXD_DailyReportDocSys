@@ -179,6 +179,7 @@ APP_PORT = int(os.environ.get("STAB_APP_PORT", "8000"))
 WEB_PORT = int(os.environ.get("STAB_WEB_PORT", "19999"))
 DATA_DIR = os.environ.get("STAB_DATA", "/var/lib/stab-monitor")
 RALLYDRS_ETC = os.environ.get("STAB_RALLYDRS_ETC", "/etc/rallydrs")
+RESERVED_CODES = {"portal", "www", "admin", "api", "static", "host", "src"}  # 與 scripts/rallydrs.sh 相同
 APP_DIR = os.environ.get("STAB_APP_DIR") or ("/var/lib/rallydrs" if os.path.isdir("/var/lib/rallydrs") else "/opt/dailyreport")
 KEEP_DAYS = 31
 INTERVAL = 60
@@ -191,8 +192,10 @@ lock = threading.Lock()
 
 def discover():
     """(服務清單, 網站清單)。網站 = [(名稱, 主機名稱)]；主機名稱為 None 時是 v4 的 http://127.0.0.1:APP_PORT。"""
-    projs = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(RALLYDRS_ETC, "*", "install.conf")))
-    if not projs:
+    found = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(RALLYDRS_ETC, "*", "install.conf")))
+    portal = "portal" in found  # 平台入口（v5.2.0）：網頁、維護與內部 API，沒有 OCR、AI
+    projs = [p for p in found if p not in RESERVED_CODES]
+    if not projs and not portal:
         return list(LEGACY_SERVICES), [("dailyreport", None)]
     domain = "drs.rallytech.com.tw"
     try:
@@ -203,8 +206,9 @@ def discover():
                     domain = m.group(1)
     except OSError:
         pass
-    svcs = [f"rallydrs-{k}@{p}" for p in projs for k in ("web", "ocr", "ai", "maint")] + ["nginx", "postgresql"]
-    return svcs, [(p, f"{p}.{domain}") for p in projs]
+    svcs = (["rallydrs-web@portal", "rallydrs-maint@portal", "rallydrs-portal-api"] if portal else []) \
+        + [f"rallydrs-{k}@{p}" for p in projs for k in ("web", "ocr", "ai", "maint")] + ["nginx", "postgresql"]
+    return svcs, ([("portal", domain)] if portal else []) + [(p, f"{p}.{domain}") for p in projs]
 
 
 SERVICES, TARGETS = discover()

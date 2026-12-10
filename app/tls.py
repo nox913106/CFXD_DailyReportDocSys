@@ -8,6 +8,8 @@ HSTS 也在主機層，只能由主機管理員以 root 執行 `rallydrs host-tl
 與使用者瀏覽器看到的是同一張，並說明主機上的更換步驟。
 """
 
+import json
+import os
 import socket
 import ssl
 from datetime import datetime, timezone
@@ -43,9 +45,13 @@ def _describe(cert):
 
 
 def hostname():
-    """這個專案的網址主機名稱（PUBLIC_URL，例如 cfxd.drs.rallytech.com.tw）；沒有設定時為空字串。"""
+    """這個專案的網址主機名稱（PUBLIC_URL，例如 cfxd.drs.rallytech.com.tw）；平台入口沒有 PUBLIC_URL 時用入口網址；
+    沒有設定時為空字串。"""
+    url = current_app.config.get("PUBLIC_URL") or ""
+    if not url and naming.is_portal():
+        url = naming.portal_url()
     try:
-        return (urlsplit(current_app.config.get("PUBLIC_URL") or "").hostname or "").lower()
+        return (urlsplit(url).hostname or "").lower()
     except ValueError:
         return ""
 
@@ -91,7 +97,163 @@ def current_cert(host="127.0.0.1", port=443, server_name=None):
 
 
 def page_context():
-    """設定頁用：憑證資訊、這個專案的主機名稱、主機上更換憑證的指令。"""
+    """設定頁用：憑證資訊、這個專案的主機名稱、主機上更換憑證的指令；平台入口另有上傳要求的狀態與需要涵蓋的名稱。"""
     host = hostname()
-    return {"cert": current_cert(server_name=host), "hostname": host, "project": naming.project(),
-            "host_cmds": HOST_TLS_CMDS}
+    ctx = {"cert": current_cert(server_name=host), "hostname": host, "project": naming.project(),
+           "host_cmds": HOST_TLS_CMDS}
+    if naming.is_portal():
+        ctx["upload"] = state()
+        ctx["required"] = required_hosts()
+        ctx["limits"] = (MAX_CERT // 1024, MAX_KEY // 1024)
+        if ctx["cert"]:
+            ctx["uncovered"] = [h for h in ctx["required"] if not covers(ctx["cert"]["names"], h)]
+    return ctx
+
+
+# ---------------------------------------------------------------- 平台入口：上傳憑證（U6，SPEC §12.6）
+#
+# 網頁服務沒有 root 權限，不能改 nginx：通過檢查後把憑證與私鑰寫到 <instance>/tls_request/（0700、umask 077），
+# 最後才以 rename 產生 request.json。主機上的 rallydrs-tls.path 看到 request.json 就以 root 執行
+# `rallydrs host-tls --from-request`（再檢查一次 → 舊憑證留 .previous → 安裝 → nginx -t 通過才 reload，失敗還原），
+# 結果寫在 <UPGRADE_STATE_DIR>/tls_status.json（root 寫入、入口只讀），並刪除要求與私鑰檔。
+
+MAX_CERT = 512 * 1024
+MAX_KEY = 64 * 1024
+PATH_UNIT = f"{naming.HOST_SLUG}-tls.path"
+SERVICE_UNIT = f"{naming.HOST_SLUG}-tls.service"
+ACTIONS = ("custom", "self-signed")
+
+
+class TLSError(ValueError):
+    pass
+
+
+def required_hosts():
+    """憑證必須涵蓋的主機名稱：入口網址與每個登記專案的網址（主機層共用一張憑證）。"""
+    out = []
+    host = hostname()
+    if host:
+        out.append(host)
+    if naming.is_portal():
+        from .portal import registry
+
+        for p in registry.projects():
+            h = (p.host or "").lower()
+            if h and h not in out:
+                out.append(h)
+    return out
+
+
+def _pem_certs(data):
+    from cryptography import x509
+
+    if b"-----BEGIN CERTIFICATE-----" not in data:
+        raise TLSError("憑證不是 PEM 格式（.cer / .crt 若是二進位 DER，請先用 openssl x509 -inform der 轉成 PEM）")
+    try:
+        certs = x509.load_pem_x509_certificates(data)
+    except ValueError:
+        raise TLSError("憑證內容無法解析，請確認是完整的 PEM（-----BEGIN CERTIFICATE----- 開頭）") from None
+    if not certs:
+        raise TLSError("檔案裡沒有憑證")
+    return certs
+
+
+def _pem_key(data):
+    from cryptography.hazmat.primitives import serialization
+
+    if b"-----BEGIN" not in data or b"PRIVATE KEY-----" not in data:
+        raise TLSError("私鑰不是 PEM 格式（應以 -----BEGIN PRIVATE KEY----- 或 -----BEGIN RSA PRIVATE KEY----- 開頭）")
+    if b"ENCRYPTED" in data:
+        raise TLSError("私鑰有密碼保護，請先移除密碼（openssl pkey -in 私鑰 -out 新私鑰）")
+    try:
+        return serialization.load_pem_private_key(data, password=None)
+    except TypeError:
+        raise TLSError("私鑰有密碼保護，請先移除密碼（openssl pkey -in 私鑰 -out 新私鑰）") from None
+    except (ValueError, Exception):  # noqa: BLE001 - cryptography 對不支援的格式丟不同的例外
+        raise TLSError("私鑰內容無法解析") from None
+
+
+def validate(cert_pem, key_pem, hosts=None, now=None):
+    """網頁端檢查（TLS-03 與 §12.6）：PEM、私鑰沒有密碼、私鑰與第一張憑證配對、已生效且未過期、涵蓋每個需要的名稱。
+    通過回傳第一張憑證的說明（_describe）；不合格丟 TLSError（訊息直接顯示給使用者）。"""
+    from cryptography.hazmat.primitives import serialization
+
+    if not cert_pem or not key_pem:
+        raise TLSError("請選擇或貼上憑證與私鑰")
+    if len(cert_pem) > MAX_CERT:
+        raise TLSError(f"憑證檔太大（上限 {MAX_CERT // 1024} KB）")
+    if len(key_pem) > MAX_KEY:
+        raise TLSError(f"私鑰檔太大（上限 {MAX_KEY // 1024} KB）")
+    certs = _pem_certs(cert_pem)
+    key = _pem_key(key_pem)
+    pub = serialization.PublicFormat.SubjectPublicKeyInfo
+    enc = serialization.Encoding.DER
+    if certs[0].public_key().public_bytes(enc, pub) != key.public_key().public_bytes(enc, pub):
+        raise TLSError("私鑰與憑證不配對（伺服器憑證要放在檔案的第一個，中繼憑證放在後面）")
+    info = _describe(certs[0])
+    now = now or datetime.now(timezone.utc)
+    if certs[0].not_valid_after_utc <= now:
+        raise TLSError(f"憑證已過期（{info['not_after']:%Y-%m-%d}）")
+    if certs[0].not_valid_before_utc > now:
+        raise TLSError(f"憑證尚未生效（{info['not_before']:%Y-%m-%d} 起）")
+    missing = [h for h in (hosts if hosts is not None else required_hosts()) if not covers(info["names"], h)]
+    if missing:
+        raise TLSError("憑證沒有涵蓋：" + "、".join(missing) + "（入口與所有專案共用一張憑證，需要包含這些名稱或萬用字元名稱）")
+    info["chain"] = len(certs)
+    return info
+
+
+def request_dir():
+    return os.path.join(current_app.instance_path, "tls_request")
+
+
+def status_path():
+    from .upgrade import state_dir
+
+    return os.path.join(state_dir(), "tls_status.json")
+
+
+def submit(action, user, cert_pem=b"", key_pem=b""):
+    """寫入要求（TLS-04）：先清掉舊的要求，憑證與私鑰寫好後最後才 rename 出 request.json（path unit 才會觸發）。"""
+    if action not in ACTIONS:
+        raise TLSError("要求種類不正確")
+    d = request_dir()
+    old = os.umask(0o077)
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        os.chmod(d, 0o700)
+        for fn in ("request.json", "request.json.tmp", "cert.pem", "key.pem"):
+            try:
+                os.unlink(os.path.join(d, fn))
+            except FileNotFoundError:
+                pass
+        if action == "custom":
+            for fn, data in (("cert.pem", cert_pem), ("key.pem", key_pem)):
+                with open(os.path.join(d, fn), "wb") as fh:
+                    fh.write(data)
+        tmp = os.path.join(d, "request.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"action": action, "by": user.username, "at": datetime.now().isoformat(timespec="seconds")}, fh)
+        os.replace(tmp, os.path.join(d, "request.json"))
+    finally:
+        os.umask(old)
+
+
+def state():
+    """{pending: 要求還沒被主機處理, pending_minutes, result: 最近一次結果 {ok, at, message} 或 None}（TLS-07）。"""
+    req = os.path.join(request_dir(), "request.json")
+    out = {"pending": os.path.exists(req), "pending_minutes": 0, "result": None}
+    if out["pending"]:
+        try:
+            out["pending_minutes"] = int((datetime.now().timestamp() - os.path.getmtime(req)) // 60)
+        except OSError:
+            pass
+    try:
+        with open(status_path(), encoding="utf-8") as fh:
+            r = json.load(fh)
+        if isinstance(r, dict):
+            out["result"] = {"ok": bool(r.get("ok")), "at": str(r.get("at") or "")[:32],
+                             "message": str(r.get("message") or "")[:500]}
+    except (OSError, ValueError):
+        pass
+    return out

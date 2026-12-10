@@ -22,8 +22,10 @@ from . import db
 
 def units():
     """這個專案的服務、網頁升級觸發器，以及主機共用的 nginx、PostgreSQL。"""
-    from .naming import services, unit
+    from .naming import HOST_SLUG, is_portal, services, unit
 
+    if is_portal():  # 平台入口：網頁、維護、內部 API、網頁升級與 HTTPS 憑證更換的觸發器
+        return (*services(), unit("upgrade"), f"{HOST_SLUG}-tls.path", "nginx", "postgresql")
     return (*services(), unit("upgrade"), "nginx", "postgresql")
 
 
@@ -420,8 +422,11 @@ def collect():
         "system_packages": pk,
         "system_packages_total": n_all,
         "python_packages": _safe(python_packages),
-        "fonts": _safe(fonts_in_use),
-        "ocr_models": _safe(ocr_models),
     }
+    from .naming import is_portal
+
+    if not is_portal():  # PDF 字型與 OCR 模型只有專案用（入口沒有日報）
+        info["fonts"] = _safe(fonts_in_use)
+        info["ocr_models"] = _safe(ocr_models)
     info["elapsed"] = f"{time.monotonic() - t0:.2f}"
     return info

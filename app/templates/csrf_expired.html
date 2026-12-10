@@ -10,6 +10,7 @@
     <li>再按一次「儲存」。</li>
   </ol>
   <p class="hint">編輯頁每分鐘會自動儲存一次，並在你輸入時把內容暫存在這台電腦的瀏覽器，所以通常不會遺失。若需要重新登入，登入後回到同一頁即可還原。</p>
+  {% if PORTAL_AUTH %}<p class="hint">登入已過期，請回入口重新進入。{% if PORTAL_URL %}<a href="{{ PORTAL_URL }}/">回入口</a>{% endif %}</p>{% endif %}
   <p class="hint">{{ reason }}</p>
 </section>
 {% endblock %}

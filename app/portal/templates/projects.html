@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}專案 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_admin_nav.html" %}
+<section class="card">
+  <h3>已登記的專案</h3>
+  <p class="hint">專案由主機指令登記（sudo rallydrs --project &lt;專案&gt; install / portal-enable），入口只讀取登記資料；
+    權限在「帳號管理」指派，各專案的角色與權限由專案決定。「名單版本」每次權限變更 + 1，專案在 5 分鐘內同步。</p>
+  <div class="table-scroll"><table class="list cards">
+    <tr><th>專案</th><th>網址</th><th>版本</th><th>登入方式</th><th>狀態</th><th>授權人數</th><th>名單版本</th><th>金鑰</th><th>最後連線</th><th></th></tr>
+    {% for it in items %}
+    <tr><td data-label="專案"><b>{{ it.p.name }}</b>（{{ it.p.code }}）</td><td data-label="網址">{{ it.p.host }}</td>
+      <td data-label="版本">{{ it.p.version or '—' }}</td>
+      <td data-label="登入方式">{{ '平台入口' if it.p.portal_mode else '本機登入' }}</td>
+      <td data-label="狀態">{% if it.state == 'error' %}<span class="sev sev-alert">登記資料錯誤</span> {{ it.p.error }}
+        {% elif it.state == 'incompatible' %}<span class="sev sev-fail">版本不相容</span>
+        {% elif it.state == 'unknown' %}<span class="sev sev-warn">狀態未知</span>
+        {% elif it.state == 'ldap' %}<span class="sev sev-info">尚未改用入口登入</span>
+        {% else %}<span class="sev sev-ok">正常</span>{% endif %}</td>
+      <td data-label="授權人數"><a href="{{ url_for('portal.accounts', project=it.p.code) }}">{{ it.grants }}</a></td>
+      <td data-label="名單版本">{{ it.row.rev if it.row else 1 }}</td>
+      <td data-label="金鑰"><code>{{ it.p.kid or '—' }}</code></td>
+      <td data-label="最後連線">{{ it.last.strftime('%Y-%m-%d %H:%M') if it.last else '—' }}</td>
+      <td data-label="">{% if it.p.ok and it.p.portal_mode and it.p.compatible %}<a href="{{ it.p.url }}/portal/start?bo=1">進入後台</a>{% elif it.p.ok %}<a href="{{ it.p.url }}/">開啟</a>{% endif %}</td></tr>
+    {% else %}
+    <tr><td colspan="10" class="hint">還沒有登記任何專案。</td></tr>
+    {% endfor %}
+  </table></div>
+</section>
+{% endblock %}

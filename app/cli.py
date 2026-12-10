@@ -52,6 +52,16 @@ def _profile_field(info, prof, path):
     raise click.ClickException(f"設定檔沒有 {path}")
 
 
+PORTAL_MOVED = "已移到入口：sudo rallydrs portal flask {cmd} --project {p}"
+
+
+def _refuse_in_portal_mode(cmd):
+    from . import naming
+
+    if naming.portal_auth():
+        raise click.ClickException(PORTAL_MOVED.format(cmd=cmd, p=naming.project()))
+
+
 def register_cli(app):
     @app.cli.command("seed")
     def seed_cmd():
@@ -333,17 +343,19 @@ def register_cli(app):
         try:
             newer = maint.audit_after(backup.audit_max_id(backup.path_of(name, allow_other_install=other_install)))
             notes = []
+            revs = maint.before_restore()
             pre = backup.restore(name, allow_other_install=other_install, notes=notes)
         except backup.BackupError as e:
             raise click.ClickException(str(e)) from None
         for n in notes:
             click.echo(f"注意：{n}", err=True)
         maint.end_stale_jobs()
+        maint.after_restore(revs)
         maint._put_back(newer)
         db.session.add(AuditLog(action="restore", actor_id=None, target=name,
                                 detail=f"主機指令還原；還原前備份 {pre}；還原後保留 {len(newer)} 筆比備份新的稽核紀錄"))
         db.session.commit()
-        click.echo(f"已還原 {name}；還原前的資料已備份為 {pre}")
+        click.echo(f"已還原 {name}；還原前的資料已備份為 {pre}；登入中的工作階段已清除，所有人需重新登入")
 
     @app.cli.command("config-get")
     @click.argument("key")
@@ -362,7 +374,7 @@ def register_cli(app):
         from . import db, sysconf
         from .models import AuditLog
 
-        if key not in sysconf.DEFAULTS:
+        if not sysconf.known(key):
             raise click.ClickException(f"不認得的設定 {key}")
         default = sysconf.default(key)
         v = value
@@ -370,6 +382,11 @@ def register_cli(app):
             v = value.lower() in ("1", "true", "yes", "on")
         elif isinstance(default, int):
             v = int(value)
+        elif isinstance(default, list) and key in sysconf.EXTRA_DEFAULTS:  # 群組 DN 清單：一行一個或以 ; 分隔
+            v = sysconf.group_list(value)
+        lo, hi = sysconf.EXTRA_RANGES.get(key, (None, None))
+        if lo is not None and not lo <= v <= hi:
+            raise click.ClickException(f"{key} 必須在 {lo}～{hi} 之間")
         sysconf.put(key, v)
         db.session.add(AuditLog(action="sys_settings", target=key, detail=f"{key}={v}（指令）"[:500]))
         db.session.commit()
@@ -399,10 +416,18 @@ def register_cli(app):
 
     @app.cli.command("grant-admin")
     @click.option("--username", required=True, help="要指派為系統管理員的帳號（檔案管理員或二線管理員）")
-    def grant_admin(username):
+    @click.option("--project", default="", help="平台入口：指派這個專案的系統管理員（帳號在該專案必須是檔案管理員或二線管理員）")
+    def grant_admin(username, project):
         """指派系統管理員（初次設定用；平常請在「帳號管理」頁操作）。一線使用者不能指派。"""
-        from . import db
+        _refuse_in_portal_mode("grant-admin")
+        from . import db, naming
         from .models import ADMIN_ELIGIBLE_ROLES, AuditLog, User
+
+        if naming.is_portal():
+            _portal_grant_admin(username, project)
+            return
+        if project:
+            raise click.ClickException("--project 只用於平台入口（sudo rallydrs portal flask grant-admin）。")
 
         user = User.query.filter_by(username=username.strip().lower()).first()
         if user is None:
@@ -421,6 +446,12 @@ def register_cli(app):
     @click.option("--rename-from", default="", help="把這個還沒登入過的本機帳號改名（安裝後引導用）")
     def create_admin(username, password, if_missing, rename_from):
         """建立或重設本機系統管理員帳號。"""
+        from . import naming
+
+        if naming.portal_auth() and if_missing:  # 安裝腳本：入口登入的專案沒有本機緊急帳號
+            click.echo(PORTAL_MOVED.format(cmd="create-admin", p=naming.project()))
+            return
+        _refuse_in_portal_mode("create-admin")
         from . import db
         from .admin_views import MIN_PASSWORD, USERNAME_RE
         from .models import AuditLog, User
@@ -449,6 +480,267 @@ def register_cli(app):
             db.session.add(user)
         user.set_role("admin")
         user.password_hash = generate_password_hash(password)
+        if naming.is_portal():  # 平台入口：平台緊急帳號
+            user.kind = "local"
+            user.disabled_at = None
         db.session.add(AuditLog(action="set_admin", target=username, detail="create-admin 指令"))
         db.session.commit()
-        click.echo(f"系統管理員 {username} 已設定。請妥善保管密碼，平時不要使用此帳號。")
+        click.echo(f"{'平台緊急帳號' if naming.is_portal() else '系統管理員'} {username} 已設定。請妥善保管密碼，平時不要使用此帳號。")
+
+
+# ---------------------------------------------------------------- 平台入口（v5.2.0）：專案端指令（主機以 root 經 flask_p 執行）
+
+HOST_AUDIT_ACTIONS = {"key_enroll": "專案金鑰", "key_rotate": "更換專案金鑰", "portal_enable": "改用入口登入",
+                      "portal_disable": "退回本機登入", "tls_apply": "套用憑證", "import_accounts": "匯入帳號"}
+
+
+def _portal_grant_admin(username, project):
+    """平台入口：指派一個帳號在一個專案的系統管理員（主機指令，ACC-11）。"""
+    from . import db
+    from .portal import grants, registry
+
+    if not project:
+        raise click.ClickException("平台入口請用 --project 指定專案（平台管理員由 AD 群組或平台緊急帳號決定）。")
+    proj = registry.get(project)
+    if proj is None:
+        raise click.ClickException(f"專案 {project} 沒有登記。")
+    from .models import User
+
+    user = User.query.filter_by(username=username.strip().lower()).first()
+    if user is None:
+        raise click.ClickException("找不到這個帳號（AD 帳號要先登入一次，或在帳號管理預先建立）。")
+    try:
+        old, new = grants.check_change(user, proj, None, True)
+    except grants.GrantError as e:
+        raise click.ClickException(str(e)) from None
+    if old is None or not proj.effective_sa(old[0], True):
+        raise click.ClickException(f"{user.username} 在 {proj.name} 必須先是檔案管理員或二線管理員。")
+    text = grants.apply(user, proj, (old[0], True), None)
+    db.session.commit()
+    click.echo(f"{user.username}：{text or proj.name + ' 已是系統管理員'}。")
+
+
+def register_portal_cli(app):
+    @app.cli.command("portal-info")
+    def portal_info():
+        """入口登記用的專案資料（JSON）：代號、名稱、install_id、版本、接受的進入票版本、登入方式、角色與權限表。"""
+        from . import approval, backup, models, naming
+        from .portal.client import PROTOCOLS
+
+        click.echo(json_dumps({
+            "code": naming.project(), "name": naming.project_name(), "install_id": backup.install_id(),
+            "version": backup.semver(), "commit": (backup.version() or "")[:12], "protocols": list(PROTOCOLS),
+            "auth_mode": app.config["AUTH_MODE"],
+            "ROLE_LABELS": {k: v for k, v in models.ROLE_LABELS.items() if k != "member"},
+            "ASSIGNABLE_ROLES": list(models.ASSIGNABLE_ROLES), "REVIEWER_ROLES": list(models.REVIEWER_ROLES),
+            "ADMIN_ELIGIBLE_ROLES": list(models.ADMIN_ELIGIBLE_ROLES),
+            "PERMISSION_MATRIX": approval.PERMISSION_MATRIX, "MATRIX_ROLES": approval.MATRIX_ROLES,
+            "MATRIX_NOTES": list(approval.MATRIX_NOTES)}))
+
+    @app.cli.command("export-login-config")
+    def export_login_config():
+        """目前生效的 AD 與登入安全設定（資料庫，沒有時沿用 .env），給入口匯入（JSON）。"""
+        from . import security, sysconf
+
+        out = {k: sysconf.get(k) for k in sysconf.LDAP_KEYS}
+        out.update({k: security.setting(k) for k in security.SETTINGS})
+        click.echo(json_dumps(out))
+
+    @app.cli.command("export-accounts")
+    def export_accounts():
+        """帳號清單，給入口匯入（JSON）。本機帳號（有密碼）附密碼雜湊；停用的本機帳號（帳號含 #）不附。"""
+        from .models import User
+
+        rows = []
+        for u in User.query.order_by(User.id):
+            local = bool(u.password_hash)
+            rows.append({"username": u.username, "display_name": u.display_name or "", "email": u.email or "",
+                         "role": u.role, "sys_admin": bool(u.sys_admin), "kind": "local" if local else "ad",
+                         "password_hash": u.password_hash if local and "#" not in u.username else None,
+                         "last_login": u.last_login.isoformat(timespec="seconds") if u.last_login else None})
+        click.echo(json_dumps({"accounts": rows}))
+
+    @app.cli.command("portal-cutover")
+    @click.option("--enable/--disable", "enable", required=True, help="改用入口登入 / 退回本機登入")
+    def portal_cutover(enable):
+        """切換登入方式前後（主機改 AUTH_MODE 時呼叫）：清除所有登入中的工作階段、重設成員同步狀態、記稽核。"""
+        from . import db, members, sysconf
+        from .models import AuditLog, UserSession
+
+        from .models import User
+
+        n = UserSession.query.delete(synchronize_session=False)
+        for k in ("portal_rev_seen", "portal_last_sync", "portal_last_sync_result", "portal_sync_request"):
+            sysconf.put(k, sysconf.default(k))
+        demoted = []
+        if enable:
+            members.request_sync()
+        else:
+            # 入口名單或主機救援建立的 admin 列（平台緊急帳號、rescue#host）沒有本機密碼：本機登入時不能是系統管理員
+            # （AD 登入也會拒絕這些列）。改為訪客；再改用入口登入時由名單恢復。
+            for u in User.query.filter(User.role == "admin", User.password_hash.is_(None)).order_by(User.id):
+                u.set_role("guest")
+                u.sys_admin = False
+                demoted.append(u.username)
+                db.session.add(AuditLog(action="portal_sync", actor_id=None, target=u.username[:128],
+                                        detail="平台緊急帳號 → 訪客（退回本機登入：沒有本機密碼的緊急帳號列不保留系統管理員）"))
+        db.session.add(AuditLog(action="auth_mode", actor_id=None, target="portal" if enable else "ldap",
+                                detail=("改用平台入口登入" if enable else "退回本機登入（AD／本機緊急帳號）")
+                                + f"；清除登入中的工作階段 {n} 筆（主機指令）"))
+        db.session.commit()
+        click.echo(f"已清除登入中的工作階段 {n} 筆；" + ("成員名單會在維護服務下一輪同步。" if enable else "已退回本機登入。")
+                   + (f"沒有本機密碼的緊急帳號列改為訪客：{'、'.join(demoted)}" if demoted else ""))
+
+    @app.cli.command("portal-sync")
+    @click.option("--force", is_flag=True, help="即使會一次移除多數成員的權限也套用（確認入口名單正確後）")
+    @click.option("--queue", is_flag=True, help="只排入，由維護服務執行")
+    def portal_sync(force, queue):
+        """立即同步入口成員名單。"""
+        from . import db, members
+
+        if queue:
+            members.request_sync()
+            db.session.commit()
+            click.echo("已排入成員同步，維護服務會在約 10 秒內執行。")
+            return
+        r = members.sync(force=force)
+        if not r.get("ok"):
+            raise click.ClickException(r.get("error") or "同步失敗")
+        click.echo(f"已同步：成員 {r['members']} 位，新增 {r['created']}、變更 {r['changed']}、改為訪客 {r['demoted']}"
+                   + (f"；帳號連結衝突 {len(r['conflicts'])} 筆：" + "；".join(r["conflicts"]) if r["conflicts"] else ""))
+
+    @app.cli.command("rescue-link")
+    @click.option("--user", "username", default="", help="以這個帳號登入（本專案現有、不是訪客）；不指定時用主機救援帳號")
+    @click.option("--admin", is_flag=True, help="以後台身分登入（角色必須可以使用後台）")
+    @click.option("--minutes", default=10, show_default=True, type=int, help="有效時間（分鐘，最多 60）")
+    def rescue_link(username, admin, minutes):
+        """產生一次性的主機救援登入連結（入口無法使用時）。連結只顯示這一次。"""
+        import os
+
+        from .auth import clean_username
+        from .portal_entry import create_rescue_link
+
+        try:
+            url, row, user = create_rescue_link(clean_username(username) if username else None, admin, minutes,
+                                                issued_by=os.environ.get("SUDO_USER") or "root")
+        except ValueError as e:
+            raise click.ClickException(str(e)) from None
+        click.echo(f"救援連結（{user.name}，{'後台' if row.backoffice else '一般'}，{row.expires_at:%H:%M} 前有效，只能使用一次）：")
+        click.echo(url)
+
+    @app.cli.command("portal-entries")
+    @click.option("--since", required=True, help="開始時間（ISO 8601，例如 2026-12-01T00:00:00）")
+    def portal_entries(since):
+        """接受過的進入票（jti 的 SHA-256 前 32 字元，取自稽核 portal_enter），供主機比對入口的發出紀錄。"""
+        import re
+        from datetime import datetime
+
+        from .models import AuditLog
+
+        try:
+            t = datetime.fromisoformat(since)
+        except ValueError:
+            raise click.ClickException("--since 格式不正確") from None
+        for a in AuditLog.query.filter(AuditLog.action == "portal_enter", AuditLog.created_at >= t).order_by(AuditLog.id):
+            m = re.search(r"jti ([0-9a-f]{32})", a.detail or "")
+            if m:
+                click.echo(f"{a.created_at.isoformat(timespec='seconds')}\t{m.group(1)}\t{a.target}")
+
+    @app.cli.command("audit-host")
+    @click.option("--action", required=True, type=click.Choice(sorted(HOST_AUDIT_ACTIONS)))
+    @click.option("--detail", required=True)
+    def audit_host(action, detail):
+        """主機事件寫入本專案的稽核紀錄（金鑰登記與更換、切換登入方式）。"""
+        import os
+
+        from . import db
+        from .models import AuditLog
+
+        who = os.environ.get("SUDO_USER") or "root"
+        db.session.add(AuditLog(action=action, actor_id=None, target=who[:128], detail=f"{detail}（主機指令）"[:500]))
+        db.session.commit()
+        click.echo("已記錄。")
+
+
+# ---------------------------------------------------------------- 平台入口（DR_KIND=portal）：入口端指令
+
+
+def register_portal_kind_cli(app):
+    @app.cli.command("import-accounts")
+    @click.option("--project", required=True, help="來源專案代號（帳號清單從 stdin 讀取：flask export-accounts 的輸出）")
+    @click.option("--dry-run", is_flag=True, help="只列出會做什麼，不寫入")
+    @click.option("--overwrite", is_flag=True, help="入口已有的權限改成專案目前的角色")
+    @click.option("--emergency-accounts", "emergency", is_flag=True,
+                  help="專案的本機緊急帳號也匯入為平台緊急帳號（平台管理員；只在第一次轉換時使用）")
+    def import_accounts_cmd(project, dry_run, overwrite, emergency):
+        """從專案匯入帳號：AD 帳號 → 平台帳號 + 專案權限；本機緊急帳號 → 平台緊急帳號。"""
+        import sys
+
+        from .naming import is_portal
+        from .portal import importer
+
+        if not is_portal():
+            raise click.ClickException("這個指令只能在平台入口執行（sudo rallydrs portal import --project <專案>）。")
+        try:
+            data = json.loads(sys.stdin.read(8 * 1024 * 1024) or "null")
+            r = importer.import_accounts(project, data, dry_run=dry_run, overwrite=overwrite, emergency=emergency)
+        except (ValueError, importer.ImportError_) as e:
+            raise click.ClickException(str(e)) from None
+        click.echo("帳號\t類型\t角色\t系統管理員\t動作")
+        for row in r["rows"]:
+            click.echo("\t".join(row))
+        c = r["counts"]
+        click.echo(f"{'（試算，未寫入）' if dry_run else ''}新增 {c['新增']}、合併 {c['合併']}、略過 {c['略過']}")
+        if r["not_platform"]:
+            click.echo("以下專案系統管理員不是平台管理員（入口的帳號管理需由平台管理員操作，必要時加入平台管理員群組）："
+                       + "、".join(r["not_platform"]))
+
+    @app.cli.command("import-login-config")
+    @click.option("--from", "source", required=True, help="來源專案代號（設定從 stdin 讀取：flask export-login-config 的輸出）")
+    def import_login_config_cmd(source):
+        """匯入專案目前生效的 AD 驗證與登入安全設定。"""
+        import sys
+
+        from .naming import is_portal
+        from .portal import importer
+
+        if not is_portal():
+            raise click.ClickException("這個指令只能在平台入口執行。")
+        try:
+            data = json.loads(sys.stdin.read(1024 * 1024) or "null")
+            changed = importer.import_login_config(source, data)
+        except (ValueError, importer.ImportError_) as e:
+            raise click.ClickException(str(e)) from None
+        click.echo("已匯入：" + ("、".join(changed) if changed else "沒有變更"))
+
+    @app.cli.command("ticket-log")
+    @click.option("--project", required=True)
+    @click.option("--since", required=True, help="開始時間（ISO 8601）")
+    def ticket_log(project, since):
+        """發出的進入票（jti 的 SHA-256 前 32 字元），與專案的 flask portal-entries 比對（rallydrs audit-reconcile）。
+        第一行「#complete<tab>時間」：發出紀錄從這個時間起才完整（保留 TICKET_LOG_DAYS 天、入口還原會失去還原前之後發出的紀錄），
+        專案在這之前接受的進入票無法比對。"""
+        import hashlib
+        from datetime import datetime, timedelta
+
+        from . import db, sysconf
+        from .maint import TICKET_LOG_DAYS
+        from .models import TicketIssue, User
+
+        try:
+            t = datetime.fromisoformat(since)
+        except ValueError:
+            raise click.ClickException("--since 格式不正確") from None
+        complete = datetime.now() - timedelta(days=TICKET_LOG_DAYS) + timedelta(minutes=5)
+        try:
+            restored = datetime.fromisoformat(sysconf.get("ticket_log_since") or "")
+            complete = max(complete, restored + timedelta(minutes=2))  # 還原前一刻發出、還原後才使用的進入票
+        except ValueError:
+            pass
+        click.echo(f"#complete\t{complete.isoformat(timespec='seconds')}")
+        q = (TicketIssue.query.filter(TicketIssue.project == project, TicketIssue.issued_at >= t)
+             .order_by(TicketIssue.issued_at))
+        for row in q:
+            u = db.session.get(User, row.user_id) if row.user_id else None
+            click.echo(f"{row.issued_at.isoformat(timespec='seconds')}\t"
+                       f"{hashlib.sha256(row.jti.encode('utf-8')).hexdigest()[:32]}\t{u.username if u else ''}")

@@ -3,13 +3,15 @@
 {% block title %}備份還原 - {{ SITE_TITLE }}{% endblock %}
 {% block head %}{% if busy %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
+{% if not IS_PORTAL %}<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>{% endif %}
 {% include "_admin_nav.html" %}
 
 {% if not worker_alive %}
 <div class="flash error">維護背景服務（{{ MAINT_UNIT }}）沒有回應，備份與還原工作不會執行。請在主機執行 <code>sudo systemctl restart {{ MAINT_UNIT }}</code>。</div>
 {% endif %}
 {% if dir_error %}<div class="flash error">備份位置 {{ root }} {{ dir_error }}</div>{% endif %}
+{% if IS_PORTAL %}<p class="hint portal-backup-note">入口的備份含帳號、專案權限與入口設定；<b>簽章金鑰不包含在備份中</b>（由主機保管，換主機時用
+  <code>sudo rallydrs portal rotate-key --all</code> 重新產生）。還原後所有人需重新登入入口與各專案，各專案會重新同步成員名單。</p>{% endif %}
 
 <section class="card">
   <div class="row-between">
@@ -164,7 +166,7 @@
     <p class="hint" data-op="download bulk-download">下載的內容含全部日報資料，請妥善保管、用完刪除。</p>
     <p class="hint" data-op="bulk-download">多份備份會打包成一個 ZIP，每份備份一個資料夾。</p>
     <p class="hint" data-op="delete bulk-delete">刪除後無法復原。其他備份不受影響（增量備份共用的檔案會保留給仍在使用的備份）。</p>
-    <p class="hint">請輸入<b>您本人</b>的 AD 帳號與密碼確認（本機緊急帳號用本機密碼）。確認成功與失敗都記在稽核紀錄。</p>
+    <p class="hint">{% if PORTAL_AUTH %}請輸入你本人的帳號與密碼（AD 帳號用 AD 密碼；平台緊急帳號用入口的本機密碼）{% else %}請輸入<b>您本人</b>的 AD 帳號與密碼確認（本機緊急帳號用本機密碼）{% endif %}。確認成功與失敗都記在稽核紀錄。</p>
     <div class="form-grid">
       <label>帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
       <label>密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>

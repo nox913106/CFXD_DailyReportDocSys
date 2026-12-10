@@ -84,6 +84,112 @@ def _profile_item(out, g):
     _item(out, g, name, status, detail + "；" + "；".join(notes), "；".join(fixes))
 
 
+def _portal_hello_ok():
+    from .portal import client
+
+    try:
+        return bool(client.common_protocols(client.hello()))
+    except client.PortalUnavailable:
+        return False
+
+
+def _private_key_files(d):
+    """專案設定資料夾中看起來像私鑰的檔案（專案只能有入口的公鑰）。"""
+    found = []
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return found
+    for n in names:
+        p = os.path.join(d, n)
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) < 65536:
+                with open(p, "rb") as fh:
+                    if b"PRIVATE KEY-----" in fh.read():
+                        found.append(p)
+        except OSError:
+            continue
+    return found
+
+
+def _portal_items(out, g):
+    """平台入口（v5.2.0）：專案端的入口相關項目。只有 AUTH_MODE=portal 才檢查金鑰、連線與成員同步。"""
+    from urllib.parse import urlsplit
+
+    from . import members, sysconf
+    from .models import AuditLog, PortalGrant, PortalProject, RescueToken, TicketIssue
+    from .portal import client, tickets
+
+    cfg = current_app.config
+    now = datetime.now()
+    if not naming.is_portal():
+        leftovers = sum(m.query.count() for m in (PortalGrant, PortalProject, TicketIssue))
+        if leftovers:
+            _item(out, g, "入口資料表", "warn", f"專案資料庫中有 {leftovers} 筆只屬於入口的資料（入口權限、專案名單、發出的進入票）",
+                  "確認這個資料庫不是從入口的備份還原的")
+    unused = RescueToken.query.filter(RescueToken.used_at.is_(None), RescueToken.expires_at > now).count()
+    if unused:
+        _item(out, g, "救援連結", "event", f"有 {unused} 個尚未使用、尚未過期的主機救援連結", "不需要時等它過期即可")
+    if not naming.portal_auth():
+        return
+    # 入口金鑰
+    pub = cfg.get("DR_PORTAL_PUBKEY_FILE") or ""
+    try:
+        keys = tickets.load_pubkeys(pub)
+        status, detail, fix = "ok", f"{pub}：{'、'.join(sorted(keys))}", ""
+    except tickets.KeyFileError as e:
+        status, detail, fix = "fail", str(e), naming.portal_host_cmd("enroll")
+    priv = _private_key_files(os.path.dirname(pub)) if pub else []
+    if priv:
+        status, detail = "fail", detail + "；專案設定資料夾中不應有私鑰：" + "、".join(priv)
+        fix = "刪除這些私鑰檔（私鑰只在入口的 /etc/rallydrs/portal/keys），再執行 " + naming.portal_host_cmd("rotate-key")
+    _item(out, g, "入口金鑰", status, detail, fix)
+    # 入口連線
+    try:
+        info = client.hello()
+        common = client.common_protocols(info)
+        if common:
+            _item(out, g, "入口連線", "ok", f"入口 {info.get('version') or '?'}，進入票格式 v{max(common)}")
+        else:
+            _item(out, g, "入口連線", "fail", f"入口與本專案沒有共同的進入票格式（入口 {info.get('protocols')}，"
+                  f"本專案 {list(client.PROTOCOLS)}）", "先升級入口，再升級專案（見 docs/portal.md）")
+    except client.PortalUnavailable as e:
+        _item(out, g, "入口連線", "fail", f"無法連線到入口內部 API：{str(e)[:160]}",
+              f"sudo systemctl status {naming.PORTAL_API_UNIT}；sudo rallydrs portal doctor")
+    # 成員同步
+    r = members.last_result()
+    try:
+        age = now - datetime.fromisoformat(r.get("at") or sysconf.get("portal_last_sync") or "")
+    except ValueError:
+        age = None
+    fix = naming.host_cmd("flask portal-sync")
+    if r.get("paused"):
+        _item(out, g, "成員同步", "danger", r.get("error") or "成員名單異常，已暫停套用",
+              naming.host_cmd("flask portal-sync --force") + "（先在入口確認名單正確）")
+    elif age is None:
+        _item(out, g, "成員同步", "warn", "尚未同步", fix)
+    else:
+        mins = int(age.total_seconds() // 60)
+        st = "ok" if r.get("ok") and age < timedelta(minutes=15) else ("warn" if age < timedelta(hours=1) else "alert")
+        _item(out, g, "成員同步", st, f"{mins} 分鐘前" + ("" if r.get("ok") else f"：{r.get('error')}"), "" if st == "ok" else fix)
+    if r.get("conflicts"):
+        _item(out, g, "帳號連結衝突", "alert", "；".join(r["conflicts"])[:400],
+              "在入口確認帳號名稱；本專案同名的舊帳號可由主機管理員改名後再同步")
+    # 入口授權異動
+    n = AuditLog.query.filter(AuditLog.action == "portal_privilege", AuditLog.created_at >= now - timedelta(hours=24)).count()
+    if n:
+        _item(out, g, "入口授權異動", "event", f"24 小時內入口提升權限 {n} 次", "在「稽核紀錄」篩選「入口權限提升」確認")
+    # 同一個網域（cookie 與入口送票都需要）
+    host = (urlsplit(naming.portal_url()).hostname or "").lower()
+    mine = (urlsplit(cfg.get("PUBLIC_URL") or "").hostname or "").lower()
+    if host and mine:
+        if mine.endswith("." + host):
+            _item(out, g, "入口網域", "ok", f"{mine} 在 {host} 之下")
+        else:
+            _item(out, g, "入口網域", "fail", f"本專案 {mine} 與入口 {host} 不在同一個網域之下（瀏覽器不會送出登入 cookie）",
+                  f"確認 {naming.env_file()} 的 PUBLIC_URL 與 DR_PORTAL_URL")
+
+
 def _ocr_items(out, g, now):
     from . import sysconf
     from .models import ReportImage
@@ -234,11 +340,193 @@ def _storage_checks(out):
               + ("（已達危險等級，空間用完時資料庫與備份會寫入失敗）" if lv == "danger" else ""))
 
 
+def _settings_items(out, g, cfg):
+    """SECRET_KEY、Cookie、代理權杖（專案與入口共用）。"""
+    sk = cfg.get("SECRET_KEY") or ""
+    if sk in DEFAULT_SECRET or len(sk) < 32:
+        _item(out, g, "SECRET_KEY", "fail", "使用預設值或太短",
+              f"在 {naming.env_file()} 設定 SECRET_KEY=$(openssl rand -hex 32)（每個專案不同），再執行 {naming.host_cmd('restart')}")
+    else:
+        _item(out, g, "SECRET_KEY", "ok", f"{len(sk)} 字元")
+
+
+def _cookie_proxy_items(out, g, cfg):
+    if cfg.get("SESSION_COOKIE_SECURE"):
+        _item(out, g, "Cookie", "ok", "只經 HTTPS 傳送")
+    else:
+        _item(out, g, "Cookie", "warn", "COOKIE_SECURE 未開啟（以 HTTP 部署時正常）",
+              f"使用 HTTPS 時在 {naming.env_file()} 設定 COOKIE_SECURE=1")
+    if os.environ.get("BEHIND_PROXY") == "1":
+        if (os.environ.get("DR_PROXY_TOKEN") or "").strip():
+            _item(out, g, "代理權杖", "ok", "只接受經由 nginx 的請求")
+        else:
+            _item(out, g, "代理權杖", "warn", "沒有設定 DR_PROXY_TOKEN：主機上的其他帳號可以直接連到網頁服務的連接埠，"
+                  "繞過 nginx 的登入限速並偽造來源 IP", f"以 root 執行 {naming.host_cmd('install')}（產生權杖並更新 nginx）")
+
+
+PORTAL_STALE = timedelta(minutes=10)
+KEY_AGE_DAYS = 365
+
+
+def _portal_kind_items(out):
+    """平台入口（DR_KIND=portal）的項目（§9.6）：平台管理員、平台緊急帳號、每個登記專案的金鑰與連線、等待開通。"""
+    from . import sysconf
+    from .models import PortalProject, User
+    from .portal import grants, registry, tickets
+
+    g = "平台入口"
+    now = datetime.now()
+    groups = sysconf.get("platform_admin_group") or []
+    emergency = [u for u in User.query.filter(User.role == "admin", User.password_hash.isnot(None)) if grants.is_emergency(u)]
+    if groups or emergency:
+        _item(out, g, "平台管理員", "ok", ("平台管理員群組 " + "；".join(groups) if groups else "未設定平台管理員群組")
+              + f"；平台緊急帳號 {len(emergency)} 個")
+    else:
+        _item(out, g, "平台管理員", "fail", "沒有平台管理員群組，也沒有平台緊急帳號：沒有人能管理入口",
+              "sudo rallydrs portal flask create-admin --username platform-admin")
+    if not groups and emergency:
+        _item(out, g, "平台管理員群組", "warn", "尚未設定：只有平台緊急帳號能管理入口",
+              "以平台緊急帳號登入 → 系統設定 → AD 驗證 → 平台管理員群組")
+    if not emergency:
+        _item(out, g, "平台緊急帳號", "alert", "沒有平台緊急帳號：AD 無法使用時沒有人能登入入口後台",
+              "sudo rallydrs portal flask create-admin --username platform-admin")
+    keys_dir = current_app.config.get("DR_PORTAL_KEYS_DIR") or ""
+    for code, p in registry.load_all().items():
+        if not p.ok:
+            _item(out, g, f"專案 {code}", "alert", f"登記資料格式錯誤：{p.error}",
+                  f"sudo rallydrs --project {code} portal-enable（或重新執行專案升級，重寫登記資料）")
+            continue
+        try:
+            kid, _key = tickets.load_private(keys_dir, code)
+            st = os.stat(os.path.join(keys_dir, code, f"{kid}.key"))
+            age = (now - datetime.fromtimestamp(st.st_mtime)).days
+            if p.kid and p.kid != kid:
+                _item(out, g, f"{p.name} 金鑰", "warn", f"使用中的金鑰 {kid} 與登記資料的 {p.kid} 不同（換金鑰中？）",
+                      f"sudo rallydrs portal rotate-key --project {code}")
+            elif age > KEY_AGE_DAYS:
+                _item(out, g, f"{p.name} 金鑰", "event", f"金鑰 {kid} 已使用 {age} 天", f"sudo rallydrs portal rotate-key --project {code}")
+            else:
+                _item(out, g, f"{p.name} 金鑰", "ok", f"{kid}（{age} 天）")
+        except (tickets.KeyFileError, OSError) as e:
+            _item(out, g, f"{p.name} 金鑰", "fail", str(e)[:200], f"sudo rallydrs portal enroll --project {code}")
+        if not p.portal_mode:
+            _item(out, g, f"{p.name} 登入方式", "ok", "專案仍使用本機登入（尚未改用入口）")
+            continue
+        if not p.compatible:
+            _item(out, g, f"{p.name} 版本", "fail", f"專案接受的進入票格式 {list(p.protocols)} 與入口不相容",
+                  "先升級入口，再升級專案（見 docs/portal.md）")
+        row = db.session.get(PortalProject, code)
+        last = max([t for t in ((row.last_check_at, row.last_hello_at) if row else ()) if t], default=None)
+        if last is None or now - last > PORTAL_STALE:
+            _item(out, g, f"{p.name} 連線", "warn", "超過 10 分鐘沒有收到專案的連線" if last else "專案尚未連線到入口",
+                  f"sudo systemctl status {naming.PORTAL_API_UNIT}；sudo rallydrs --project {code} doctor")
+        else:
+            _item(out, g, f"{p.name} 連線", "ok", f"{int((now - last).total_seconds() // 60)} 分鐘前")
+    n = grants.pending_query().count()
+    if n:
+        _item(out, g, "等待開通", "event", f"{n} 個帳號等待平台管理員授權專案", "入口後台 → 帳號管理 → 等待開通")
+
+
+QUEUE_STALE = timedelta(minutes=15)
+
+
+def _portal_notify_items(out):
+    """平台入口：Teams 通知、M365 寄信、通知佇列、AI 設定（預設關閉 = 未啟用）、HTTPS 憑證要求。
+    內部 API 服務的狀態在「服務」（_system_checks，naming.services() 含 rallydrs-portal-api.service）。"""
+    from . import ai_providers as prov
+    from . import graph, sysconf, teams, tls
+    from .models import AIProvider, TeamsMessage
+
+    g = "通知與 AI"
+    on = [ev for ev in teams.PORTAL_EVENTS if sysconf.get(teams.key(ev, "on"))]
+    url = teams.webhook()
+    fix = "入口後台 → 通知"
+    if not on:
+        _item(out, g, "Teams 通知", "ok", "未啟用（沒有勾選任何事件）")
+    elif not url:
+        _item(out, g, "Teams 通知", "warn", "已勾選事件，但尚未設定 Teams Workflow 網址" if url == "" else "Teams 網址無法解密",
+              f"{fix} → 填入 Teams Workflow 網址")
+    else:
+        last = sysconf.get("teams_last_result") or ""
+        _item(out, g, "Teams 通知", "warn" if "失敗" in last else "ok", last or f"已設定（{len(on)} 種事件），尚未傳送過",
+              f"{fix}：按「發 Teams 測試訊息」確認" if "失敗" in last else "")
+    c = graph.config()
+    if c.get("client_secret") is None:
+        _item(out, g, "M365 寄信", "fail", "用戶端密碼無法解密（SECRET_KEY 換過？）", f"{fix} → 重新輸入用戶端密碼")
+    elif not (c.get("graph_tenant_id") or c.get("graph_client_id")):
+        _item(out, g, "M365 寄信", "ok", "未設定")
+    else:
+        miss = graph.missing(c, sharepoint=False)
+        _item(out, g, "M365 寄信", "warn" if miss else "ok", ("設定不完整：" + "、".join(miss)) if miss
+              else f"寄件信箱 {c.get('mail_sender')}", f"{fix} → Microsoft 365 寄信：填完後按「寄測試信」" if miss else "")
+    old = TeamsMessage.query.filter(TeamsMessage.sent_at.is_(None), TeamsMessage.attempts < 3,
+                                    TeamsMessage.created_at < datetime.now() - QUEUE_STALE).count()
+    if old:
+        _item(out, g, "通知佇列", "warn", f"{old} 則通知超過 15 分鐘還沒送出",
+              f"確認維護背景服務 {naming.unit('maint')} 執行中；{fix} 查看最近一次結果")
+    s = prov.settings()
+    n = AIProvider.query.count()
+    if not s["ai_enabled"]:
+        _item(out, g, "AI 設定", "ok", f"未啟用（已設定 {n} 個服務）")
+    else:
+        usable = len(prov.available_providers())
+        _item(out, g, "AI 設定", "ok" if usable else "fail", f"可用服務 {usable}/{n}",
+              "" if usable else "入口後台 → AI 設定：新增或啟用 AI 服務並按「測試連線」，或關閉總開關")
+    st = tls.state()
+    if st["pending"] and st.get("pending_minutes", 0) >= 10:
+        _item(out, "HTTPS", "憑證更換要求", "warn", f"要求已送出 {st['pending_minutes']} 分鐘，主機還沒有處理",
+              f"sudo systemctl status {tls.PATH_UNIT}；sudo journalctl -u {tls.SERVICE_UNIT} -n 50")
+    elif st.get("result") and not st["result"].get("ok"):
+        _item(out, "HTTPS", "最近一次憑證更換", "warn", f"{st['result'].get('at', '')} 失敗：{st['result'].get('message', '')}"[:300],
+              "入口後台 → HTTPS 憑證：依訊息修正後重新上傳")
+
+
+def run_portal(system=False):
+    """平台入口（DR_KIND=portal）的健康檢查：沒有日報、PDF、OCR、AI、發送的項目。"""
+    from . import sysconf
+
+    out = []
+    cfg = current_app.config
+    g = "設定"
+    _settings_items(out, g, cfg)
+    lc = sysconf.ldap_config()
+    if not sysconf.ldap_configured(lc):
+        _item(out, g, "AD 設定", "warn", "尚未設定 AD 伺服器，AD 帳號無法登入（平台緊急帳號仍可登入）",
+              "以平台緊急帳號登入 → 系統設定 → AD 驗證")
+    else:
+        _item(out, g, "AD 設定", "ok", f"{'、'.join(lc['ldap_urls'])}（網域 {lc['ad_domain']}）")
+        _ldap_reach(out, g, lc["ldap_urls"])
+    _cookie_proxy_items(out, g, cfg)
+    try:
+        _db_items(out, "資料庫")
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        _item(out, "資料庫", "連線", "fail", str(e)[:200], "檢查 app.env 的 DATABASE_URL 與 PostgreSQL 服務")
+        return out
+    try:
+        _portal_kind_items(out)
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        _item(out, "平台入口", "入口檢查", "fail", str(e)[:200])
+    try:
+        _portal_notify_items(out)
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        _item(out, "通知與 AI", "通知檢查", "fail", str(e)[:200])
+    _storage_checks(out)
+    _backup_checks(out)
+    if system:
+        _system_checks(out)
+    return out
+
+
 def run(system=False):
     from . import ai_providers as prov
     from . import sysconf
     from .models import AIProvider, CheckReport, Report, User
 
+    if naming.is_portal():
+        return run_portal(system)
     out = []
     cfg = current_app.config
 
@@ -251,8 +539,13 @@ def run(system=False):
     else:
         _item(out, g, "SECRET_KEY", "ok", f"{len(sk)} 字元")
     mode = cfg.get("AUTH_MODE")
-    if mode != "ldap":
+    if mode == "portal":
+        _item(out, g, "驗證模式", "ok", f"平台入口（{naming.portal_url()}）")
+    elif mode != "ldap":
         _item(out, g, "驗證模式", "fail", f"AUTH_MODE={mode}（任何帳號都能登入）", f"在 {naming.env_file()} 設定 AUTH_MODE=ldap")
+    elif cfg.get("DR_PORTAL_URL") and _portal_hello_ok():
+        _item(out, g, "驗證模式", "warn", "AD（LDAP）：尚未切換到入口登入",
+              naming.host_cmd("portal-enable"))
     else:
         _item(out, g, "驗證模式", "ok", "AD（LDAP）")
     lc = sysconf.ldap_config()
@@ -284,7 +577,12 @@ def run(system=False):
         admins = [u for u in User.query.all() if u.is_admin]
         local = [u for u in admins if u.is_local_admin]
         _item(out, g, "資料", "ok", f"日報 {n_reports} 份、帳號 {n_users} 個")
-        if not admins:
+        if naming.portal_auth():
+            synced = [u for u in admins if u.portal_uid is not None]
+            _item(out, g, "系統管理員", "ok" if synced else "warn",
+                  f"入口同步的系統管理員 {len(synced)} 位（含平台緊急帳號）" if synced else "入口名單中沒有本專案的系統管理員",
+                  "" if synced else "到入口帳號管理指派")
+        elif not admins:
             _item(out, g, "系統管理員", "fail", "沒有任何系統管理員",
                   naming.host_cmd("flask create-admin --username sysadmin"))
         else:
@@ -297,6 +595,11 @@ def run(system=False):
         _item(out, g, "連線", "fail", str(e)[:200], "檢查 app.env 的 DATABASE_URL 與 PostgreSQL 服務（systemctl status postgresql）")
         return out
     _profile_item(out, g)
+    try:
+        _portal_items(out, "平台入口")
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        _item(out, "平台入口", "入口檢查", "fail", str(e)[:200])
 
     # ---------------------------------------------------------------- PDF
     g = "PDF 輸出"
@@ -498,8 +801,10 @@ def _system_checks(out):
     g = "HTTPS"
     from .tls import current_cert
 
-    # 憑證是主機層設定（所有專案共用），只能由主機管理員以 rallydrs host-tls 更換
-    fix = "請主機管理員執行 sudo rallydrs host-tls --cert <憑證檔> --key <私鑰檔>（主機層，所有專案共用）"
+    # 憑證是主機層設定（所有專案共用）：由平台管理員在入口後台上傳，或主機管理員以 rallydrs host-tls 更換
+    fix = ("入口後台 → HTTPS 憑證：上傳公司 CA 簽發的憑證（或主機執行 sudo rallydrs host-tls --cert <憑證檔> --key <私鑰檔>）"
+           if naming.is_portal() else
+           "請主機管理員執行 sudo rallydrs host-tls --cert <憑證檔> --key <私鑰檔>（主機層，所有專案共用）")
     cert = current_cert()  # 以這個專案的主機名稱（PUBLIC_URL）做 SNI，與使用者看到的是同一張
     if cert is None:
         _item(out, g, "憑證", "warn", "本機 443 埠沒有 HTTPS（密碼會以明文傳送）", fix)

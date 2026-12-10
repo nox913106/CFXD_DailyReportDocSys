@@ -1,13 +1,18 @@
 {% extends "base.html" %}
 {% block title %}系統設定 - {{ SITE_TITLE }}{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
+{% if not IS_PORTAL %}<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>{% endif %}
 {% include "_admin_nav.html" %}
+{% if IS_PORTAL %}
+<p class="hint">入口目前沒有使用 AI 的功能，預設關閉；各專案的 AI 建議在各專案的「AI 建議」分頁設定。
+  設定存在資料庫，儲存後立即生效。所有變更都記錄在「稽核紀錄」。</p>
+{% else %}
 <p class="hint">設定存在資料庫，背景服務每次產生 AI 建議前都會重新讀取，不需要重啟。所有變更都記錄在「稽核紀錄」。</p>
+{% endif %}
 
 <section class="card">
   <div class="row-between">
-    <h3>AI 建議與提醒</h3>
+    <h3>{{ 'AI 設定' if IS_PORTAL else 'AI 建議與提醒' }}</h3>
     <div>
       {% if s.ai_enabled and usable %}<span class="sev sev-ok">運作中：{{ usable }} 個服務可用</span>
       {% elif s.ai_enabled %}<span class="sev sev-warn">總開關已開，但沒有可用的服務</span>
@@ -17,22 +22,24 @@
   <form method="post" action="{{ url_for('settings.general') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="checks-col">
-      <label class="inline"><input type="checkbox" name="ai_enabled" value="1" {{ 'checked' if s.ai_enabled }}> 啟用 AI 建議（總開關）</label>
-      <label class="inline"><input type="checkbox" name="ai_auto_on_submit" value="1" {{ 'checked' if s.ai_auto_on_submit }}> 送審時自動產生（關閉時只能在日報頁手動產生）</label>
+      <label class="inline"><input type="checkbox" name="ai_enabled" value="1" {{ 'checked' if s.ai_enabled }}> 啟用 AI {{ '' if IS_PORTAL else '建議' }}（總開關）</label>
+      {% if not IS_PORTAL %}<label class="inline"><input type="checkbox" name="ai_auto_on_submit" value="1" {{ 'checked' if s.ai_auto_on_submit }}> 送審時自動產生（關閉時只能在日報頁手動產生）</label>{% endif %}
       <label class="inline"><input type="checkbox" name="ai_allow_external" value="1" {{ 'checked' if s.ai_allow_external }} data-external-toggle>
         允許使用公司外部的 AI 服務（雲端按量 / 包月）</label>
       <div class="flash {{ '' if s.ai_allow_external else 'error' }}" data-external-warning {{ 'hidden' if s.ai_allow_external }}>
-        外部服務會收到日報的檢查結果.md（設備名稱、告警內容、人員姓名）。請確認合約與資安規範允許後再開啟。
-        <label class="inline"><input type="checkbox" name="external_ack" value="1"> 我確認可以把檢查結果送到公司外部</label>
+        {% if IS_PORTAL %}外部服務會收到送給 AI 的資料。請確認合約與資安規範允許後再開啟。
+        <label class="inline"><input type="checkbox" name="external_ack" value="1"> 我確認資料會送到公司外部</label>
+        {% else %}外部服務會收到日報的檢查結果.md（設備名稱、告警內容、人員姓名）。請確認合約與資安規範允許後再開啟。
+        <label class="inline"><input type="checkbox" name="external_ack" value="1"> 我確認可以把檢查結果送到公司外部</label>{% endif %}
       </div>
     </div>
     <div class="form-grid">
-      <label>參考前幾份正式日報的檢查結果（判斷異常連續性，超過就回答「異常持續 >N 天」；0 = 不參考）<input name="ai_context_reports" type="number" min="0" max="10" value="{{ s.ai_context_reports }}"></label>
-      <label>本次檢查結果送給 AI 的最大字數<input name="ai_max_chars" type="number" min="2000" value="{{ s.ai_max_chars }}"></label>
+      {% if not IS_PORTAL %}<label>參考前幾份正式日報的檢查結果（判斷異常連續性，超過就回答「異常持續 >N 天」；0 = 不參考）<input name="ai_context_reports" type="number" min="0" max="10" value="{{ s.ai_context_reports }}"></label>{% endif %}
+      <label>{{ '送給 AI 的最大字數' if IS_PORTAL else '本次檢查結果送給 AI 的最大字數' }}<input name="ai_max_chars" type="number" min="2000" value="{{ s.ai_max_chars }}"></label>
       <label>單次呼叫逾時（秒）<input name="ai_timeout" type="number" min="10" max="900" value="{{ s.ai_timeout }}"></label>
       <label>輸出 token 上限（含推理模型的思考）<input name="ai_max_output_tokens" type="number" min="256" max="128000" value="{{ s.ai_max_output_tokens }}"></label>
       <label>temperature（服務設定為「傳送」時才會送出）<input name="ai_temperature" type="number" step="0.1" min="0" max="2" value="{{ s.ai_temperature }}"></label>
-      <label class="wide">檢查結果.md 匯出位置（絕對路徑，可為 NAS；空白 = 只存資料庫）<input name="check_md_dir" value="{{ s.check_md_dir or '' }}"></label>
+      {% if not IS_PORTAL %}<label class="wide">檢查結果.md 匯出位置（絕對路徑，可為 NAS；空白 = 只存資料庫）<input name="check_md_dir" value="{{ s.check_md_dir or '' }}"></label>{% endif %}
     </div>
     <button type="submit">儲存</button>
   </form>

@@ -58,6 +58,15 @@ def welcome():
     return render_template("welcome.html", admins=admins)
 
 
+def _waiting_guests():
+    """等待開通的訪客人數（系統管理員的提醒）；平台入口登入時不顯示（帳號在入口開通）。"""
+    from . import naming
+
+    if not current_user.is_admin or naming.portal_auth():
+        return 0
+    return User.query.filter_by(role="guest").count()
+
+
 @bp.route("/")
 def warroom():
     """戰情室（所有角色的首頁）：持續發生的事件、今日日報進度、待辦數字。"""
@@ -71,7 +80,7 @@ def warroom():
     return render_template(
         "warroom.html", w=data, viewer=viewer, reviewer=reviewer, TYPES=wr.TYPES,
         today_report=today, today=date.today(),
-        guests=User.query.filter_by(role="guest").count() if current_user.is_admin else 0,
+        guests=_waiting_guests(),
         timeline=delivery.timeline(today) if today and not viewer else [],
         pending=pending_for(current_user) if reviewer else [], **(_desk() if reviewer else
                                                                   {"to_close": [], "delivery_errors": []}),
@@ -99,7 +108,7 @@ def index():
         pending_checks=pending_checks,
         today=date.today().isoformat(), can_create=perm.can_create(current_user),
         official=last_official(date.today() + timedelta(days=1)), **_desk(),
-        guests=User.query.filter_by(role="guest").count() if current_user.is_admin else 0,
+        guests=_waiting_guests(),
     )
 
 
@@ -643,6 +652,12 @@ def delete_official():
 def users():
     if not perm.can_manage_users(current_user):
         abort(403)
+    from . import naming
+
+    if naming.portal_auth():  # 專案成員（唯讀）：帳號與角色由平台管理員在入口管理
+        if request.method != "GET":
+            abort(404)
+        return _members_page()
     if request.method == "POST" and request.form.get("sys_admin") is not None:
         return _set_sys_admin()
     if request.method == "POST":
@@ -662,9 +677,10 @@ def users():
                 db.session.add(AuditLog(action="set_admin", actor_id=current_user.id, target=user.username,
                                         detail="改為一線使用者，系統管理員權限自動移除"))
             if role != "second_line":
-                # 不再是二線管理員：撤銷其所有代理授權
-                for dl in ApprovalDelegation.query.filter_by(delegate_id=user.id, revoked_at=None):
-                    dl.revoked_at = datetime.now()
+                # 不再是二線管理員：撤銷其所有代理授權（DLG-08，與入口同步共用）
+                from .members import revoke_delegations
+
+                revoke_delegations(user, current_user)
             db.session.commit()
             flash(f"{user.name} 已設為{ROLE_LABELS[role]}。", "success")
         return redirect(url_for("views.users"))
@@ -676,6 +692,65 @@ def users():
                            admin_roles=ADMIN_ELIGIBLE_ROLES,
                            local_accounts=adm.local_accounts(), min_pw=adm.MIN_PASSWORD,
                            matrix=perm.PERMISSION_MATRIX, matrix_roles=perm.MATRIX_ROLES, matrix_notes=perm.MATRIX_NOTES)
+
+
+def _members_page():
+    from flask import session
+
+    from . import members, security, sysconf
+    from .models import UserSession
+
+    rows = (User.query.filter(User.role != "guest", ~User.username.contains("#"))
+            .order_by(User.role, User.display_name.asc().nulls_first(), User.username).all())
+    sessions = (db.session.query(UserSession, User).join(User, User.id == UserSession.user_id)
+                .order_by(UserSession.last_seen.desc()).all())
+    return render_template("members.html", tab="users", users=rows, sessions=sessions, ref=security.session_ref,
+                           current_sid=session.get(security.SID), sync=members.last_result(),
+                           alert_teams=bool(sysconf.get("portal_alert_teams")), project_code=current_app.config["DR_PROJECT"],
+                           matrix=perm.PERMISSION_MATRIX, matrix_roles=perm.MATRIX_ROLES, matrix_notes=perm.MATRIX_NOTES)
+
+
+def _portal_admin_only():
+    from . import naming
+
+    if not naming.portal_auth():
+        abort(404)
+    if not perm.can_manage_users(current_user):
+        abort(403)
+
+
+@bp.route("/admin/members/revoke", methods=["POST"])
+def members_revoke():
+    """專案成員頁：強制登出（只影響本專案；入口的登入不受影響）。"""
+    from . import security
+
+    _portal_admin_only()
+    uid = security.revoke_session(request.form.get("ref", ""))
+    if uid is None:
+        flash("找不到這個工作階段（可能已經登出或逾時）。", "error")
+    else:
+        u = db.session.get(User, uid)
+        db.session.add(AuditLog(action="session_revoke", actor_id=current_user.id, target=u.username if u else str(uid),
+                                detail="強制登出（本專案）"))
+        db.session.commit()
+        flash(f"已強制登出 {u.name if u else uid}（本專案）。", "success")
+    return redirect(url_for("views.users"))
+
+
+@bp.route("/admin/members/alert", methods=["POST"])
+def members_alert():
+    """專案成員頁：入口提升權限時是否以本專案的 Teams 通知。"""
+    from . import sysconf
+
+    _portal_admin_only()
+    on = request.form.get("on") == "1"
+    if bool(sysconf.get("portal_alert_teams")) != on:
+        sysconf.put("portal_alert_teams", on, current_user)
+        db.session.add(AuditLog(action="sys_settings", actor_id=current_user.id, target="portal_alert_teams",
+                                detail=f"權限提升時以 Teams 通知：{'開' if on else '關'}"))
+        db.session.commit()
+        flash("已儲存。", "success")
+    return redirect(url_for("views.users"))
 
 
 # ---------------------------------------------------------------- 稽核紀錄查詢（系統管理員）

@@ -1346,6 +1346,14 @@ def test_healthz_and_doctor(app):
     assert all(x["status"] in ("ok", "warn", "fail") for x in items.values())
 
 
+def _admin_login(app):
+    """本機緊急帳號 sysadmin 重新登入（帳號已存在；v5.2.0 起還原備份後要重新登入）。"""
+    b = Browser(app)
+    b.get("/login")
+    b.post("/admin", {"method": "local", "username": "sysadmin", "password": "a-very-long-pass"})
+    return b
+
+
 def _admin_browser(app):
     runner = app.test_cli_runner()
     assert runner.invoke(args=["create-admin", "--username", "sysadmin", "--password", "a-very-long-pass"]).exit_code == 0
@@ -1624,6 +1632,9 @@ def test_admin_backup_restore_and_health(app, tmp_path):
         assert os.path.exists(os.path.join(app.instance_path, "fonts", "a.ttf"))
         triggers = sorted(i["meta"]["trigger"] for i in backup.list_backups())
         assert triggers == ["manual", "pre_restore"]
+    # v5.2.0：還原後清除所有登入中的工作階段（備份裡的工作階段不會復活），要重新登入
+    assert b.c.get("/admin/settings/backup").status_code == 302
+    b = _admin_login(app)
     assert "已還原" in b.get("/admin/settings/backup")
     with app.app_context():
         from app.models import AuditLog
@@ -3260,6 +3271,7 @@ def test_full_and_incremental_backups(app, tmp_path):
         names = [i["name"] for i in backup.list_backups()]
     # 複選刪除：要本人帳密，通過後一次刪掉勾選的，沒勾的保留
     ok = {"auth_username": "sysadmin", "auth_password": "a-very-long-pass"}
+    b = _admin_login(app)  # v5.2.0：還原後清除所有登入中的工作階段，要重新登入
     b.get("/admin/settings/backup")
     assert "帳號或密碼錯誤，未刪除備份" in b.post("/admin/settings/backup-bulk/delete",
                                          {"names": names[:2], "auth_username": "sysadmin", "auth_password": "x"})

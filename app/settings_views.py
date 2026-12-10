@@ -193,6 +193,9 @@ def _int(name, lo, hi, default):
         return default
 
 
+PORTAL_HIDDEN_AI = ("ai_auto_on_submit", "ai_context_reports")  # 入口的 AI 設定頁不顯示（日報用途）
+
+
 @bp.route("/general", methods=["POST"])
 def general():
     f = request.form
@@ -210,7 +213,12 @@ def general():
         new["ai_temperature"] = max(0.0, min(2.0, float(f.get("ai_temperature", 0.2))))
     except ValueError:
         new["ai_temperature"] = 0.2
-    md_dir = f.get("check_md_dir", "").strip()
+    from .naming import is_portal
+
+    if is_portal():  # 平台入口沒有日報：專案用途的參數不在表單上，維持原值
+        for k in PORTAL_HIDDEN_AI:
+            new[k] = old.get(k)
+    md_dir = (old.get("check_md_dir") or "") if is_portal() else f.get("check_md_dir", "").strip()
     if md_dir and not os.path.isabs(md_dir):
         flash("檢查結果.md 匯出位置必須是絕對路徑。", "error")
         return redirect(url_for("settings.ai"))

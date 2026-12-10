@@ -112,12 +112,27 @@ def create_app(config=None):
         project = "dev"
     if not PROJECT_RE.match(project):
         raise RuntimeError(f"DR_PROJECT={project!r} 格式不正確：需 2～16 個字元，小寫英文字母開頭，只能用小寫英數字")
+    # 系統種類：一般專案，或平台入口（v5.2.0，實例代號固定為 portal）；保留代號不能當專案代號
+    from .naming import PORTAL_CODE, RESERVED_CODES
+
+    kind = (os.environ.get("DR_KIND") or "project").strip().lower()
+    if kind not in ("project", "portal"):
+        raise RuntimeError(f"DR_KIND={kind!r} 不正確：只能是 project 或 portal")
+    if kind == "portal" and project != PORTAL_CODE:
+        raise RuntimeError(f"DR_KIND=portal 的實例代號必須是 {PORTAL_CODE}（目前是 {project}）")
+    if kind == "project" and project in RESERVED_CODES:
+        raise RuntimeError(f"DR_PROJECT={project} 是保留代號（{'、'.join(RESERVED_CODES)}），不能當專案代號")
+    # 入口內部 API（rallydrs-portal-api.service，Unix socket）：同一套程式的另一個應用程式，只有 /v1/*（app/portal/api.py）
+    api = os.environ.get("DR_PORTAL_API") == "1" or bool(config.get("DR_PORTAL_API"))
+    if api and kind != "portal":
+        raise RuntimeError("DR_PORTAL_API=1 只能用在平台入口（DR_KIND=portal）")
 
     # 文件格式設定檔：每個程序只載入一個，之後不能更換（DR_PROFILE / DR_PROFILE_DIR；
     # 未設定時用與專案代號同名的內建設定檔，見 app/profile）
     from . import profile
 
-    prof = profile.select(config, project, debug or testing)
+    # 平台入口沒有文件格式設定檔（不產生日報）：不載入、不比對資料庫綁定，Jinja 的 PROFILE 為 None
+    prof = None if kind == "portal" else profile.select(config, project, debug or testing)
 
     # 資料目錄：正式環境是 /var/lib/rallydrs/<專案>/instance；開發模式未設定時用程式目錄下的 instance/
     instance_dir = (os.environ.get("DR_INSTANCE_DIR") or "").strip()
@@ -125,8 +140,11 @@ def create_app(config=None):
         instance_dir = os.path.abspath(instance_dir)
     elif not (debug or testing):
         raise RuntimeError("沒有設定 DR_INSTANCE_DIR（資料目錄）：請在 app.env 設定後重新啟動")
-    app = Flask(__name__, instance_relative_config=True, instance_path=instance_dir or None)
-    app.request_class = _Request
+    # 內部 API 沒有靜態檔
+    app = Flask(__name__, instance_relative_config=True, instance_path=instance_dir or None,
+                static_folder=None if api else "static")
+    if not api:
+        app.request_class = _Request
     os.makedirs(app.instance_path, exist_ok=True)
 
     url = os.environ.get("DATABASE_URL", "")
@@ -142,6 +160,14 @@ def create_app(config=None):
 
     app.config.update(
         DR_PROJECT=project,
+        DR_KIND=kind,
+        # 平台入口（v5.2.0）：專案端是入口網址、入口公鑰檔、入口內部 API socket；入口端是網域、私鑰與專案登記資料夾
+        DR_PORTAL_URL=(os.environ.get("DR_PORTAL_URL") or "").strip(),
+        DR_PORTAL_PUBKEY_FILE=(os.environ.get("DR_PORTAL_PUBKEY_FILE") or "").strip(),
+        DR_PORTAL_SOCKET=(os.environ.get("DR_PORTAL_SOCKET") or "").strip(),
+        DR_PORTAL_DOMAIN=(os.environ.get("DR_PORTAL_DOMAIN") or "").strip(),
+        DR_PORTAL_KEYS_DIR=(os.environ.get("DR_PORTAL_KEYS_DIR") or "").strip(),
+        DR_PORTAL_REGISTRY_DIR=(os.environ.get("DR_PORTAL_REGISTRY_DIR") or "").strip(),
         DR_PROJECT_NAME=os.environ.get("DR_PROJECT_NAME", ""),
         SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
         SQLALCHEMY_DATABASE_URI=url,
@@ -184,18 +210,31 @@ def create_app(config=None):
         REMEMBER_COOKIE_PATH="/",
     )
     app.config.update(config)
-    profile.attach(app, prof)  # app.extensions["profile"]、DR_PROFILE / DR_PROFILE_SHA、Jinja 的 PROFILE
-    os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
-    if os.environ.get("BEHIND_PROXY") == "1":
+    if prof is None:
+        app.extensions["profile"] = None
+        app.config.update(DR_PROFILE="", DR_PROFILE_SHA="")
+        app.jinja_env.globals["PROFILE"] = None
+    else:
+        profile.attach(app, prof)  # app.extensions["profile"]、DR_PROFILE / DR_PROFILE_SHA、Jinja 的 PROFILE
+    if not api:
+        os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
+    if os.environ.get("BEHIND_PROXY") == "1" and not api:
         # nginx 反向代理：信任一層 X-Forwarded-For / X-Forwarded-Proto（取得真實 IP 與 https）
         from werkzeug.middleware.proxy_fix import ProxyFix
 
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     token = (os.environ.get("DR_PROXY_TOKEN") or "").strip()
-    if token:
+    if token and not api:  # 內部 API 只聽 Unix socket（對方由 SO_PEERCRED 辨識），不經 nginx
         # 最外層：沒有 nginx 代理權杖的請求在信任任何 X-Forwarded-* 之前就拒絕
         app.wsgi_app = _require_proxy_token(app.wsgi_app, token)
 
+    if api:
+        # 內部 API 不發 cookie，不需要入口網頁簽署 cookie 的 SECRET_KEY：不保留在程序中
+        # （服務檔另以 UnsetEnvironment=SECRET_KEY 不傳入），改用每個程序隨機的值
+        import secrets
+
+        os.environ.pop("SECRET_KEY", None)
+        app.config["SECRET_KEY"] = secrets.token_hex(32)
     # SECRET_KEY 簽署 session cookie：用預設值或太短，任何人都能偽造登入狀態，正式環境拒絕啟動
     debug = app.debug or debug
     sk = app.config["SECRET_KEY"] or ""
@@ -205,6 +244,12 @@ def create_app(config=None):
     # dev 模式會讓任何帳號登入，正式環境必須用 ldap
     if app.config["AUTH_MODE"] == "dev" and not debug:
         raise RuntimeError("AUTH_MODE=dev 只能在開發模式 (FLASK_DEBUG=1) 下使用")
+    if app.config["AUTH_MODE"] == "portal":
+        _check_portal_config(app.config)
+    if api:
+        from .portal.api import build
+
+        return build(app, debug)
 
     db.init_app(app)
     migrate.init_app(app, db, directory=MIGRATIONS_DIR, compare_type=True, render_as_batch=False)
@@ -225,6 +270,12 @@ def create_app(config=None):
         # 後台（/admin/...）未登入時到後台登入頁，其餘到前台登入頁
         from flask import flash, redirect, request, url_for
 
+        from . import naming
+
+        if naming.portal_auth():  # 平台入口登入：回入口重新進入（後台頁面以後台身分）
+            from .portal_entry import reenter
+
+            return reenter(bo=request.path.startswith("/admin"))
         target = "auth.admin_login" if request.path.startswith("/admin") else "auth.login"
         if target == "auth.login":
             flash(login_manager.login_message, login_manager.login_message_category)
@@ -235,6 +286,11 @@ def create_app(config=None):
     app.url_map.converters["int"] = _Int4Converter
 
     from . import models
+
+    if kind == "portal":  # 入口：樣板覆蓋、入口頁面（/ 是專案卡片）、只開放 PORTAL_ENDPOINTS（在其他藍圖之前）
+        from .portal import install as install_portal
+
+        install_portal(app)
     from .auth import bp as auth_bp
     from .editors import bp as editors_bp
     from .images import bp as images_bp
@@ -252,6 +308,11 @@ def create_app(config=None):
 
     app.register_blueprint(items_bp)
     app.register_blueprint(import_bp)
+    from . import portal_entry
+
+    app.register_blueprint(portal_entry.bp)
+    csrf.exempt(portal_entry.enter)  # 唯一不檢查 CSRF token 的頁面（見 security.PORTAL_ENTER_ENDPOINT）
+    _portal_hooks(app)
 
     @app.url_defaults
     def _static_version(endpoint, values):
@@ -267,9 +328,13 @@ def create_app(config=None):
         from flask import abort, redirect, url_for
         from flask_login import current_user
 
+        ep = request.endpoint or ""
+        if ep == "static" or kind == "portal":  # 入口的角色只有 admin / member
+            return None
         if not getattr(current_user, "is_authenticated", False) or current_user.role not in ("viewer", "guest"):
             return None
-        ep = request.endpoint or ""
+        if ep.startswith("portal_entry."):
+            return None
         if current_user.role == "guest":
             if ep in ("static", "views.welcome") or ep.startswith("auth."):
                 return None
@@ -315,7 +380,8 @@ def create_app(config=None):
     @app.context_processor
     def _names():
         return {"PROJECT_NAME": naming.project_name(), "SITE_TITLE": naming.site_title(),
-                "MAINT_UNIT": naming.unit("maint")}
+                "MAINT_UNIT": naming.unit("maint"), "PORTAL_AUTH": naming.portal_auth(), "IS_PORTAL": naming.is_portal(),
+                "PORTAL_URL": naming.portal_url() if naming.portal_auth() else ""}
     from .approval import can_delete_official
 
     app.jinja_env.globals["can_delete_official"] = can_delete_official
@@ -359,7 +425,8 @@ def create_app(config=None):
 
         with app.app_context():
             verify_head()
-            profile.check_binding()
+            if prof is not None:
+                profile.check_binding()
 
     from flask_wtf.csrf import CSRFError
 
@@ -405,16 +472,26 @@ def create_app(config=None):
         from sqlalchemy import text
 
         project = app.config["DR_PROJECT"]  # 主機指令確認連到的是這個專案（不是別的專案的連接埠）
+        extra = {}
+        if kind == "portal":
+            extra = {"kind": "portal"}
+        elif app.config.get("DR_PORTAL_URL"):  # 已設定平台入口的主機：回報接受的進入票版本與登入方式
+            from .portal.client import PROTOCOLS
+
+            extra = {"portal_protocols": list(PROTOCOLS), "auth_mode": app.config["AUTH_MODE"]}
         try:
             db.session.execute(text("SELECT 1"))
-            return {"status": "ok", "project": project}
+            return {"status": "ok", "project": project, **extra}
         except Exception:
             db.session.rollback()
-            return {"status": "error", "project": project}, 503
+            return {"status": "error", "project": project, **extra}, 503
 
-    from .cli import register_cli
+    from .cli import register_cli, register_portal_cli, register_portal_kind_cli
 
     register_cli(app)
+    register_portal_cli(app)
+    if kind == "portal":
+        register_portal_kind_cli(app)
 
     return app
 
@@ -481,8 +558,74 @@ def _security_headers(app):
         h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
         if resp.mimetype == "text/html":
-            h["Content-Security-Policy"] = CSP.format(nonce=nonce())
+            # 入口的進入頁（/go/<專案>）自己指定：form-action 只允許該專案的網址（見 portal.views.go）
+            h["Content-Security-Policy"] = g.get("csp_override") or CSP.format(nonce=nonce())
         if resp.mimetype in ("text/html", "application/json"):
             h["Cache-Control"] = "no-store"
             h.pop("Expires", None)
         return resp
+
+
+def _check_portal_config(cfg):
+    """AUTH_MODE=portal：入口網址（https、沒有路徑）、入口公鑰檔（至少一把有效的公鑰）與入口 socket 都要設定，否則拒絕啟動。"""
+    from urllib.parse import urlsplit
+
+    msg = ("AUTH_MODE=portal 需要 DR_PORTAL_URL、DR_PORTAL_PUBKEY_FILE、DR_PORTAL_SOCKET；"
+           f"請執行 sudo rallydrs --project {cfg.get('DR_PROJECT')} portal-enable")
+    if cfg.get("DR_KIND") == "portal":
+        raise RuntimeError("平台入口本身（DR_KIND=portal）不能使用 AUTH_MODE=portal")
+    url = cfg.get("DR_PORTAL_URL") or ""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment \
+            or parts.username or parts.password:
+        raise RuntimeError(f"{msg}（DR_PORTAL_URL={url!r} 必須是 https://<網域>，不含路徑）")
+    from .portal import tickets
+
+    try:
+        tickets.load_pubkeys(cfg.get("DR_PORTAL_PUBKEY_FILE") or "")
+    except tickets.KeyFileError as e:
+        raise RuntimeError(f"{msg}（{e}）") from None
+    if not cfg.get("DR_PORTAL_SOCKET"):
+        raise RuntimeError(f"{msg}（沒有設定 DR_PORTAL_SOCKET）")
+    cfg["DR_PORTAL_URL"] = url.rstrip("/")
+
+
+# 平台入口登入（AUTH_MODE=portal）時不提供的頁面：AD 驗證、登入安全、本機緊急帳號（都移到入口）。回 404
+PORTAL_DENY = frozenset((
+    "settings.ldap", "settings.ldap_test", "settings.login_security", "settings.login_unlock", "settings.session_revoke",
+    "settings.local_create", "settings.local_password", "settings.local_disable",
+))
+PORTAL_DENY_POST = frozenset(("views.users",))  # 專案成員頁唯讀
+
+
+def _portal_hooks(app):
+    """AUTH_MODE=portal：移到入口的頁面一律 404；每個請求先載入使用者（向入口確認工作階段），
+    入口說無效 → 回入口重新進入；入口連不上且超過寬限期 → 503。"""
+    from flask import abort, g, jsonify, render_template, request
+
+    from . import naming
+
+    @app.before_request
+    def _portal_gate():
+        if not naming.portal_auth():
+            return None
+        ep = request.endpoint or ""
+        if ep in PORTAL_DENY or (ep in PORTAL_DENY_POST and request.method != "GET"):
+            abort(404)
+        if ep in ("static", "healthz") or ep.startswith("portal_entry."):
+            return None
+        from flask_login import current_user
+
+        from .portal_entry import reenter
+
+        authenticated = current_user.is_authenticated  # 載入使用者：security.session_valid 向入口確認
+        if g.get("portal_down"):
+            if request.accept_mimetypes.best == "application/json" or request.headers.get("X-Requested-With"):
+                return jsonify(ok=False, error="入口暫時無法確認登入狀態，請稍後再試。"), 503
+            return render_template("notice.html", title="入口暫時無法使用",
+                                   message="入口暫時無法確認登入狀態，請稍後再試。",
+                                   button=("重試", request.full_path.rstrip("?") if request.method == "GET" else "/")), 503
+        revoked = g.get("portal_revoked")
+        if revoked and not authenticated:
+            return reenter(bo=revoked["bo"], changed=True)
+        return None

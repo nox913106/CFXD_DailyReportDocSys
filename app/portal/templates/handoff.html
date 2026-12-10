@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>正在進入 {{ proj.name }}… - {{ SITE_TITLE }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}">
+</head>
+<body class="portal handoff">
+  <form id="handoff" method="post" action="{{ action }}">
+    <input type="hidden" name="t" value="{{ token }}">
+    <p>正在進入 {{ proj.name }}…</p>
+    <noscript><button type="submit">繼續</button></noscript>
+  </form>
+  <script nonce="{{ csp_nonce() }}">document.getElementById("handoff").submit();</script>
+</body>
+</html>

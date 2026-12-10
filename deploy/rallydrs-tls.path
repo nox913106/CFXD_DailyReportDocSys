@@ -1,0 +1,11 @@
+[Unit]
+Description=Rally_DailyReportSys portal: HTTPS certificate change requested from the portal back office
+
+[Path]
+# 只有平台入口（rallydrs_portal）可以要求更換主機層的憑證：網頁服務在自己的資料夾寫要求檔，
+# 套用由 root 執行（rallydrs host-tls --from-request 會再檢查一次，nginx -t 失敗自動還原）
+PathExists=/var/lib/rallydrs/portal/instance/tls_request/request.json
+Unit=rallydrs-tls.service
+
+[Install]
+WantedBy=paths.target

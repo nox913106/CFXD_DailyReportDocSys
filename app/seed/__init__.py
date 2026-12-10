@@ -22,6 +22,19 @@ def run_seed():
     """flask seed：主檔、舊資料轉換、install_id。回傳做了哪些事的說明清單。全部在同一個交易中完成。"""
     done = []
     db.session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEED_LOCK_KEY})
+    from ..naming import is_portal
+
+    if is_portal():  # 平台入口：沒有主檔與文件格式設定檔，只需要 install_id（設定一律用預設值）
+        if ensure_install_id():
+            done.append("產生 install_id")
+        from .. import sysconf
+        from ..portal.grants import new_epoch
+
+        if not sysconf.get("portal_uid_epoch"):
+            new_epoch()
+            done.append("產生帳號編號世代")
+        db.session.commit()
+        return done
     done += ensure_profile_binding()
     done += seed_master_data(commit=False)
     n = migrate_roles()

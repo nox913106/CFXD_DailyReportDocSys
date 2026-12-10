@@ -569,6 +569,10 @@ def _convert(conn, con, src, source, dry_run, echo):
             bad.append(f"{t.name}：預期 {expect} 筆，實際 {got} 筆")
     if bad:
         raise ConvertError("筆數核對不符，已全部取消：" + "；".join(bad))
+    # 舊系統的登入工作階段不沿用：轉入後所有人重新登入
+    from .security import wipe_after_restore
+
+    wiped = wipe_after_restore(conn)
 
     width = max(len(n) for n in result["tables"]) if result["tables"] else 8
     echo(f"{'資料表'.ljust(width - 3)}  {'來源':>6}  {'轉入':>6}  {'略過':>6}")
@@ -586,5 +590,7 @@ def _convert(conn, con, src, source, dry_run, echo):
     if running:
         echo(f"  delivery：發送流程執行中 {running} 筆，維護服務啟動時會改為中止，可在畫面上重試")
     echo(f"序號已重設：{len(seqs)} 個；筆數核對一致。")
+    if wiped:
+        echo(f"已清除舊系統登入中的工作階段 {wiped} 筆（轉入後所有人需重新登入）。")
     result.update(findings=lines, sequences=len(seqs), queue=queue_counts)
     return result

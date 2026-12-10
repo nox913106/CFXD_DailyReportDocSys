@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from conftest import PG_HOST
-from test_flow import Browser, report_id_from
+from test_flow import Browser, _admin_login, report_id_from
 
 REAL_BIN = "/usr/lib/postgresql/16/bin"
 PW = "a-very-long-pass"
@@ -136,6 +136,9 @@ def test_project_and_install_isolation(app, tmp_path):
     assert res.exit_code == 0, res.output
     with app.app_context():
         assert sysconf.get("install_id") == mine and Report.query.count() == 1
+    # v5.2.0：還原後清除所有登入中的工作階段，要重新登入
+    assert b.c.get("/admin/settings/backup").status_code == 302
+    b = _admin_login(app)
 
     # 備份位置已是其他專案的：拒絕使用
     te_dir = tmp_path / "te_backups"
@@ -250,6 +253,7 @@ def test_restore_terminates_other_connections_and_is_atomic(app, tmp_path):
         busy.execute("SELECT 1")
     assert holder.execute("SELECT 1").fetchone()[0] == 1  # 維護服務的鎖連線沒有被結束
     holder.close()
+    b = _admin_login(app)  # v5.2.0：還原後清除所有登入中的工作階段，要重新登入
     rid3 = report_id_from(b.post("/reports/new", {"report_date": "2026-10-03"}))
     assert rid3 > rid
 

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}AD 驗證 - {{ SITE_TITLE }}{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
+{% if not IS_PORTAL %}<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>{% endif %}
 {% include "_admin_nav.html" %}
 
 {% if steps is not none %}
@@ -36,7 +36,22 @@
       <label>連線逾時（秒）<input name="ldap_timeout" type="number" min="1" max="60" value="{{ c.ldap_timeout }}"></label>
       <label>登入頁帳號後綴（顯示在帳號欄後面；空白 = 網域）<input name="login_suffix" value="{{ c.login_suffix or '' }}" placeholder="{{ c.ad_domain or 'corp.com.tw' }}"></label>
     </div>
+    {% if IS_PORTAL %}
+    <p class="hint">AD 帳號首次登入建立平台帳號（等待開通），由平台管理員在「帳號管理」授權各專案的角色。</p>
+    <h3>平台管理員群組</h3>
+    <div class="form-grid">
+      <label class="wide">平台管理員群組（群組 DN，一行一個，含巢狀群組；空白 = 只有平台緊急帳號是平台管理員）
+        <textarea name="platform_admin_group" rows="2" spellcheck="false" placeholder="CN=&lt;群組&gt;,OU=Groups,DC=corp,DC=local">{{ platform_groups }}</textarea></label>
+    </div>
+    <p class="hint">成員每次 AD 登入時重新判斷；離開群組後下一次登入就不再是平台管理員。變更群組需要再次確認身分（下方「身分確認」）；
+      以 AD 帳號操作時，儲存後自己不再是成員會被拒絕。填了測試帳號時，「測試」也會檢查是否為群組成員。</p>
+    <div class="form-grid">
+      <label>身分確認：帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}"></label>
+      <label>密碼<input name="auth_password" type="password" autocomplete="current-password"></label>
+    </div>
+    {% else %}
     <p class="hint">AD 帳號首次登入一律為訪客（只能看歡迎頁），由系統管理員在「帳號管理」設定角色；登入時不會依 AD 群組改變角色。</p>
+    {% endif %}
 
     <h3>LDAPS 憑證</h3>
     {% if c.ldap_ca_pem %}<p>已設定公司 CA 憑證。

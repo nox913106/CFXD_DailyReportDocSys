@@ -27,6 +27,7 @@ ROLE_LABELS = {
     "first_line": "一線使用者",
     "viewer": "檢視者（只能下載已結案 PDF）",
     "guest": "訪客（尚未開通）",
+    "member": "平台帳號",  # 只用於平台入口（DR_KIND=portal）的 AD 帳號；專案不能指派
 }
 ASSIGNABLE_ROLES = ("file_manager", "second_line", "first_line", "viewer", "guest")  # 本機緊急帳號只能用指令建立
 REVIEWER_ROLES = ("admin", "file_manager", "second_line")  # 二線以上：結案、退回修正、重試發送
@@ -51,6 +52,11 @@ class User(UserMixin, db.Model):
     sys_admin = db.Column(db.Boolean, default=False)  # 指派的系統管理員權限（只對檔案 / 二線管理員有效）
     created_at = db.Column(db.DateTime, default=datetime.now)
     last_login = db.Column(db.DateTime)
+    # v5.2.0 平台入口
+    portal_uid = db.Column(db.Integer, unique=True)  # 專案：入口的帳號 id（票的 sub）；先以帳號名稱綁定一次，之後以此為準
+    kind = db.Column(db.String(8))  # 入口：ad / local（空白 = 依 password_hash 判斷）
+    disabled_at = db.Column(db.DateTime)  # 入口：AD 帳號在入口被停用的時間
+    synced_at = db.Column(db.DateTime)  # 專案：最後一次由入口名單或票更新的時間
 
     @property
     def name(self):
@@ -72,7 +78,12 @@ class User(UserMixin, db.Model):
 
     @property
     def is_admin(self):
-        """系統管理員：本機緊急帳號，或被指派的檔案 / 二線管理員（一線使用者即使旗標殘留也無效）。"""
+        """系統管理員：本機緊急帳號，或被指派的檔案 / 二線管理員（一線使用者即使旗標殘留也無效）。
+        平台入口（DR_KIND=portal）：平台緊急帳號（role=admin）或平台管理員（sys_admin），而且沒有被停用。"""
+        from .naming import is_portal
+
+        if is_portal():
+            return (self.role == "admin" or bool(self.sys_admin)) and self.disabled_at is None
         return self.role == "admin" or bool(self.sys_admin and self.role in ADMIN_ELIGIBLE_ROLES)
 
     @property
@@ -480,6 +491,78 @@ class UserSession(db.Model):
     last_seen = db.Column(db.DateTime, default=datetime.now)
     ip = db.Column(db.String(64), default="")
     user_agent = db.Column(db.String(200), default="")
+    # v5.2.0 平台入口（入口：psid 是給專案的公開代號，不是 cookie 的 sid；專案：票上的 psid 與期限）
+    psid = db.Column(db.String(64), index=True)
+    via = db.Column(db.String(8), default="local", server_default="local", nullable=False)  # local / portal / rescue
+    backoffice = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)  # 以後台身分進入
+    gver = db.Column(db.Integer)  # 專案：票上的權限版本
+    idle_s = db.Column(db.Integer)  # 專案：入口的閒置上限（秒）
+    abs_until = db.Column(db.DateTime)  # 專案：入口工作階段的最後期限
+    grace_s = db.Column(db.Integer)  # 專案：入口無法連線時可繼續使用的秒數
+    portal_ok_at = db.Column(db.DateTime)  # 專案：最後一次向入口確認有效的時間
+
+
+# ---------- v5.2.0 平台入口（入口與專案共用同一個 Alembic 版本鏈；各自只用自己的資料表） ----------
+
+
+class PortalGrant(db.Model):
+    """入口：一個帳號在一個專案的角色與系統管理員權限（沒有這筆 = 沒有進入權限）。"""
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    user = db.relationship("User", foreign_keys=[user_id])
+    project = db.Column(db.String(16), nullable=False)
+    role = db.Column(db.String(16), nullable=False)
+    sys_admin = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)
+    gver = db.Column(db.Integer, default=1, server_default="1", nullable=False)  # 權限版本：每次變更 +1
+    updated_at = db.Column(db.DateTime, default=datetime.now)
+    updated_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+
+    __table_args__ = (db.UniqueConstraint("user_id", "project"),)
+
+
+class PortalProject(db.Model):
+    """入口：已登記專案的名單版本與最後連線狀態（專案位址等資料在主機寫入的 projects.d/<p>.json）。"""
+
+    code = db.Column(db.String(16), primary_key=True)
+    rev = db.Column(db.Integer, default=1, server_default="1", nullable=False)  # 成員名單版本
+    last_check_at = db.Column(db.DateTime)
+    last_hello_at = db.Column(db.DateTime)
+    last_protocols = db.Column(db.String(32))
+
+
+class TicketIssue(db.Model):
+    """入口：發出的進入票紀錄（與專案端接受紀錄比對用）；票本身不保存。"""
+
+    jti = db.Column(db.String(43), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    project = db.Column(db.String(16), index=True)
+    psid = db.Column(db.String(64), index=True)
+    role = db.Column(db.String(16))
+    sys_admin = db.Column(db.Boolean)
+    bo = db.Column(db.Boolean)
+    issued_at = db.Column(db.DateTime, default=datetime.now, index=True)
+    ip = db.Column(db.String(64))
+
+
+class EntryTicket(db.Model):
+    """專案：用過的進入票（每張只能用一次）；維護服務清除過期一天以上的。"""
+
+    jti = db.Column(db.String(43), primary_key=True)
+    exp = db.Column(db.DateTime, nullable=False, index=True)
+
+
+class RescueToken(db.Model):
+    """救援連結（主機產生、一次性）：只存 SHA-256。"""
+
+    token_hash = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    backoffice = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)
+    minutes = db.Column(db.Integer)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    expires_at = db.Column(db.DateTime)
+    used_at = db.Column(db.DateTime)
+    issued_by = db.Column(db.String(64))
 
 
 class AuditLog(db.Model):

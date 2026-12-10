@@ -1,0 +1,11 @@
+[Unit]
+Description=Rally_DailyReportSys portal: apply the HTTPS certificate requested from the portal back office
+After=nginx.service
+
+[Service]
+Type=oneshot
+# 以 root 執行，與主機指令 rallydrs host-tls 相同：拒絕符號連結 → 檢查格式、配對、期限與涵蓋的名稱 →
+# 舊憑證留 .previous → 安裝 → nginx -t 通過才 reload（失敗還原）→ 結果寫 /var/lib/rallydrs/portal/upgrade/tls_status.json，
+# 刪除要求與私鑰檔，並以 flask audit-host 在入口寫稽核（tls_apply）
+ExecStart=/usr/local/sbin/rallydrs host-tls --from-request
+TimeoutStartSec=300

@@ -13,7 +13,7 @@ from flask_login import current_user
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import backup as bk
-from . import db, maint, sysconf
+from . import db, maint, naming, sysconf
 from . import tls as tlsmod
 from .models import (MAINT_KIND_LABELS, MAINT_STATUS_LABELS, MAINT_TRIGGER_LABELS, AuditLog, MaintJob, User)
 from .settings_views import _audit, _int, bp
@@ -46,6 +46,7 @@ def index():
              "截圖資料夾": current_app.config["UPLOAD_DIR"], "程式版本": bk.display_version(),
              "反向代理": "是" if os.environ.get("BEHIND_PROXY") == "1" else "否",
              "Cookie 只經 HTTPS": "是" if current_app.config["SESSION_COOKIE_SECURE"] else "否"}
+    infra.update(_portal_infra())
     from .doctor import abnormal_items
 
     return render_template("admin_status.html", tab="status", last=last, groups=groups, infra=infra,
@@ -53,6 +54,24 @@ def index():
                            refreshing=bool(sysconf.get("health_refresh")),
                            health=sysconf.many(("health_enabled", "health_interval_hours")),
                            jobs=_jobs(5), **_job_ctx())
+
+
+def _portal_infra():
+    """平台入口登入（AUTH_MODE=portal）的系統狀態資訊：登入方式、入口公鑰代號、最後一次成員同步。"""
+    from . import members, naming
+    from .portal import tickets
+
+    if not naming.portal_auth():
+        return {}
+    out = {"登入方式": f"平台入口（{naming.portal_url()}）"}
+    try:
+        out["入口公鑰"] = "、".join(sorted(tickets.load_pubkeys(current_app.config.get("DR_PORTAL_PUBKEY_FILE"))))
+    except tickets.KeyFileError as e:
+        out["入口公鑰"] = str(e)
+    r = members.last_result()
+    out["成員同步"] = ((r.get("at") or "").replace("T", " ") + ("（成功）" if r.get("ok") else f"（{r.get('error')}）")
+                    if r.get("at") else "尚未同步")
+    return out
 
 
 @bp.route("/health/run", methods=["POST"])
@@ -123,14 +142,74 @@ def _check_ldap(c):
     return None
 
 
+def _platform_groups_form():
+    """平台入口：表單上的平台管理員群組（DN 清單）；格式錯誤時 (None, 錯誤訊息)。"""
+    groups = sysconf.group_list(request.form.get("platform_admin_group", ""))
+    bad = [g for g in groups if not re.match(r"^(CN|OU)=.+,DC=", g, re.I)]
+    if bad:
+        return None, f"平台管理員群組：「{bad[0]}」不是群組 DN（應類似 CN=<群組>,OU=…,DC=corp,DC=local；多個群組一行一個）"
+    return groups, None
+
+
+def _save_platform_groups(groups, c):
+    """變更平台管理員群組：再次確認身分；以 AD 帳號操作的平台管理員儲存後不再是成員時拒絕（避免把自己鎖在外面）。
+    回傳錯誤訊息或 None（已寫入，由呼叫端 commit）。"""
+    from .auth import ad_authenticate, confirm_identity
+    from .portal import grants
+
+    old = sysconf.group_list("\n".join(sysconf.get("platform_admin_group") or []))
+    if [g.lower() for g in groups] == [g.lower() for g in old]:
+        return None
+    err = confirm_identity("變更平台管理員群組", "admin_auth_fail")
+    if err:
+        return err
+    if not grants.is_emergency(current_user) and current_app.config["AUTH_MODE"] != "dev":
+        res = ad_authenticate(current_user.username, request.form.get("auth_password", ""), c,
+                              platform_groups=groups) if groups else None
+        if not res or not res[2]:
+            return "儲存後你將不再是平台管理員，已取消。"
+    sysconf.put("platform_admin_group", groups, current_user)
+    # AD 帳號的平台管理員身分只在登入時依群組判斷：群組改變後，其他 AD 平台管理員一律取消，重新登入時依新群組判斷
+    # （security._on_flush 撤銷他們的入口工作階段）；操作者本人已在上面確認是新群組的成員
+    n = 0
+    for u in User.query.filter(User.sys_admin.is_(True), User.password_hash.is_(None), User.id != current_user.id):
+        u.sys_admin = False
+        n += 1
+    detail = ("；".join(groups) if groups else "清除（只有平台緊急帳號是平台管理員）") + (
+        f"；{n} 位 AD 平台管理員需重新登入，依新的群組重新判斷" if n else "")
+    _audit("platform_group", "平台管理員群組", detail)
+    from . import teams
+
+    teams.portal_event("p_platform_admin", username="平台管理員群組", actor=current_user.name,
+                       detail=f"平台管理員群組改為：{detail}")
+    return None
+
+
+def _ldap_page(c, **kw):
+    from . import naming
+
+    if naming.is_portal():
+        kw.setdefault("platform_groups", "\n".join(
+            sysconf.group_list(request.form.get("platform_admin_group", "")) if request.method == "POST"
+            else (sysconf.get("platform_admin_group") or [])))
+    return render_template("admin_ldap.html", tab="ldap", c=c, **kw)
+
+
 @bp.route("/ldap", methods=["GET", "POST"])
 def ldap():
+    from . import naming
+
     if request.method == "POST":
         c = _ldap_from_form()
         err = _check_ldap(c)
+        groups = None
+        if not err and naming.is_portal():
+            groups, err = _platform_groups_form()
+        if not err and groups is not None:
+            err = _save_platform_groups(groups, c)
         if err:
             flash(err, "error")
-            return render_template("admin_ldap.html", tab="ldap", c=c, sources={}, steps=None, carry_pem="")
+            return _ldap_page(c, sources={}, steps=None, carry_pem="")
         old = sysconf.ldap_config()
         changed = [k for k in c if c[k] != old.get(k)]
         for k, v in c.items():
@@ -141,8 +220,7 @@ def ldap():
         flash("已儲存 AD 設定，下一次登入就會套用（不需要重啟）。", "success")
         return redirect(url_for("settings.ldap"))
     c = sysconf.ldap_config()
-    return render_template("admin_ldap.html", tab="ldap", c=c, steps=None,
-                           sources={k: sysconf.source(k) for k in LDAP_FORM})
+    return _ldap_page(c, steps=None, sources={k: sysconf.source(k) for k in LDAP_FORM})
 
 
 @bp.route("/ldap/test", methods=["POST"])
@@ -150,14 +228,17 @@ def ldap_test():
     """用表單上的值（還沒儲存也可以）測試，避免存了錯的設定。"""
     from .auth import ldap_test as run_test
 
+    from . import naming
+
     c = _ldap_from_form()
     err = _check_ldap(c)
+    if not err and naming.is_portal():
+        c["platform_groups"], err = _platform_groups_form()
     steps = [(False, "設定", err)] if err else run_test(c, request.form.get("test_user", "").strip(),
                                                          request.form.get("test_password", ""))
     stored = sysconf.get("ldap_ca_pem") or ""
-    return render_template("admin_ldap.html", tab="ldap", c=c, steps=steps, sources={},
-                           test_user=request.form.get("test_user", ""),
-                           carry_pem=c["ldap_ca_pem"] if c["ldap_ca_pem"] != stored else "")
+    return _ldap_page(c, steps=steps, sources={}, test_user=request.form.get("test_user", ""),
+                      carry_pem=c["ldap_ca_pem"] if c["ldap_ca_pem"] != stored else "")
 
 
 # ---------------------------------------------------------------- 登入安全（鎖定門檻、逾時、目前鎖定、登入中的工作階段）
@@ -166,7 +247,7 @@ def ldap_test():
 def _security_page(values=None):
     from . import security
 
-    keys = security.SETTINGS
+    keys = security.settings_table()
     values = values or {k: security.setting(k) for k in keys}
     sessions = [(security.session_ref(s.id), s, u) for s, u in security.active_sessions()]
     db.session.commit()  # active_sessions 會清掉逾時的工作階段
@@ -189,8 +270,8 @@ def login_security():
 
     if request.method == "GET":
         return _security_page()
-    values, errors = {}, []
-    for key, (lo, hi, label, unit, _hint) in security.SETTINGS.items():
+    values, errors, table = {}, [], security.settings_table()
+    for key, (lo, hi, label, unit, _hint) in table.items():
         raw = (request.form.get(key) or "").strip()
         try:
             v = int(raw)
@@ -214,7 +295,7 @@ def login_security():
     for k, v in values.items():
         sysconf.put(k, v, current_user)
     if changed:
-        _audit("sys_settings", "登入安全", "、".join(f"{security.SETTINGS[k][2]} {old[k]} → {values[k]}" for k in changed))
+        _audit("sys_settings", "登入安全", "、".join(f"{table[k][2]} {old[k]} → {values[k]}" for k in changed))
     db.session.commit()
     flash("已儲存登入安全設定，立即生效（逾時設定也套用到目前登入中的人）。", "success")
     return redirect(url_for("settings.login_security"))
@@ -257,7 +338,24 @@ def session_revoke():
 
 
 def _local_redirect():
-    return redirect(url_for("views.users") + "#local")
+    from . import naming
+
+    return redirect(url_for("portal.accounts" if naming.is_portal() else "views.users") + "#local")
+
+
+def _portal_local_reauth(u=None):
+    """平台入口：平台緊急帳號的每一項變更都要再次確認身分（自己改密碼時以目前的密碼確認）。通過回傳 True。"""
+    from . import naming
+
+    if not naming.is_portal() or (u is not None and u.id == current_user.id):
+        return True
+    from .auth import confirm_identity
+
+    err = confirm_identity("變更平台緊急帳號", "admin_auth_fail")
+    if err:
+        flash(err, "error")
+        return False
+    return True
 
 
 def _pw_ok(pw, pw2):
@@ -281,13 +379,23 @@ def local_create():
     if User.query.filter_by(username=username).first():
         flash(f"{username} 已存在（AD 帳號不能改成本機帳號），請換一個名稱。", "error")
         return _local_redirect()
+    if not _portal_local_reauth():
+        return _local_redirect()
+    from . import naming
+
+    label = "平台緊急帳號" if naming.is_portal() else "本機緊急帳號"
     u = User(username=username, display_name=request.form.get("display_name", "").strip() or "System Administrator")
     u.set_role("admin")
     u.password_hash = generate_password_hash(request.form["password"])
+    if naming.is_portal():
+        u.kind = "local"
     db.session.add(u)
-    _audit("local_account", username, "新增本機緊急帳號")
+    _audit("local_account", username, f"新增{label}")
+    from . import teams
+
+    teams.portal_event("p_platform_admin", username=username, actor=current_user.name, detail=f"新增平台緊急帳號 {username}")
     db.session.commit()
-    flash(f"已新增本機緊急帳號 {username}。", "success")
+    flash(f"已新增{label} {username}。", "success")
     return _local_redirect()
 
 
@@ -306,6 +414,8 @@ def local_password(uid):
         return _local_redirect()
     if not _pw_ok(request.form.get("password", ""), request.form.get("password2", "")):
         return _local_redirect()
+    if not _portal_local_reauth(u):
+        return _local_redirect()
     u.password_hash = generate_password_hash(request.form["password"])
     _audit("local_account", u.username, "變更密碼" if u.id == current_user.id else "重設密碼")
     db.session.commit()
@@ -319,16 +429,24 @@ def local_disable(uid):
     if u.id == current_user.id:
         flash("不能停用自己正在使用的帳號。", "error")
         return _local_redirect()
+    from . import naming
+
+    label = "平台緊急帳號" if naming.is_portal() else "本機緊急帳號"
     others = User.query.filter(User.role == "admin", User.password_hash.isnot(None), User.id != u.id).count()
     if not others:
-        flash("至少要保留一個本機緊急帳號（AD 無法驗證時唯一的登入方式）。", "error")
+        flash(f"至少要保留一個{label}（AD 無法驗證時唯一的登入方式）。", "error")
+        return _local_redirect()
+    if not _portal_local_reauth():
         return _local_redirect()
     name = u.username
     # 不刪除（稽核紀錄、日報會參照）：清除密碼並改名，原名稱之後不會被 AD 帳號接手成系統管理員
     u.username = f"{name}#停用{u.id}"[:128]
     u.password_hash = None
-    u.set_role("first_line")
-    _audit("local_account", name, "停用本機緊急帳號")
+    u.set_role("member" if naming.is_portal() else "first_line")
+    _audit("local_account", name, f"停用{label}")
+    from . import teams
+
+    teams.portal_event("p_platform_admin", username=name, actor=current_user.name, detail=f"停用平台緊急帳號 {name}")
     db.session.commit()
     flash(f"已停用 {name}。", "success")
     return _local_redirect()
@@ -439,9 +557,12 @@ def backup_restore(name):
         flash("已有備份或還原工作在進行，請稍候。", "error")
     else:
         # 這筆紀錄比備份新：還原後由維護服務搬回（見 maint._audit_since）
-        _audit("restore_request", name, f"AD 身分確認通過，排入還原；來源 {request.remote_addr or '?'}")
+        from . import naming
+
+        how = "身分確認通過（入口）" if naming.portal_auth() else "AD 身分確認通過"
+        _audit("restore_request", name, f"{how}，排入還原；來源 {request.remote_addr or '?'}")
         db.session.commit()
-        flash(f"已排入還原 {name}。還原前會自動備份目前的資料；完成後請重新整理頁面。", "success")
+        flash(f"已排入還原 {name}。還原前會自動備份目前的資料；完成後所有人（包括您）都要重新登入。", "success")
     return redirect(url_for("settings.backup"))
 
 
@@ -449,11 +570,13 @@ def _confirmed(what, fail_action):
     """本人 AD 帳密確認；通過回傳稽核紀錄後綴，失敗 flash 原因並回傳 None。"""
     from .auth import confirm_identity
 
+    from .auth import confirmed_suffix
+
     err = confirm_identity(what, fail_action)
     if err:
         flash(err, "error")
         return None
-    return f"（AD 身分確認通過；來源 {request.remote_addr or '?'}）"
+    return confirmed_suffix()
 
 
 def _selected():
@@ -741,8 +864,70 @@ def pdf_upload_limit():
 
 @bp.route("/tls", methods=["GET"])
 def tls():
-    """唯讀：顯示這個專案網址實際使用的憑證。憑證是主機層設定（所有專案共用），只能在主機以 rallydrs host-tls 更換。"""
+    """專案：唯讀，顯示這個專案網址實際使用的憑證（主機層設定，所有專案共用）。
+    平台入口：另可上傳公司 CA 簽發的憑證或改回自簽（寫要求檔，由主機以 root 套用，U6）。"""
     return render_template("admin_tls.html", tab="tls", **tlsmod.page_context())
+
+
+def _tls_portal_only():
+    if not naming.is_portal():  # 專案不能更換主機層的憑證（只有入口與主機指令可以）
+        abort(404)
+
+
+def _upload(field, text_field, limit):
+    """上傳的檔案或貼上的 PEM（擇一）；超過上限時回傳 limit + 1 bytes，讓檢查回報「太大」。"""
+    f = request.files.get(field)
+    data = f.read(limit + 1) if f and f.filename else b""
+    if not data:
+        text = (request.form.get(text_field) or "").strip()
+        data = (text + "\n").encode()[: limit + 1] if text else b""
+    return data
+
+
+@bp.route("/tls/upload", methods=["POST"])
+def tls_upload():
+    _tls_portal_only()
+    if tlsmod.state()["pending"]:
+        flash("上一個更換要求還在處理中，請約 10 秒後重新整理。", "error")
+        return redirect(url_for("settings.tls"))
+    cert = _upload("cert_file", "cert_pem", tlsmod.MAX_CERT)
+    key = _upload("key_file", "key_pem", tlsmod.MAX_KEY)
+    try:
+        info = tlsmod.validate(cert, key)
+    except tlsmod.TLSError as e:
+        flash(f"憑證未送出：{e}", "error")
+        return redirect(url_for("settings.tls"))
+    from .auth import confirm_identity
+
+    err = confirm_identity("更換 HTTPS 憑證", "admin_auth_fail")
+    if err:
+        flash(err, "error")
+        return redirect(url_for("settings.tls"))
+    tlsmod.submit("custom", current_user, cert, key)
+    _audit("tls_request", "HTTPS 憑證", f"上傳憑證：主體 {info['subject']}，簽發者 {info['issuer']}，"
+                                         f"到期 {info['not_after']:%Y-%m-%d}，名稱 {'、'.join(info['names'])[:200]}")
+    db.session.commit()
+    flash("已送出更換要求：主機檢查通過後套用（約 10 秒），請稍後重新整理這一頁確認結果。", "success")
+    return redirect(url_for("settings.tls"))
+
+
+@bp.route("/tls/self-signed", methods=["POST"])
+def tls_self_signed():
+    _tls_portal_only()
+    if tlsmod.state()["pending"]:
+        flash("上一個更換要求還在處理中，請約 10 秒後重新整理。", "error")
+        return redirect(url_for("settings.tls"))
+    from .auth import confirm_identity
+
+    err = confirm_identity("改回自簽憑證", "admin_auth_fail")
+    if err:
+        flash(err, "error")
+        return redirect(url_for("settings.tls"))
+    tlsmod.submit("self-signed", current_user)
+    _audit("tls_request", "HTTPS 憑證", "改回自簽憑證")
+    db.session.commit()
+    flash("已送出改回自簽憑證的要求，請約 10 秒後重新整理這一頁確認結果。", "success")
+    return redirect(url_for("settings.tls"))
 
 
 # ---------------------------------------------------------------- 給帳號管理頁用
@@ -758,7 +943,18 @@ AUDIT_LABELS = {"delete_report": "刪除日報", "set_role": "變更角色", "se
                 "delegation": "代理權限", "checklist_items": "檢查項目", "import_report": "匯入歷史日報",
                 "delete_auth_fail": "刪除身分確認失敗", "restore_request": "要求還原", "restore_auth_fail": "還原身分確認失敗", "backup_del_auth_fail": "刪除備份身分確認失敗", "backup_dl_auth_fail": "下載備份身分確認失敗", "login_fail": "登入失敗", "login_locked": "登入暫時鎖定", "login_unlock": "解除登入鎖定", "session_revoke": "強制登出",
                 "audit_export": "匯出稽核紀錄", "sysinfo_export": "下載系統資訊", "upgrade": "升級程式", "images_export": "下載原始圖檔", "ai_backfill": "補產生 AI 分析", "audit_retention": "稽核保存天數", "audit_purge": "清除過期稽核紀錄",
-                "profile_adopt": "更換文件格式設定檔"}
+                "profile_adopt": "更換文件格式設定檔",
+                # v5.2.0 平台入口
+                "portal_enter": "從入口進入", "portal_reject": "入口登入連結無效", "portal_sync": "入口同步",
+                "portal_revoke": "入口撤銷工作階段", "portal_privilege": "入口權限提升", "rescue_link": "產生救援連結",
+                "rescue_login": "救援登入", "auth_mode": "登入方式切換", "key_enroll": "專案金鑰",
+                "key_rotate": "更換專案金鑰", "portal_enable": "改用入口登入", "portal_disable": "退回本機登入",
+                # v5.2.0 平台入口（入口端）
+                "project_enter": "進入專案", "project_enter_denied": "拒絕進入專案", "reauth_ok": "身分確認（專案）",
+                "reauth_fail": "身分確認失敗（專案）", "grant_set": "專案權限", "grant_copy": "複製權限",
+                "user_create": "建立帳號", "user_disable": "停用帳號", "user_enable": "啟用帳號",
+                "platform_group": "平台管理員群組", "import_accounts": "匯入帳號", "import_login_config": "匯入登入設定",
+                "admin_auth_fail": "後台身分確認失敗", "tls_request": "要求更換憑證", "tls_apply": "套用憑證"}
 
 
 def recent_audit(limit=50):
@@ -790,26 +986,35 @@ def mail_sample():
             "link": "https://contoso.sharepoint.com/:b:/s/DailyReport/xyz", "approver": teams.SAMPLE_NAME}
 
 
+# 平台入口（DR_KIND=portal）的「通知」分頁：只有 Teams 內部通知與 Microsoft 365 寄信設定（沒有 SharePoint、日報 Mail、每日提醒）
+PORTAL_DELIVERY_FORM = ("graph_tenant_id", "graph_client_id", "mail_sender", "mail_to", "mail_cc")
+
+
+def _delivery_form():
+    return PORTAL_DELIVERY_FORM if naming.is_portal() else DELIVERY_FORM
+
+
 def _teams_keys():
     from . import teams
 
-    return [teams.key(ev, p) for ev in teams.EVENTS for p in ("title", "text")]
+    return [teams.key(ev, p) for ev in teams.events() for p in ("title", "text")]
 
 
 def _delivery_from_form():
     from . import teams
 
     f = request.form
-    c = {k: f.get(k, "").strip() for k in DELIVERY_FORM}
-    c["sp_folder"] = c["sp_folder"].strip("/")
-    c["delivery_enabled"] = f.get("delivery_enabled") == "1"
-    c["reminder_enabled"] = f.get("reminder_enabled") == "1"
-    c["sp_link_expire_days"] = _int("sp_link_expire_days", 0, 3650, 0)
+    c = {k: f.get(k, "").strip() for k in _delivery_form()}
+    if not naming.is_portal():
+        c["sp_folder"] = c["sp_folder"].strip("/")
+        c["delivery_enabled"] = f.get("delivery_enabled") == "1"
+        c["reminder_enabled"] = f.get("reminder_enabled") == "1"
+        c["sp_link_expire_days"] = _int("sp_link_expire_days", 0, 3650, 0)
+        c["teams_mention"] = f.get("teams_mention") == "1"
     for k in _teams_keys():
         c[k] = f.get(k, "").replace("\r\n", "\n").strip()
-    for ev in teams.EVENTS:
+    for ev in teams.events():
         c[teams.key(ev, "on")] = f.get(teams.key(ev, "on")) == "1"
-    c["teams_mention"] = f.get("teams_mention") == "1"
     c["teams_health_times"] = ",".join(t.strip() for t in f.get("teams_health_times", "").replace("，", ",").split(",")
                                        if t.strip())
     c["teams_health_only_abnormal"] = f.get("teams_health_only_abnormal") == "1"
@@ -819,13 +1024,15 @@ def _delivery_from_form():
 def _check_delivery(c):
     from . import graph, teams
 
-    if c["sp_link_scope"] not in LINK_SCOPES:
-        return "分享連結類型不正確"
-    for k, label in (("reminder_time", "提醒時間"), ("deadline_time", "期限")):
-        if not TIME_RE.match(c[k]):
-            return f"{label}格式應為 HH:MM（24 小時制）"
-    if c["reminder_time"] >= c["deadline_time"]:
-        return "提醒時間必須早於期限"
+    portal = naming.is_portal()
+    if not portal:
+        if c["sp_link_scope"] not in LINK_SCOPES:
+            return "分享連結類型不正確"
+        for k, label in (("reminder_time", "提醒時間"), ("deadline_time", "期限")):
+            if not TIME_RE.match(c[k]):
+                return f"{label}格式應為 HH:MM（24 小時制）"
+        if c["reminder_time"] >= c["deadline_time"]:
+            return "提醒時間必須早於期限"
     bad = [t for t in c["teams_health_times"].split(",") if t and not TIME_RE.match(t)]
     if bad:
         return f"健康檢查推送時間「{bad[0]}」格式應為 HH:MM，多個用逗號分隔（例如 08:30,17:30）"
@@ -835,6 +1042,8 @@ def _check_delivery(c):
             return f"{label}：「{bad[0]}」不是 email 地址"
     if len(graph.addresses(c["mail_sender"])) > 1:
         return "寄件信箱只能填一個"
+    if portal:
+        return _check_teams(c)
     if c["sp_site_url"] and not re.match(r"^https://[^/\s]+(/\S*)?$", c["sp_site_url"]):
         return "SharePoint 網站網址格式應為 https://公司.sharepoint.com/sites/網站名稱"
     if c["tracking_site_url"] and not re.match(r"^https://[^/\s]+(/\S*)?$", c["tracking_site_url"]):
@@ -843,10 +1052,16 @@ def _check_delivery(c):
         return "模版用了 {tracking_link} / {tracking_name}，請填寫追蹤檔檔名（或從模版拿掉那一行）"
     if "/" in c["tracking_name"] or "\\" in c["tracking_name"]:
         return "追蹤檔檔名不能包含 / 或 \\，資料夾請填在「追蹤檔資料夾」"
+    return _check_teams(c)
+
+
+def _check_teams(c):
+    from . import teams
+
     url = request.form.get("teams_webhook", "").strip()
     if url and not re.match(r"^https://[^/\s]+/\S+$", url):
         return "Teams Workflow 網址應以 https:// 開頭（在 Teams 建立 Workflow 後複製的完整網址）"
-    for ev, d in teams.EVENTS.items():
+    for ev, d in teams.events().items():
         if not c[teams.key(ev, "title")]:
             return f"Teams「{d['label'].split('：')[0]}」的標題不能空白"
     return None
@@ -863,17 +1078,23 @@ def _graph_config(c):
 def _delivery_page(c=None, steps=None, status=200, preview=None):
     from . import graph, teams
 
-    keys = DELIVERY_FORM + ("delivery_enabled", "reminder_enabled", "sp_link_expire_days", "teams_mention",
-                            "teams_health_times", "teams_health_only_abnormal",
-                            *_teams_keys(), *(teams.key(ev, "on") for ev in teams.EVENTS))
+    portal = naming.is_portal()
+    extra = ("teams_health_times", "teams_health_only_abnormal") if portal else (
+        "delivery_enabled", "reminder_enabled", "sp_link_expire_days", "teams_mention",
+        "teams_health_times", "teams_health_only_abnormal")
+    keys = _delivery_form() + extra + (*_teams_keys(), *(teams.key(ev, "on") for ev in teams.events()))
     url = teams.webhook()
-    return render_template("admin_delivery.html", tab="delivery", c=c or sysconf.many(keys), steps=steps,
+    from .models import TeamsMessage
+
+    queued = TeamsMessage.query.filter(TeamsMessage.sent_at.is_(None), TeamsMessage.attempts < 3).count()
+    return render_template("admin_portal_notify.html" if portal else "admin_delivery.html", tab="delivery",
+                           c=c or sysconf.many(keys), steps=steps,
                            scopes=LINK_SCOPES, has_secret=bool(sysconf.get("graph_client_secret_enc")),
-                           secret_ok=graph.secret() is not None, missing=graph.missing(),
-                           events=teams.EVENTS, fields=teams.FIELDS, tkey=teams.key,
+                           secret_ok=graph.secret() is not None, missing=graph.missing(sharepoint=not portal),
+                           events=teams.events(), fields=teams.fields(), tkey=teams.key,
                            teams_url=teams.masked(url) if url else ("無法解密，請重新輸入" if url is None else ""),
-                           mentions=teams.mention_list(), reminder=sysconf.get("reminder_result"),
-                           teams_last=sysconf.get("teams_last_result"), preview=preview), status
+                           mentions=[] if portal else teams.mention_list(), reminder=sysconf.get("reminder_result"),
+                           teams_last=sysconf.get("teams_last_result"), preview=preview, queued=queued), status
 
 
 @bp.route("/delivery", methods=["GET", "POST"])
@@ -900,9 +1121,9 @@ def delivery():
         teams.set_webhook(url, current_user)
         changed.append("Teams Workflow 網址")
     if changed:
-        _audit("sys_settings", "發送與通知", "、".join(changed))
+        _audit("sys_settings", "通知" if naming.is_portal() else "發送與通知", "、".join(changed))
     db.session.commit()
-    flash("已儲存發送與通知設定。", "success")
+    flash("已儲存通知設定。" if naming.is_portal() else "已儲存發送與通知設定。", "success")
     return redirect(url_for("settings.delivery"))
 
 
@@ -928,6 +1149,19 @@ def delivery_test():
     except graph.GraphError as e:
         steps.append((False, "連線", str(e)))
     return _delivery_page(c, steps)
+
+
+def portal_test_mail():
+    """平台入口的測試信（入口沒有日報 Mail）：主旨與 HTML 內容（inline style；代入的值已跳脫）。"""
+    import html as _html
+
+    from .naming import site_title
+
+    name = _html.escape(site_title())
+    body = (f'<div style="font-family:Microsoft JhengHei,Arial,sans-serif;font-size:14px;line-height:1.6">'
+            f'<p style="margin:0 0 8px">這是 <b>{name}</b> 的寄信測試。</p>'
+            f'<p style="margin:0">收到這封信表示 Microsoft 365 寄信設定正確。</p></div>')
+    return f"{site_title()} 寄信測試", body
 
 
 def _render_report_mail(c, tracking=None):
@@ -960,6 +1194,14 @@ def delivery_test_mail():
     if miss or not to:
         steps = [(False, "設定", "還沒填：" + "、".join(miss) if miss else "請填寫測試收件人")]
         return _delivery_page(c, steps)
+    if naming.is_portal():  # 入口沒有日報 Mail：寄一封固定內容的測試信
+        subject, body = portal_test_mail()
+        try:
+            graph.send_mail(gc, to, "[測試] " + subject, body)
+            steps = [(True, "寄測試信", f"已由 {gc['mail_sender']} 寄給 {', '.join(to)}")]
+        except graph.GraphError as e:
+            steps = [(False, "寄測試信", str(e))]
+        return _delivery_page(c, steps)
     from .delivery import uses_tracking
 
     steps, tracking = [], None
@@ -984,19 +1226,22 @@ def delivery_test_teams():
     from . import teams
 
     c = _delivery_from_form()
-    ev = request.form.get("test_event", "reminder")
-    if ev not in teams.EVENTS:
+    ev = request.form.get("test_event") or next(iter(teams.events()))
+    if ev not in teams.events():
         abort(400)
     url = request.form.get("teams_webhook", "").strip() or teams.webhook()
     if not url:
         return _delivery_page(c, [(False, "Teams", "還沒填 Teams Workflow 網址")])
     title, text = teams.render(ev, teams.sample(c), c[teams.key(ev, "title")], c[teams.key(ev, "text")])
-    mentions = teams.mention_list() if c["teams_mention"] and ev == "reminder" else []
+    mentions = teams.mention_list() if c.get("teams_mention") and ev == "reminder" else []
     try:
         from .naming import site_title
 
-        teams.post(url, teams.card("[測試] " + title, text, "https://report.corp.local/reports/1", mentions,
-                                   footer=site_title()))
+        if naming.is_portal():
+            card = teams.card("[測試] " + title, text, teams.portal_link(), footer=site_title(), link_title="開啟入口後台")
+        else:
+            card = teams.card("[測試] " + title, text, "https://report.corp.local/reports/1", mentions, footer=site_title())
+        teams.post(url, card)
         steps = [(True, "Teams 測試訊息", f"已傳送「{title}」" + (f"，@ {len(mentions)} 位二線管理員" if mentions else ""))]
     except teams.TeamsError as e:
         steps = [(False, "Teams 測試訊息", str(e))]
@@ -1009,14 +1254,14 @@ def delivery_preview():
     from . import teams
 
     c = _delivery_from_form()
-    subject, body = _render_report_mail(c)
+    subject, body = portal_test_mail() if naming.is_portal() else _render_report_mail(c)
     from markupsafe import Markup, escape
 
     def md(text):  # 預覽時照 Teams 的樣子顯示 **粗體**
         return Markup(re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", str(escape(text))))
 
     msgs = []
-    for ev, d in teams.EVENTS.items():
+    for ev, d in teams.events().items():
         title, text = teams.render(ev, teams.sample(c), c[teams.key(ev, "title")], c[teams.key(ev, "text")])
         msgs.append((d["label"], title, md(text)))
     return _delivery_page(c, preview={"subject": subject, "body": body, "teams": msgs})

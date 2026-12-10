@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}專案成員 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% if not IS_PORTAL %}<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>{% endif %}
+{% include "_admin_nav.html" %}
+<section class="card">
+  <div class="row-between">
+    <h3>專案成員</h3>
+    {% if PORTAL_URL %}<a class="button secondary" href="{{ PORTAL_URL }}/admin/accounts?project={{ project_code }}">到入口管理帳號</a>{% endif %}
+  </div>
+  <p class="hint">調整角色、指派系統管理員、緊急帳號與 AD／登入設定由平台管理員在入口管理。這裡列出由入口同步的成員（唯讀）；
+    入口沒有授權的帳號為訪客（沒有權限），不會出現在核准人、撰寫人等清單。</p>
+  <p class="hint">最後同步：{{ sync.at.replace('T', ' ') if sync.at else '尚未同步' }}
+    {% if sync.at %}—{% if sync.ok %} 成功（成員 {{ sync.members or 0 }} 位，新增 {{ sync.created or 0 }}、變更 {{ sync.changed or 0 }}、改為訪客 {{ sync.demoted or 0 }}）{% else %} <span class="sev sev-alert">{{ sync.error }}</span>{% endif %}{% endif %}
+    {% if sync.conflicts %}<br><span class="sev sev-alert">帳號連結衝突 {{ sync.conflicts|length }} 筆</span>：{{ sync.conflicts|join('；') }}{% endif %}</p>
+  <table class="list">
+    <tr><th>帳號</th><th>名稱</th><th>Email</th><th>角色</th><th>系統管理員</th><th>最後進入</th><th>同步時間</th></tr>
+    {% for u in users %}
+    <tr>
+      <td>{{ u.username }}</td><td>{{ u.display_name or '' }}</td><td>{{ u.email or '' }}</td>
+      <td>{{ '平台緊急帳號' if u.role == 'admin' else u.role_label }}</td>
+      <td>{{ '✔' if u.is_admin }}</td>
+      <td>{{ u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '從未' }}</td>
+      <td>{{ u.synced_at.strftime('%Y-%m-%d %H:%M') if u.synced_at else '' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="hint">尚未同步到任何成員。</td></tr>
+    {% endfor %}
+  </table>
+  <form method="post" action="{{ url_for('views.members_alert') }}" class="inline top-gap">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label><input type="checkbox" name="on" value="1" data-autosubmit {{ 'checked' if alert_teams }}> 權限提升時以 Teams 通知</label>
+    <input type="hidden" name="present" value="1">
+  </form>
+</section>
+
+<section class="card">
+  <h3>登入中的工作階段（本專案）</h3>
+  <p class="hint">強制登出只影響本專案；入口的登入不受影響，對方可以從入口重新進入。要讓對方無法再進入，請在入口移除授權。</p>
+  <table class="list">
+    <tr><th>帳號</th><th>方式</th><th>來源</th><th>開始</th><th>最後活動</th><th></th></tr>
+    {% for s, u in sessions %}
+    <tr>
+      <td>{{ u.name }}（{{ u.username }}）</td>
+      <td>{{ {'portal': '入口', 'rescue': '主機救援', 'local': '本機'}.get(s.via, s.via) }}{{ '・後台' if s.backoffice }}</td>
+      <td>{{ s.ip }}</td>
+      <td>{{ s.created_at.strftime('%m-%d %H:%M') }}</td><td>{{ s.last_seen.strftime('%m-%d %H:%M') }}</td>
+      <td>{% if s.id != current_sid %}
+        <form method="post" action="{{ url_for('views.members_revoke') }}" class="inline" data-confirm="強制登出 {{ u.username }}（本專案）？">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="ref" value="{{ ref(s.id) }}">
+          <button type="submit" class="link danger">強制登出（本專案）</button>
+        </form>{% else %}<span class="sev sev-info">目前登入</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section class="card">
+  <h3>權限說明</h3>
+  <p class="hint">調整角色、指派系統管理員、緊急帳號與 AD／登入設定由平台管理員在入口管理。</p>
+  <div class="tablewrap">
+  <div class="table-scroll"><table class="list perm-matrix no-cards">
+    <tr><th>動作</th>{% for key, label in matrix_roles %}<th class="center">{{ label }}</th>{% endfor %}</tr>
+    {% for group, rows in matrix %}
+    <tr class="group"><td colspan="{{ matrix_roles|length + 1 }}">{{ group }}</td></tr>
+    {% for label, marks in rows %}
+    <tr><td>{{ label }}</td>
+      {% for m in marks %}<td class="center mark-{{ m }}" title="{{ {'y': '可以', 'n': '不可以', 'd': '經授權代理時可以'}[m] }}">{{ {'y': '✔', 'n': '✘', 'd': '✔*'}[m] }}</td>{% endfor %}</tr>
+    {% endfor %}
+    {% endfor %}
+  </table></div>
+  </div>
+  <ul class="hint">{% for n in matrix_notes %}<li>{{ n }}</li>{% endfor %}</ul>
+</section>
+{% endblock %}

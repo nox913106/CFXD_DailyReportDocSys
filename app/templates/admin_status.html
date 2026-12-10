@@ -3,7 +3,7 @@
 {% block title %}系統狀態 - {{ SITE_TITLE }}{% endblock %}
 {% block head %}{% if refreshing and worker_alive %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
+{% if not IS_PORTAL %}<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>{% endif %}
 {% include "_admin_nav.html" %}
 <p class="hint">只有系統管理員看得到這些頁面。所有設定存在資料庫，儲存後立即套用，不需要重啟服務或登入主機；每一項變更都記錄在「稽核紀錄」。
   程式升級在「<a href="{{ url_for('settings.versions') }}">版本紀錄</a>」按「升級到最新版」（升級前自動備份，完成後自動做部署檢查）。</p>

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}主機救援登入 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>主機救援登入</h2>
+  <p class="flash error">主機救援登入：以 {{ who }} 進入 {{ PROJECT_NAME }}（{{ '後台' if row.backoffice else '一般' }}）。此連結只能使用一次，{{ row.expires_at.strftime('%H:%M') }} 前有效。</p>
+  <p class="hint">這個連結由主機管理員以 root 指令產生，供平台入口無法使用時緊急登入。登入後 {{ row.minutes }} 分鐘自動登出，不能執行需要再次確認身分的操作。進入與產生連結都記在稽核紀錄。</p>
+  <form method="post" action="{{ url_for('portal_entry.rescue_use', token=token) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">進入</button>
+  </form>
+</section>
+{% endblock %}

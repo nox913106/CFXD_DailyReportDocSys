@@ -103,6 +103,25 @@ DEFAULTS = {
     "health_refresh": "",  # 設定變更後要求維護服務盡快重新檢查（時間）
 }
 
+# v5.2.0 起新增的設定一律放這裡，不放 DEFAULTS：golden 測試逐項傾印 DEFAULTS 與 teams.defaults()，
+# 新舊版必須完全相同。get() / default() 在 DEFAULTS 之後查這裡。
+EXTRA_DEFAULTS = {
+    # 平台入口（DR_KIND=portal）
+    "platform_admin_group": [],  # 平台管理員 AD 群組 DN（可多個，含巢狀成員）；安裝時指定，不寫在程式裡
+    "ticket_ttl_seconds": 30,  # 進入票有效秒數（10–60）
+    "portal_grace_seconds": 300,  # 入口無法連線時，已登入的專案工作階段可繼續使用的秒數（0–1800；0 = 立即登出）
+    "portal_uid_epoch": "",  # 入口帳號編號的世代：安裝時產生、每次還原後更新（專案據此重新連結帳號，見 members）
+    "ticket_log_since": "",  # 進入票發出紀錄從這個時間起才完整（入口還原的時間；audit-reconcile 用）
+    # 專案（AUTH_MODE=portal）：入口成員名單同步狀態
+    "portal_rev_seen": None,
+    "portal_last_sync": "",
+    "portal_last_sync_result": "",
+    "portal_sync_request": "",  # 要求維護服務盡快同步成員名單（時間；同步後清空）
+    "portal_alert_teams": True,  # 入口提升權限時以本專案的 Teams 通知
+    "portal_epoch_seen": "",  # 上次同步時入口的帳號編號世代
+}
+EXTRA_RANGES = {"ticket_ttl_seconds": (10, 60), "portal_grace_seconds": (0, 1800)}
+
 # 資料庫沒有值時沿用 .env（舊版安裝）
 ENV_FALLBACK = {
     "ldap_url": "LDAP_URL",
@@ -144,27 +163,43 @@ def get(key):
                 pass
     if key == "max_upload_mb":
         return int(current_app.config.get("MAX_CONTENT_LENGTH", 20 * 1024 * 1024) // (1024 * 1024))
-    if key in DEFAULTS:
+    if key in DEFAULTS or key in EXTRA_DEFAULTS:
         return default(key)
     if key.startswith("teams_"):  # Teams 內部通知的開關與模版預設值在 teams.py
-        from .teams import defaults
+        from .teams import defaults, portal_defaults
 
-        return defaults().get(key)
+        d = defaults()
+        return d[key] if key in d else portal_defaults().get(key)
     return None
 
 
 def default(key):
     """沒有儲存過時的預設值：文件格式設定檔的 settings_defaults（PROFILE_KEYS），否則 DEFAULTS。
     回傳複本（清單），呼叫端修改不會影響預設值。"""
-    if key in PROFILE_KEYS:
+    if key in PROFILE_KEYS and current_app.extensions.get("profile") is not None:  # 平台入口沒有設定檔
         from .profile import current
 
         prof = current().settings_defaults
         if key in prof:
             v = prof[key]
             return list(v) if isinstance(v, tuple) else v
-    v = DEFAULTS.get(key)
+    v = DEFAULTS[key] if key in DEFAULTS else EXTRA_DEFAULTS.get(key)
     return list(v) if isinstance(v, list) else v
+
+
+def known(key):
+    """有預設值的系統設定（DEFAULTS 或 EXTRA_DEFAULTS）。"""
+    return key in DEFAULTS or key in EXTRA_DEFAULTS
+
+
+def int_setting(key):
+    """整數設定，限制在 EXTRA_RANGES 的範圍內；值不正確時用預設值。"""
+    try:
+        v = int(get(key))
+    except (TypeError, ValueError):
+        v = int(default(key))
+    lo, hi = EXTRA_RANGES.get(key, (v, v))
+    return min(hi, max(lo, v))
 
 
 def source(key):

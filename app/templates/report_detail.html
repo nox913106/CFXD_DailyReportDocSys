@@ -184,7 +184,7 @@
     {% if report.status == 'closed' %}
     <p class="flash error">這是<b>已結案</b>的正式文件{% if report.imported %}（Excel 匯入）{% endif %}，只有檔案管理員以上能刪除。刪除後不會出現在「正式文件」頁；
       正式 PDF 移到主機的 <code>instance/final_pdf/_deleted/</code> 保留。已上傳 SharePoint 的檔案與已寄出的日報 Mail 不會收回，需要時請另外處理。</p>
-    <p class="hint">請輸入<b>您本人</b>的 AD 帳號與密碼確認（本機緊急帳號用本機密碼）。要一次刪除多份，請到「正式文件」頁勾選。</p>
+    <p class="hint">{% if PORTAL_AUTH %}請輸入你本人的帳號與密碼（AD 帳號用 AD 密碼；平台緊急帳號用入口的本機密碼）{% else %}請輸入<b>您本人</b>的 AD 帳號與密碼確認（本機緊急帳號用本機密碼）{% endif %}。要一次刪除多份，請到「正式文件」頁勾選。</p>
     <div class="form-grid">
       <label>帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
       <label>密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>

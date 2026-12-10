@@ -106,9 +106,17 @@ DEFAULT_SYSTEM_PROMPT_TEMPLATE = """你是 {subject} 每日維運日報的審核
 """
 
 
+PORTAL_SYSTEM_PROMPT = ("你是 Rally_DailyReportSys 平台入口的助理。只根據提供的資料，以繁體中文簡潔回答；"
+                        "資料不足時說明不確定，不要猜測。你的回答只供管理員參考，不會自動執行任何動作。")
+
+
 def default_system_prompt():
-    """目前專案的預設提示詞（文件格式設定檔的 ai.prompt_subject 代入第一行）。"""
+    """目前專案的預設提示詞（文件格式設定檔的 ai.prompt_subject 代入第一行）；平台入口沒有設定檔，用通用提示詞。"""
+    from .naming import is_portal
     from .profile import current
+
+    if is_portal():
+        return PORTAL_SYSTEM_PROMPT
 
     return DEFAULT_SYSTEM_PROMPT_TEMPLATE.replace("{subject}", current().ai.prompt_subject)
 

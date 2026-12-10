@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}稽核紀錄 - {{ SITE_TITLE }}{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
+{% if not IS_PORTAL %}<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>{% endif %}
 {% include "_admin_nav.html" %}
 <section class="card">
   <h3>保存期限</h3>

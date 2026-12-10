@@ -182,7 +182,11 @@ PY'
   fi
   # 都不是：新主機請用 rallydrs
   local projs=() f
-  for f in "$ETC_BASE"/*/install.conf; do [[ -f "$f" ]] && projs+=("$(basename "$(dirname "$f")")"); done
+  for f in "$ETC_BASE"/*/install.conf; do
+    [[ -f "$f" ]] || continue
+    case "$(basename "$(dirname "$f")")" in portal|www|admin|api|static|host|src) continue ;; esac   # 平台入口不是專案
+    projs+=("$(basename "$(dirname "$f")")")
+  done
   if [[ ${#projs[@]} -eq 1 && -n "$cmd" ]]; then to_rallydrs "${projs[0]}" "$cmd" "$@"; fi
   cat >&2 <<EOF
 dailyreport.sh 是 v4 的舊指令。v5.0.0 起請改用 rallydrs：

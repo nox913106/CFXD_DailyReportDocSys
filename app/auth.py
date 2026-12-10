@@ -8,7 +8,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from ldap3.core.exceptions import LDAPBindError, LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
-from . import db, security, sysconf
+from . import db, naming, security, sysconf
 from .models import User
 
 bp = Blueprint("auth", __name__)
@@ -72,10 +72,12 @@ def _member_of(conn, c, username, groups):
     return hit
 
 
-def ad_authenticate(username, password, c=None):
+def ad_authenticate(username, password, c=None, platform_groups=None):
     """以使用者自己的帳密 bind AD；成功回傳 (display_name, email)，失敗回傳 None。
 
     設定來自「系統設定 → AD 驗證」（資料庫），每次登入重新讀取，不需要重啟。
+    platform_groups（平台入口的平台管理員群組 DN 清單，非空時）：成功回傳 (display_name, email, 是否為成員)，
+    在同一個連線中查詢（含巢狀群組）。
     """
     c = c or sysconf.ldap_config()
     if not password or not sysconf.ldap_configured(c):  # 空密碼會變成匿名 bind 而「成功」，必須擋掉
@@ -93,6 +95,9 @@ def ad_authenticate(username, password, c=None):
             return None
         display_name = str(entry.displayName) if entry.displayName else username
         email = str(entry.mail) if entry.mail else None
+        if platform_groups:
+            conn.search(c["ldap_base_dn"], _in_group_filter(username, platform_groups), SUBTREE)
+            return display_name, email, bool(conn.entries)
         return display_name, email
     except LDAPException as e:
         current_app.logger.warning("AD 查詢失敗 %s: %s", username, e)
@@ -165,6 +170,11 @@ def ldap_test(c, username="", password=""):
         hit = _member_of(conn, c, username, req) if len(req) > 1 else req
         steps.append((True, "搜尋帳號", f"{name}" + (f"（{entry.mail}）" if entry.mail else "")
                       + (f"，是允許登入群組的成員（{_short(hit)}）" if req else "")))
+        pg = c.get("platform_groups") or []
+        if pg:  # 平台入口：平台管理員群組
+            hit = _member_of(conn, c, username, pg)
+            steps.append((True if hit else None, "平台管理員群組",
+                          f"是平台管理員群組的成員（{_short(hit)}）" if hit else "不是平台管理員群組的成員（登入後只能進入被授權的專案）"))
     finally:
         conn.unbind()
     return steps
@@ -206,11 +216,17 @@ def confirm_identity(what, fail_action):
     （本機緊急帳號用本機密碼）。通過回傳 None；失敗回傳錯誤訊息，並寫入稽核紀錄（fail_action）。"""
     from flask_login import current_user
 
+    from flask import g
+
     from .models import AuditLog
 
+    if g.get("session_via") == "rescue":
+        return f"救援登入不能執行需要確認身分的操作；還原請改用主機指令 {naming.host_cmd('restore')}。"
     name = (request.form.get("auth_username") or "").strip()
     if not name or not request.form.get("auth_password"):
         return f"請輸入您的帳號與密碼確認{what}。"
+    if naming.portal_auth():
+        return _confirm_via_portal(what, fail_action, name)
     locked = security.blocked(current_user.username)
     if locked:
         return locked  # 已鎖定：不再送到 AD，也不再寫稽核（避免灌爆紀錄）
@@ -225,6 +241,52 @@ def confirm_identity(what, fail_action):
                             detail=f"{what}的身分確認失敗：{err}；來源 {request.remote_addr or '?'}"[:500]))
     db.session.commit()
     return err
+
+
+# 身分確認失敗的稽核代碼 → 入口 /v1/reauth 的用途
+REAUTH_PURPOSE = {"delete_auth_fail": "delete_report", "restore_auth_fail": "backup_restore",
+                  "backup_del_auth_fail": "backup_delete", "backup_dl_auth_fail": "backup_download"}
+
+
+def _confirm_via_portal(what, fail_action, name):
+    """AUTH_MODE=portal：密碼由入口確認（AD 帳號用 AD 密碼、平台緊急帳號用入口的本機密碼）；鎖定計數在入口。
+    本人檢查、稽核與呼叫端的流程不變。"""
+    from flask import g
+    from flask_login import current_user
+
+    from .models import AuditLog
+    from .portal import client
+
+    note = ""
+    if clean_username(name) != current_user.username:
+        err = f"帳號必須是目前登入的您本人（{current_user.username}）。"
+    else:
+        try:
+            res = client.reauth(g.get("session_psid") or "", name, request.form.get("auth_password"),
+                                REAUTH_PURPOSE.get(fail_action, "delete_report"), security.client_ip())
+        except client.PortalUnavailable as e:
+            current_app.logger.warning("入口無法連線，無法確認身分：%s", e)
+            res = {"ok": False, "error": "unavailable"}
+        if res["ok"]:
+            return None
+        if res["error"] == "locked":
+            return f"嘗試次數過多，請 {res.get('minutes') or security.setting('login_lock_minutes')} 分鐘後再試。"
+        if res["error"] == "unavailable":
+            err, note = "入口暫時無法連線，無法確認身分，操作未執行。", "入口無法連線"
+        elif res["error"] == "not_self":
+            err = f"帳號必須是目前登入的您本人（{current_user.username}）。"
+        else:
+            err = "帳號或密碼錯誤，" + ("未刪除任何檔案。" if what == "刪除" else f"未{what}。")
+    db.session.add(AuditLog(action=fail_action, actor_id=current_user.id, target=name[:128],
+                            detail=f"{what}的身分確認失敗：{note or err}；來源 {request.remote_addr or '?'}"[:500]))
+    db.session.commit()
+    return err
+
+
+def confirmed_suffix():
+    """身分確認通過後寫在稽核紀錄的說明。"""
+    how = "身分確認通過（入口）" if naming.portal_auth() else "AD 身分確認通過"
+    return f"（{how}；來源 {request.remote_addr or '?'}）"
 
 
 def _next_url(default=None):
@@ -262,18 +324,46 @@ def _local_login(username, password):
 
 
 def _ad_login(username, password):
-    """AD 帳號：以本人帳密 bind AD；首次登入建立帳號（訪客）。本機帳號不接受 AD 登入。"""
+    """AD 帳號：以本人帳密 bind AD；首次登入建立帳號（訪客）。本機帳號不接受 AD 登入。
+    也不接受：含 # 的帳號（停用或保留，例如主機救援帳號 rescue#host）、角色是 admin（本機 / 平台緊急帳號）卻沒有密碼的列
+    （入口名單或救援連結建立的列；退回本機登入後不能被同名的 AD 帳號接手成系統管理員）。"""
     existing = User.query.filter_by(username=username).first()
     if existing is not None and existing.password_hash:
         return None
+    if "#" in username or (existing is not None and existing.role == "admin"):
+        current_app.logger.warning("AD 帳號 %s 不能登入：保留的帳號名稱或沒有密碼的緊急帳號列", username)
+        return None
+    groups = sysconf.group_list("\n".join(sysconf.get("platform_admin_group") or [])) if naming.is_portal() else []
     if current_app.config["AUTH_MODE"] == "dev":
         result = (username, None) if username and password else None
+    elif groups:
+        result = ad_authenticate(username, password, platform_groups=groups)
     else:
         result = ad_authenticate(username, password)
     if not result:
         return None
-    display_name, email = result
+    display_name, email = result[0], result[1]
     user = existing
+    if naming.is_portal():
+        # 平台入口：首次登入建立平台帳號（member，等待平台管理員授權專案）；設定了平台管理員群組時，
+        # 每次登入以群組成員身分決定是否為平台管理員（失去時其他工作階段由 security._on_flush 撤銷）
+        if not user:
+            user = User(username=username, kind="ad")
+            user.set_role("member")
+            db.session.add(user)
+        if len(result) > 2 or current_app.config["AUTH_MODE"] != "dev":
+            # 沒有設定平台管理員群組時（清除後）：AD 帳號一律不是平台管理員，只有平台緊急帳號是
+            was = bool(user.sys_admin)
+            user.sys_admin = bool(result[2]) if len(result) > 2 else False
+            if was != user.sys_admin and user.id is not None:  # AD 群組成員身分改變（首次登入不通知）
+                from . import teams
+
+                teams.portal_event("p_platform_admin", username=username, actor="AD 登入同步",
+                                   detail=f"{username} {'成為' if user.sys_admin else '不再是'}平台管理員（平台管理員群組成員身分改變）")
+        if current_app.config["AUTH_MODE"] != "dev" or not user.display_name:  # 開發模式沒有 AD 資料可同步
+            user.display_name = display_name or user.display_name
+            user.email = email or user.email
+        return user
     if not user:
         # 首次登入：AD 帳號一律為訪客（只能看歡迎頁，等系統管理員在「帳號管理」設定角色）。
         # 開發模式沿用一線使用者。之後角色一律由系統管理員設定，登入時不再變更。
@@ -294,7 +384,12 @@ def _finish(user, front=False):
     manager = user.is_admin or user.role in REVIEWER_ROLES
     user.last_login = datetime.now()
     security.clear_failures(user.username)
-    security.start_session(user)  # 清掉登入前的 session 內容，換新的伺服器端工作階段
+    if naming.is_portal():  # 入口的工作階段：psid 是給專案的公開代號；後台身分給 /go 判斷
+        from .portal.views import new_psid
+
+        security.start_session(user, psid=new_psid(), backoffice=not front)
+    else:
+        security.start_session(user)  # 清掉登入前的 session 內容，換新的伺服器端工作階段
     db.session.commit()
     login_user(user)
     session[FRONT_ONLY] = bool(front)
@@ -303,12 +398,28 @@ def _finish(user, front=False):
 
 
 FAIL = "帳號或密碼錯誤，或您沒有使用此系統的權限。"
+DISABLED = "帳號已停用，請洽平台管理員。"
+BYE = "已登出所有專案。"
+
+
+def _disabled(user, where):
+    """平台入口：停用的帳號（帳密正確）不能登入。回傳是否已拒絕。"""
+    if user is None or not naming.is_portal() or user.disabled_at is None:
+        return False
+    db.session.rollback()
+    _fail_audit(user.username, f"{where}：帳號已停用")
+    flash(DISABLED, "error")
+    return True
 
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     """前台登入：只接受公司 AD 帳號；本機帳號一律拒絕（請由後台 /admin 登入）。"""
+    if naming.portal_auth():  # 平台入口登入：本專案沒有登入頁，舊書籤轉到入口
+        return redirect(url_for("portal_entry.start", bo="0", next=security.safe_next(request.args.get("next", ""))), 303)
     suffix = sysconf.login_suffix()
+    if request.method == "GET" and request.args.get("bye") == "1" and naming.is_portal():
+        flash(BYE, "success")
     if request.method == "POST":
         username = clean_username(request.form.get("username"))
         password = _password()
@@ -317,6 +428,8 @@ def login():
             flash(locked, "error")
             return render_template("login.html", suffix=suffix), 429
         user = _ad_login(username, password) if username and password else None
+        if _disabled(user, "前台登入"):
+            return render_template("login.html", suffix=suffix)
         if user:
             _finish(user, front=True)
             return redirect(_next_url())
@@ -346,17 +459,27 @@ def _record(username):
 
         db.session.add(AuditLog(action="login_locked", actor_id=None, target=(username or "")[:128],
                                 detail=f"登入失敗次數過多，暫時鎖定；來源 {security.client_ip()}"[:500]))
+        from . import teams
+
+        teams.portal_event("p_locked", username=(username or "")[:128], ip=security.client_ip())
         db.session.commit()
 
 
 def _backoffice_ok(user):
     from .models import REVIEWER_ROLES
 
+    if naming.is_portal():  # 平台管理員、平台緊急帳號，或至少在一個專案可以使用後台
+        from .portal import grants
+
+        return grants.backoffice_ok(user)
     return bool(user.is_admin or user.role in REVIEWER_ROLES)
 
 
 def _backoffice_home(user):
-    """本機緊急帳號 → 系統設定；其他管理員 → 日報清單（待審核在最上面）。"""
+    """本機緊急帳號 → 系統設定；其他管理員 → 日報清單（待審核在最上面）。
+    平台入口：平台管理員 → 入口後台；其他人 → 專案卡片。"""
+    if naming.is_portal():
+        return url_for("settings.index") if user.is_admin else url_for("portal.cards")
     return url_for("settings.index") if user.role == "admin" else url_for("views.warroom")
 
 
@@ -373,7 +496,11 @@ def admin_login():
     if (request.method == "GET" and current_user.is_authenticated and not session.get(FRONT_ONLY)
             and _backoffice_ok(current_user)):
         return redirect(_next_url(default=_backoffice_home(current_user)))
+    if naming.portal_auth():
+        return redirect(url_for("portal_entry.start", bo="1", next=security.safe_next(request.args.get("next", ""))), 303)
     suffix = sysconf.login_suffix()
+    if request.method == "GET" and request.args.get("bye") == "1" and naming.is_portal():
+        flash(BYE, "success")
     method = request.form.get("method") or request.args.get("method") or "ad"
     if method not in ("ad", "local"):
         method = "ad"
@@ -387,13 +514,27 @@ def admin_login():
         user = None
         if username:
             user = _local_login(username, password) if method == "local" else _ad_login(username, password)
+        if _disabled(user, f"後台登入（{'本機' if method == 'local' else 'AD'}）"):
+            return render_template("admin_login.html", suffix=suffix, method=method)
         if user and _backoffice_ok(user):
+            if method == "local" and naming.is_portal():
+                from . import teams
+
+                teams.portal_event("p_emergency", username=user.username, ip=security.client_ip())
             _finish(user)
             return redirect(_next_url(default=_backoffice_home(user)))
         if user:  # 帳密正確但不是二線以上：不登入（帳密正確，不計入鎖定）
+            lost_sa = naming.is_portal() and user.id is not None and not user.sys_admin
+            uid = user.id
             db.session.rollback()
+            if lost_sa:  # 平台入口：AD 登入時已不是平台管理員群組成員，即使沒有登入也要取消（其他工作階段由 _on_flush 撤銷）
+                u = db.session.get(User, uid)
+                if u is not None and u.sys_admin:
+                    u.sys_admin = False
+                    db.session.commit()
             _fail_audit(username, f"後台登入（{'本機' if method == 'local' else 'AD'}）：不是管理員")
-            flash("後台只限管理員（二線管理員、檔案管理員、系統管理員）使用，請離開或改由前台登入。", "error")
+            flash("你沒有後台權限。" if naming.is_portal()
+                  else "後台只限管理員（二線管理員、檔案管理員、系統管理員）使用，請離開或改由前台登入。", "error")
         else:
             if username:
                 _fail_audit(username, f"後台登入（{'本機' if method == 'local' else 'AD'}）失敗")
@@ -407,9 +548,30 @@ def admin_login():
 def logout():
     """登出只接受 POST（含 CSRF token）：避免別的網站用一張圖片或連結把使用者登出。
     同時刪除伺服器端工作階段，舊 cookie 即使被複製也不能再用。"""
+    from flask import g
     from flask_login import current_user
 
+    via = g.get("session_via") or "local"
+    if naming.portal_auth():
+        # 平台入口登入：一併登出入口（所有專案），回入口的登入頁
+        bo = bool(g.get("session_backoffice"))
+        if via == "portal":
+            from .portal import client
+
+            client.logout(g.get("session_psid") or "")
+        logout_user()
+        security.end_session()
+        return redirect(f"{naming.portal_url()}/{'admin' if bo else 'login'}?bye=1", 303)
     local = bool(current_user.password_hash)
+    if naming.is_portal():  # 入口登出：所有專案在下一次向入口確認時一併登出
+        from flask import session
+
+        from .models import FRONT_ONLY
+
+        bo = not session.get(FRONT_ONLY) or request.args.get("to") == "admin"
+        logout_user()
+        security.end_session()
+        return redirect(url_for("auth.admin_login" if bo else "auth.login", bye=1))
     logout_user()
     security.end_session()
     return redirect(url_for("auth.admin_login" if local or request.args.get("to") == "admin" else "auth.login"))

@@ -37,12 +37,27 @@ SETTINGS = {
 }
 
 
+# 平台入口的登入安全頁另外顯示的兩項（存在 sysconf.EXTRA_DEFAULTS；專案的頁面不顯示）
+PORTAL_SETTINGS = {
+    "portal_grace_seconds": (0, 1800, "入口無法連線時的寬限", "秒",
+                             "入口內部服務無法連線時，已登入的專案工作階段還能使用多久（0 = 立即登出；預設 300 秒 = 5 分鐘）"),
+    "ticket_ttl_seconds": (10, 60, "進入票有效時間", "秒", "從入口轉到專案的一次性進入票多久內有效（專案端最多接受 60 秒）"),
+}
+
+
+def settings_table():
+    """登入安全頁的設定項目：平台入口多了寬限與進入票有效時間。"""
+    from . import naming
+
+    return {**SETTINGS, **PORTAL_SETTINGS} if naming.is_portal() else SETTINGS
+
+
 def setting(key):
-    lo, hi = SETTINGS[key][:2]
+    lo, hi = (SETTINGS.get(key) or PORTAL_SETTINGS[key])[:2]
     try:
         return max(lo, min(hi, int(sysconf.get(key))))
     except (TypeError, ValueError):
-        return int(sysconf.DEFAULTS[key])
+        return int(sysconf.default(key))
 
 
 def limits():
@@ -56,13 +71,14 @@ def _timeouts():
 # ---------------------------------------------------------------- 暴力破解防護
 
 
-def blocked(username):
-    """暫時鎖定中回傳訊息，否則 None。在檢查密碼之前呼叫。"""
+def blocked(username, ip=None):
+    """暫時鎖定中回傳訊息，否則 None。在檢查密碼之前呼叫。
+    ip：來源 IP（預設是這個請求的來源；入口內部 API 代專案確認身分時用專案轉來的使用者 IP）。"""
     from .models import LoginFailure
 
     per_user, per_ip, minutes = limits()
     since = datetime.now() - timedelta(minutes=minutes)
-    ip = client_ip()
+    ip = ip or client_ip()
     if LoginFailure.query.filter(LoginFailure.ip == ip, LoginFailure.at >= since).count() >= per_ip:
         return f"這個來源登入失敗次數過多，請 {minutes} 分鐘後再試。"
     if username and LoginFailure.query.filter(LoginFailure.username == username,
@@ -71,11 +87,11 @@ def blocked(username):
     return None
 
 
-def record_failure(username):
+def record_failure(username, ip=None):
     from .models import LoginFailure
 
     now = datetime.now()
-    db.session.add(LoginFailure(ip=client_ip(), username=(username or "")[:MAX_USERNAME], at=now))
+    db.session.add(LoginFailure(ip=(ip or client_ip())[:64], username=(username or "")[:MAX_USERNAME], at=now))
     LoginFailure.query.filter(LoginFailure.at < now - timedelta(days=1)).delete(synchronize_session=False)
     db.session.commit()
 
@@ -143,8 +159,12 @@ def revoke_session(ref):
 # ---------------------------------------------------------------- 工作階段
 
 
-def start_session(user):
-    """登入：清掉舊的 session 內容（防止 session fixation 沿用登入前的資料），建立新的伺服器端工作階段。"""
+def start_session(user, via="local", psid=None, backoffice=False, gver=None, idle_s=None, abs_until=None,
+                  grace_s=None):
+    """登入：清掉舊的 session 內容（防止 session fixation 沿用登入前的資料），建立新的伺服器端工作階段。
+
+    via="portal"（從平台入口進入）：期限用票上的 idle_s / abs_until，不用本專案的登入設定；psid、gver、grace_s 供每次
+    請求向入口確認。via="rescue"（主機救援連結）：只有 abs_until，不延長、不向入口確認。"""
     from .models import UserSession
 
     csrf = session.get("csrf_token")  # 保留 CSRF token：登入前開著的其他分頁送出表單不會變成「頁面已過期」
@@ -154,23 +174,55 @@ def start_session(user):
     sid = secrets.token_hex(32)
     now = datetime.now()
     db.session.add(UserSession(id=sid, user_id=user.id, created_at=now, last_seen=now, ip=client_ip(),
-                               user_agent=(request.headers.get("User-Agent") or "")[:200]))
+                               user_agent=(request.headers.get("User-Agent") or "")[:200], via=via, psid=psid,
+                               backoffice=bool(backoffice), gver=gver, idle_s=idle_s, abs_until=abs_until,
+                               grace_s=grace_s, portal_ok_at=now if via == "portal" else None))
     _expire_old(now)
     session[SID] = sid
     return sid
 
 
 def _expire_old(now):
+    from sqlalchemy import func
+
     from .models import UserSession
 
     idle, hard = _timeouts()
-    UserSession.query.filter((UserSession.last_seen < now - idle) | (UserSession.created_at < now - hard)).delete(
+    local = UserSession.via == "local"
+    UserSession.query.filter(local & ((UserSession.last_seen < now - idle) | (UserSession.created_at < now - hard))).delete(
         synchronize_session=False)
+    # 入口與救援的工作階段：期限記在每一筆上
+    UserSession.query.filter(~local & (UserSession.abs_until < now)).delete(synchronize_session=False)
+    UserSession.query.filter(~local & UserSession.idle_s.isnot(None)
+                             & (UserSession.last_seen + func.make_interval(0, 0, 0, 0, 0, 0, UserSession.idle_s) < now)
+                             ).delete(synchronize_session=False)
+
+
+def _expired(row, now):
+    """這一筆工作階段是否已逾時（依種類）。"""
+    via = row.via or "local"
+    if via == "local":
+        idle, hard = _timeouts()
+        return row.last_seen < now - idle or row.created_at < now - hard
+    if row.abs_until is None or row.abs_until <= now:
+        return True
+    if via == "portal" and row.idle_s is not None and row.last_seen < now - timedelta(seconds=row.idle_s):
+        return True
+    return False
 
 
 def session_valid(user_id):
-    """cookie 的 sid 必須存在、屬於這個使用者、沒有閒置逾時或超過最長時間。順便更新最後活動時間。"""
+    """cookie 的 sid 必須存在、屬於這個使用者、沒有閒置逾時或超過最長時間。順便更新最後活動時間。
+
+    平台入口登入（AUTH_MODE=portal）時：
+    - 只接受從入口進入（via=portal）與主機救援連結（via=rescue）的工作階段；
+    - via=portal 每次請求向入口確認（每個程序快取 2 秒）：入口說無效（登出、逾時、停用、權限變更）就刪除這一筆，
+      g.portal_revoked 讓請求轉回入口重新進入；入口連不上時，在最後一次確認後 grace_s 秒內可繼續使用
+      （g.portal_grace_until 顯示提醒），超過時 g.portal_down（503，不刪除這一筆）。"""
+    from flask import g
+
     from .models import UserSession
+    from .naming import portal_auth
 
     sid = session.get(SID)
     if not sid:
@@ -179,15 +231,63 @@ def session_valid(user_id):
     now = datetime.now()
     if row is None or row.user_id != user_id:
         return False
-    idle, hard = _timeouts()
-    if row.last_seen < now - idle or row.created_at < now - hard:
+    via = row.via or "local"
+    portal_mode = portal_auth()
+    if _expired(row, now) or (via == "portal" and not portal_mode) or (via == "local" and portal_mode):
         db.session.delete(row)
         db.session.commit()
         session.pop(SID, None)
         return False
+    g.session_via, g.session_backoffice, g.session_abs_until = via, bool(row.backoffice), row.abs_until
+    g.session_psid = row.psid
+    if via == "portal" and not _portal_check(row, user_id, now):
+        return False
     if (now - row.last_seen).total_seconds() > TOUCH_SECONDS:
         row.last_seen = now
         db.session.commit()
+    return True
+
+
+def _portal_check(row, user_id, now):
+    from flask import current_app, g
+
+    from .models import AuditLog, User
+    from .portal import client
+
+    user = db.session.get(User, user_id)
+    try:
+        res = client.check(row.psid, user.portal_uid if user is not None else 0, row.gver)
+    except client.PortalUnavailable as e:
+        grace = max(0, int(row.grace_s or 0))
+        ok_at = row.portal_ok_at or row.created_at
+        until = ok_at + timedelta(seconds=grace)
+        if grace and now <= until:
+            g.portal_grace_until = until
+            current_app.logger.warning("入口無法連線（%s），工作階段在寬限期內繼續使用到 %s", e, f"{until:%H:%M}")
+            return True
+        current_app.logger.warning("入口無法連線（%s），已超過寬限期", e)
+        g.portal_down = True
+        return False
+    if not res["valid"]:
+        reason = res["reason"] or "unknown"
+        g.portal_revoked = {"bo": bool(row.backoffice), "reason": reason}
+        db.session.add(AuditLog(action="portal_revoke", actor_id=None, target=(user.username if user else "")[:128],
+                                detail=f"入口回報工作階段無效：{reason}；來源 {client_ip()}"[:500]))
+        db.session.delete(row)
+        db.session.commit()
+        session.pop(SID, None)
+        return False
+    # 寬限時間從最後一次寫入的確認時間起算：寫入間隔不超過寬限時間的 1/10（最多 TOUCH_SECONDS），
+    # 入口剛停止時至少還有約九成的寬限時間（寬限 30 秒時每 3 秒寫一次）
+    grace = int(row.grace_s or 0)
+    touch = min(TOUCH_SECONDS, max(1, grace // 10)) if grace > 0 else TOUCH_SECONDS
+    if row.portal_ok_at is None or (now - row.portal_ok_at).total_seconds() >= touch:
+        row.portal_ok_at = now
+        db.session.commit()
+    if isinstance(res.get("rev"), int):
+        from . import members
+
+        members.note_rev(res["rev"])
     return True
 
 
@@ -206,6 +306,23 @@ def revoke_user_sessions(user_id):
     from .models import UserSession
 
     UserSession.query.filter_by(user_id=user_id).delete(synchronize_session=False)
+
+
+# 還原備份後一律清除：登入中的工作階段（還原的資料裡有備份當時的工作階段，不能因還原而復活）、
+# 用過的進入票與救援連結（v5.2.0）
+RESTORE_WIPE_TABLES = ("user_session", "entry_ticket", "rescue_token")
+
+
+def wipe_after_restore(conn):
+    """在呼叫端的連線與交易中清除 RESTORE_WIPE_TABLES（還原、SQLite 轉入都呼叫）。回傳清除的工作階段筆數。"""
+    from sqlalchemy import text
+
+    n = 0
+    for t in RESTORE_WIPE_TABLES:
+        r = conn.execute(text(f"DELETE FROM {t}"))
+        if t == "user_session":
+            n = r.rowcount
+    return n
 
 
 # ---------------------------------------------------------------- 導向
@@ -293,6 +410,8 @@ def cross_origin_reason():
     if request.method not in UNSAFE_METHODS:
         return None
     origin = request.headers.get("Origin")
+    if request.endpoint == PORTAL_ENTER_ENDPOINT:
+        return _portal_enter_origin(origin)
     if origin is not None:
         parts = urlsplit(origin.strip())
         if origin.strip().lower() == "null" or not parts.scheme or not parts.netloc:
@@ -303,6 +422,28 @@ def cross_origin_reason():
     site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
     if site and site not in SAME_SITE_FETCH:
         return f"Sec-Fetch-Site={site[:30]}"
+    return None
+
+
+# 唯一接受跨站 POST 的頁面：平台入口送進入票到專案（/portal/enter）。只接受 Origin 完全等於 DR_PORTAL_URL，
+# 本站自己、其他專案、沒有 Origin 一律拒絕；這也是專案中唯一不檢查 CSRF token 的頁面（票本身綁定瀏覽器與一次性）
+PORTAL_ENTER_ENDPOINT = "portal_entry.enter"
+
+
+def _portal_enter_origin(origin):
+    from .naming import portal_auth, portal_url
+
+    want = portal_url()
+    if not portal_auth() or not want:
+        return "沒有使用平台入口登入"
+    if origin is None:
+        return "沒有 Origin"
+    parts = urlsplit(origin.strip())
+    if not parts.scheme or not parts.netloc or origin.strip().lower() == "null":
+        return f"Origin {origin[:100]!r} 不是平台入口"
+    w = urlsplit(want)
+    if _origin_of(parts.scheme, parts.netloc) != _origin_of(w.scheme, w.netloc):
+        return f"Origin {origin[:100]!r} 不是平台入口"
     return None
 
 

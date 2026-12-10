@@ -380,7 +380,9 @@
       }).catch(function (err) {
         keepLocal();
         show(err.message === "login"
-          ? "登入已逾時，內容暫存在這台電腦；請在新分頁重新登入，這頁會繼續自動儲存"
+          ? (document.body.dataset.portal === "1"
+            ? "登入已過期，請回入口重新進入。內容暫存在這台電腦，重新進入後回到這頁即可還原"
+            : "登入已逾時，內容暫存在這台電腦；請在新分頁重新登入，這頁會繼續自動儲存")
           : "自動儲存失敗（" + err.message + "），內容暫存在這台電腦，稍後再試", "fail-text");
         throw err;
       }).finally(function () { busy = null; });

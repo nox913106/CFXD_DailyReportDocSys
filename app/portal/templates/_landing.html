@@ -1,0 +1,28 @@
+{# 平台入口的登入頁版型（login-page 標準；品牌內容換成入口） #}
+{% extends "base.html" %}
+{% block body_class %}landing-page{% endblock %}
+{% block topbar %}{% endblock %}
+{% macro check() %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+{% block content %}
+<div class="landing">
+  <div class="landing-in">
+    <section class="intro">
+      <img class="intro-logo" src="{{ url_for('static', filename='logo.png') }}" alt="RallyTech 雷力科技股份有限公司" width="360" height="104">
+      <h1>{{ SYSTEM_NAME }} 平台入口</h1>
+      <p class="lead">一次登入，進入你有權限的所有專案。</p>
+      <ul class="points">
+        <li>{{ check() }}<span>使用<b>公司 AD 帳號</b>登入</span></li>
+        <li>{{ check() }}<span>各專案資料<b>各自獨立</b></span></li>
+        <li>{{ check() }}<span>專案權限由<b>平台管理員</b>設定</span></li>
+      </ul>
+      <ol class="flow" aria-label="進入專案的流程">
+        {% for step in ['登入入口', '選擇專案', '進入專案'] %}
+        <li><span class="n">{{ loop.index }}</span>{{ step }}</li>
+        {% endfor %}
+      </ol>
+      {% if PORTAL_HOME %}<p class="hint small">請只在 {{ PORTAL_HOME }} 輸入密碼。</p>{% endif %}
+    </section>
+    {% block card %}{% endblock %}
+  </div>
+</div>
+{% endblock %}

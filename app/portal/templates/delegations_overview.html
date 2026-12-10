@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}代理權限 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_admin_nav.html" %}
+<section class="card">
+  <h3>代理權限</h3>
+  <p>代理權限屬於各專案的簽核流程，請到各專案設定。</p>
+  <table class="list cards">
+    <tr><th>專案</th><th>代理權限頁</th></tr>
+    {% for p in projects %}
+    <tr><td data-label="專案">{{ p.name }}（{{ p.code }}）</td>
+      <td data-label="代理權限頁">{% if p.portal_mode %}<a href="{{ p.url }}/portal/start?bo=1&amp;next=%2Fdelegations">到 {{ p.name }} 的代理權限</a>{% else %}<a href="{{ p.url }}/delegations">{{ p.host }}</a>{% endif %}</td></tr>
+    {% else %}
+    <tr><td colspan="2" class="hint">還沒有登記任何專案。</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}

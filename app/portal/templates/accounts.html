@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}帳號管理 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_admin_nav.html" %}
+<section class="card">
+  <h3>帳號管理</h3>
+  <p class="hint">同一個帳號在各專案的角色與系統管理員在這裡設定，變更後各專案的工作階段在下一個請求就以新角色重新進入。
+    AD 帳號首次登入後出現在「等待開通」。系統管理員只能指派給可擔任的角色；變更系統管理員請開啟帳號頁面（需要再次確認身分）。</p>
+  {% if pending %}<div class="flash" id="pending">等待開通（{{ pending|length }}）：{% for r in pending %}<a href="{{ url_for('portal.account', uid=r.u.id) }}"><strong>{{ r.u.name }}</strong></a>（{{ r.u.username }}）{{ '、' if not loop.last }}{% endfor %}。</div>{% endif %}
+  <form method="get" class="filters">
+    <label>專案<select name="project"><option value="">全部</option>{% for p in projects %}<option value="{{ p.code }}" {{ 'selected' if f.project == p.code }}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>角色<select name="role"><option value="">全部</option>{% for k, v in roles.items() %}<option value="{{ k }}" {{ 'selected' if f.role == k }}>{{ v }}</option>{% endfor %}<option value="admin" {{ 'selected' if f.role == 'admin' }}>平台緊急帳號</option></select></label>
+    <label class="inline"><input type="checkbox" name="pending" value="1" {{ 'checked' if f.pending }}> 等待開通（{{ pending_total }}）</label>
+    <label class="inline"><input type="checkbox" name="disabled" value="1" {{ 'checked' if f.disabled }}> 已停用</label>
+    <button type="submit" class="secondary small">篩選</button>
+  </form>
+  <div class="table-scroll"><table class="list accounts-grid">
+    <tr><th>帳號</th><th>名稱</th><th>Email</th><th>類型</th><th>平台管理員</th>
+      {% for p in projects %}<th>{{ p.name }}</th>{% endfor %}<th>最後登入</th><th>狀態</th></tr>
+    {% for r in rows %}{% set u = r.u %}
+    <tr class="{{ 'guest-row' if r.pending }}">
+      <td data-label="帳號"><a href="{{ url_for('portal.account', uid=u.id) }}">{{ u.username }}</a></td>
+      <td data-label="名稱">{{ u.display_name or '' }}</td><td data-label="Email">{{ u.email or '' }}</td>
+      <td data-label="類型">{{ '平台緊急帳號' if r.emergency or u.password_hash else 'AD' }}</td>
+      <td data-label="平台管理員">{{ r.platform or '—' }}</td>
+      {% for p in projects %}{% set gr = r.grants.get(p.code) %}
+      <td data-label="{{ p.name }}" id="c-{{ u.id }}-{{ p.code }}">
+        {% if r.emergency %}<span class="hint">{{ p.role_label('admin') }}</span>
+        {% elif u.disabled_at or u.password_hash %}{{ p.role_label(gr.role) if gr else '—' }}
+        {% else %}
+        <form method="post" action="{{ url_for('portal.grant_set') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="user_id" value="{{ u.id }}"><input type="hidden" name="project" value="{{ p.code }}">
+          <input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">
+          <select name="role" data-autosubmit aria-label="{{ u.username }} 在 {{ p.name }} 的角色">
+            <option value="" {{ 'selected' if not gr }}>無權限</option>
+            {% for role in p.grant_roles %}<option value="{{ role }}" {{ 'selected' if gr and gr.role == role }}>{{ p.role_label(role) }}</option>{% endfor %}
+          </select>
+          <noscript><button type="submit" class="secondary small">儲存</button></noscript>
+        </form>
+        {% if gr and p.effective_sa(gr.role, gr.sys_admin) %}<a class="sev sev-info" href="{{ url_for('portal.account', uid=u.id) }}#p-{{ p.code }}">系統管理員</a>
+        {% elif gr and gr.role in p.admin_eligible_roles %}<a class="hint small" href="{{ url_for('portal.account', uid=u.id) }}#p-{{ p.code }}">指派系統管理員</a>{% endif %}
+        {% endif %}
+      </td>
+      {% endfor %}
+      <td data-label="最後登入">{{ u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '從未' }}</td>
+      <td data-label="狀態">{% if u.disabled_at %}<span class="sev sev-warn">已停用</span>{% elif r.pending %}<span class="sev sev-info">等待開通</span>{% else %}正常{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="{{ projects|length + 7 }}" class="hint">沒有符合的帳號。</td></tr>
+    {% endfor %}
+  </table></div>
+</section>
+
+<section class="card" id="precreate">
+  <h3>預先建立 AD 帳號</h3>
+  <p class="hint">先建立帳號以便在首次登入前設定專案權限；名稱與 Email 在首次登入時以 AD 為準。</p>
+  <form method="post" action="{{ url_for('portal.account_precreate') }}" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>AD 帳號<input name="username" required autocomplete="off" placeholder="wang.xiaoming"></label>
+    <label>名稱（選填）<input name="display_name" placeholder="王小明"></label>
+    <label>Email（選填）<input name="email" type="email"></label>
+    <div><button type="submit">建立</button></div>
+  </form>
+</section>
+
+<section class="card" id="copy">
+  <h3>複製權限</h3>
+  <p class="hint">把一個帳號的全部專案權限複製給另一個帳號，或把一個專案的全部權限複製到另一個專案（新增專案時）。
+    已有的權限只在勾選「覆蓋」時改寫。可能新增系統管理員，需要再次確認身分。</p>
+  <div class="form-grid">
+    <form method="post" action="{{ url_for('portal.account_copy') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="mode" value="user">
+      <label>從帳號<input name="from_user" required autocomplete="off"></label>
+      <label>複製到帳號<input name="to_user" required autocomplete="off"></label>
+      <label class="inline"><input type="checkbox" name="overwrite" value="1"> 覆蓋已有的權限</label>
+      <label>身分確認：你的帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
+      <label>你的密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="secondary">複製帳號的權限</button>
+    </form>
+    <form method="post" action="{{ url_for('portal.account_copy') }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="mode" value="project">
+      <label>從專案<select name="from_project">{% for p in projects %}<option value="{{ p.code }}">{{ p.name }}</option>{% endfor %}</select></label>
+      <label>複製到專案<select name="to_project">{% for p in projects %}<option value="{{ p.code }}">{{ p.name }}</option>{% endfor %}</select></label>
+      <label class="inline"><input type="checkbox" name="overwrite" value="1"> 覆蓋已有的權限</label>
+      <label>身分確認：你的帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
+      <label>你的密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="secondary">複製專案的權限</button>
+    </form>
+  </div>
+</section>
+
+{% include "_local_accounts.html" %}
+
+<section class="card">
+  <h3>權限說明</h3>
+  <p class="hint">各專案的角色與權限由專案決定（專案登記資料），這裡只負責指派。</p>
+  {% for p in projects %}{% include "_matrix.html" %}{% endfor %}
+</section>
+{% endblock %}

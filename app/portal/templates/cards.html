@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}我的專案 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+<div class="cards-head">
+  <h2>我的專案</h2>
+  {% if admin and pending %}<a class="pending-link" href="{{ url_for('portal.accounts', pending=1) }}">{{ pending }} 位等待開通</a>{% endif %}
+</div>
+{% include "_portal_tiles.html" %}
+<div class="project-cards">
+  {% for it in items %}
+  <section class="card project-card state-{{ it.state }}">
+    <h3>{{ it.p.name }} <small class="code">{{ it.p.code }}</small></h3>
+    <p class="host">{{ it.p.host }}</p>
+    <p class="role">{{ it.role }}</p>
+    {% if it.state == 'ldap' %}
+      <p class="hint">此專案尚未改用入口登入</p>
+      <p><a class="button secondary" href="{{ it.p.url }}/">到原網址登入</a></p>
+    {% elif it.state == 'incompatible' %}
+      <p class="hint">此專案版本與入口不相容，請洽平台管理員。</p>
+    {% else %}
+      {% if it.state == 'unknown' %}<p><span class="sev sev-warn chip">狀態未知</span></p>{% endif %}
+      <p class="actions"><a class="button" href="{{ it.enter }}">進入</a>
+        {% if it.bo %}<a class="button secondary" href="{{ it.backoffice }}">後台</a>{% endif %}</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "_landing.html" %}
+{% block body_class %}landing-page admin-landing{% endblock %}
+{% block title %}後台登入 - {{ SITE_TITLE }}{% endblock %}
+{% block card %}
+<form method="post" class="login-card admin" action="{{ url_for('auth.admin_login', next=request.args.get('next')) if request.args.get('next') else url_for('auth.admin_login') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h2>後台登入 <span class="tag">管理員</span></h2>
+  <div class="seg" role="radiogroup" aria-label="登入方式">
+    <label><input type="radio" name="method" value="ad" {{ 'checked' if method == 'ad' }} data-login-method><span>AD 帳號</span></label>
+    <label><input type="radio" name="method" value="local" {{ 'checked' if method == 'local' }} data-login-method><span>本機帳號</span></label>
+  </div>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
+  {% endwith %}
+  {% include "_login_user.html" %}
+  <label>密碼<input name="password" type="password" autocomplete="current-password" required></label>
+  <button type="submit">登入後台</button>
+  <p class="admin-warn">僅限平台管理員與各專案的管理員使用。如果你不是管理員，請離開此頁。</p>
+  <p class="hint small" data-method-hint="local" {{ 'hidden' if method != 'local' }}>本機帳號是平台緊急帳號，AD 無法使用時才用。</p>
+</form>
+{% endblock %}

@@ -412,8 +412,11 @@ def create(trigger="manual", user=None, prune=True, db_only=False, mode="full", 
 def _archive_profile(dest):
     """meta.json 的 profile（id、version、sha256、source）。外部設定檔另外複製到 dest/profile/：profile.toml 與
     設定檔列出的種子檔（與計算 sha256 的檔案相同）。回傳 (meta, [(檔案 sha256, profile/ 之下的相對路徑)])。"""
+    from . import naming
     from . import profile as profile_mod
 
+    if naming.is_portal():  # 平台入口沒有文件格式設定檔
+        return None, []
     P = profile_mod.current()
     meta = {"id": P.id, "version": P.version, "sha256": P.sha256, "source": P.source}
     if not P.external:
@@ -481,6 +484,13 @@ def _latest_tree(root, exclude="", iid=None):
     return None
 
 
+def _secret_dirs():
+    """不能進備份的資料夾（實際路徑）：平台入口的簽章私鑰（DR_PORTAL_KEYS_DIR）。正常安裝時在 /etc/rallydrs/portal/keys，
+    不在 instance 底下；這裡是防止設定錯誤時私鑰被複製進備份。"""
+    d = current_app.config.get("DR_PORTAL_KEYS_DIR") or os.environ.get("DR_PORTAL_KEYS_DIR") or ""
+    return [os.path.realpath(d)] if d else []
+
+
 def _skip(rel):
     top = rel.split("/", 1)[0]
     return top in EXCLUDE_DIRS or bool(re.search(r"\.db(-wal|-shm|-journal)?$", rel)) or rel.endswith(".lock")
@@ -490,6 +500,7 @@ def _snapshot(instance, root, dest, base, stats):
     """instance 資料夾 → dest/files/。base（前一份備份）裡大小、修改時間相同的檔案改用硬連結，不重複佔空間。
     回傳 [(sha256, 相對路徑)]；沿用的檔案直接用前一份記錄的檢查碼。"""
     root_real = os.path.realpath(root)
+    secret_dirs = _secret_dirs()
     prev = _read_sums(base) if base else {}
     os.makedirs(os.path.join(dest, "files"), exist_ok=True)  # 沒有任何檔案也要有，才看得出是含檔案的備份
     out = []
@@ -502,6 +513,8 @@ def _snapshot(instance, root, dest, base, stats):
             real = os.path.realpath(full)
             if os.path.islink(full) or _skip(rel) or real == root_real or real.startswith(root_real + os.sep):
                 continue  # 備份位置在 instance 底下時不要備份自己
+            if any(real == s or real.startswith(s + os.sep) for s in secret_dirs):
+                continue  # 入口的簽章私鑰一律不進備份（D-03：備份外流不能用來簽發進入票）
             keep.append(d)
         dirnames[:] = keep
         for fn in sorted(filenames):
@@ -783,6 +796,8 @@ def check_profile(src_dir, legacy=False):
     from . import naming
     from .profile import current
 
+    if naming.is_portal():  # 平台入口沒有文件格式設定檔
+        return []
     P = current()
     meta = _meta(src_dir) or {}
     bid = backup_profile_id(meta, legacy)
@@ -844,8 +859,17 @@ def _restore_dump(src_dir, restore_exe, psql_exe, work):
                         "-f", script], capture_output=True, text=True, env=env)
     if r.returncode:
         raise BackupError(f"還原資料庫失敗，資料庫維持還原前的內容：{_tail(r.stderr)}")
-    with db.engine.begin() as conn:  # 備份若是舊版結構，升級到目前程式需要的版本
+    with db.engine.begin() as conn:  # 備份若是舊版結構，升級到目前程式需要的版本；清除登入中的工作階段
         _upgrade_head(conn)
+        _wipe(conn)
+
+
+def _wipe(conn):
+    """還原後所有人都要重新登入：備份裡的工作階段（與進入票、救援連結）不能因還原而復活。"""
+    from .security import wipe_after_restore
+
+    n = wipe_after_restore(conn)
+    log.info("還原後清除登入中的工作階段 %d 筆", n)
 
 
 def _restore_sqlite(src_dir):
@@ -864,6 +888,7 @@ def _restore_sqlite(src_dir):
                 convert(os.path.join(src_dir, LEGACY_DB), echo=lines.append, conn=conn)
             except ConvertError as e:
                 raise BackupError(f"舊版（SQLite）備份轉換失敗，資料庫維持還原前的內容：{e}") from None
+            _wipe(conn)
     log.warning("還原舊版（SQLite）備份 %s：\n%s", os.path.basename(src_dir), "\n".join(lines))
 
 

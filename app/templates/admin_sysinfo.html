@@ -8,7 +8,7 @@
 </table>
 {% endmacro %}
 {% block content %}
-<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>
+{% if not IS_PORTAL %}<p><a href="{{ url_for('views.index') }}">← 日報清單</a></p>{% endif %}
 {% include "_admin_nav.html" %}
 <section class="card">
   <div class="row-between">
@@ -21,7 +21,7 @@
   <p class="hint">每次開這頁都即時從主機讀取（{{ info.generated }}，費時 {{ info.elapsed }} 秒），不是固定資料。
     以網站服務帳號讀取，少數需要 root 的項目可能顯示「無法取得」。
     跳到：<a href="#hw">硬體</a> · <a href="#os">作業系統</a> · <a href="#rt">執行環境</a> · <a href="#svc">服務</a> ·
-    <a href="#apt">系統套件</a> · <a href="#py">Python 套件</a> · <a href="#font">字型與 OCR 模型</a></p>
+    <a href="#apt">系統套件</a> · <a href="#py">Python 套件</a> {% if not IS_PORTAL %}· <a href="#font">字型與 OCR 模型</a>{% endif %}</p>
 </section>
 
 <section class="card" id="hw">
@@ -109,6 +109,7 @@
   {% else %}<h3>Python 套件</h3>{{ kv(py) }}{% endif %}
 </section>
 
+{% if not IS_PORTAL %}
 <section class="card" id="font">
   <h3>PDF 字型</h3>
   {% if info.fonts and info.fonts[0] is mapping %}
@@ -127,4 +128,5 @@
   {% elif info.ocr_models %}{{ kv(info.ocr_models) }}
   {% else %}<p class="hint">找不到 OCR 模型檔（rapidocr 未安裝，或模型尚未下載）。</p>{% endif %}
 </section>
+{% endif %}
 {% endblock %}

@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}通知 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_admin_nav.html" %}
+
+{% if preview %}
+<section class="card">
+  <h3>預覽（範例資料，未送出）</h3>
+  <h4>測試信</h4>
+  <p><b>主旨：</b>{{ preview.subject }}</p>
+  <iframe class="mail-preview" sandbox="" srcdoc="{{ preview.body }}" title="測試信預覽"></iframe>
+  <h4>Teams 內部通知</h4>
+  {% for label, title, text in preview.teams %}
+  <div class="teams-preview"><div class="hint">{{ label }}</div><b>{{ title }}</b><div class="pre">{{ text }}</div></div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if steps is not none %}
+<section class="card">
+  <h3>測試結果</h3>
+  <table class="list cards">
+    {% for ok, name, detail in steps %}
+    <tr><td class="nw" data-label="結果">{% if ok %}<span class="sev sev-ok">通過</span>{% elif ok is none %}<span class="sev sev-info">提示</span>{% else %}<span class="sev sev-fail">失敗</span>{% endif %}</td>
+      <td class="nw" data-label="步驟">{{ name }}</td><td data-label="說明">{{ detail }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="hint">測試用的是下面表單目前的內容，<strong>還沒有儲存</strong>。確認無誤後按「儲存」。</p>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('settings.delivery') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <section class="card">
+    <h3>內部通知（Microsoft Teams）</h3>
+    <p class="hint">入口的帳號與安全事件發到 Teams 頻道。在頻道建立 Workflow「收到 webhook 要求時張貼到頻道」
+      （Post to a channel when a webhook request is received），把產生的網址貼在下面。網址等同密碼，加密保存、不會再顯示。
+      各專案的日報通知在各專案自己的「發送與通知」設定。</p>
+    <div class="form-grid">
+      <label class="wide">Teams Workflow 網址
+        <input type="password" name="teams_webhook" autocomplete="off" spellcheck="false"
+               placeholder="{{ teams_url + '（留空 = 不變更）' if teams_url else 'https://….logic.azure.com/workflows/…' }}"></label>
+      {% if teams_url %}<label class="inline"><input type="checkbox" name="clear_teams" value="1"> 清除已儲存的網址</label>{% endif %}
+    </div>
+
+    <h4>排程推送：入口健康檢查</h4>
+    <div class="form-grid">
+      <label>推送時間（多個用逗號分隔）<input name="teams_health_times" value="{{ c.teams_health_times }}" placeholder="08:30,17:30"></label>
+      <label class="inline"><input type="checkbox" name="teams_health_only_abnormal" value="1" {{ 'checked' if c.teams_health_only_abnormal }}>
+        只在有不是正常的項目時推送</label>
+    </div>
+
+    <h4>通知事件與模版</h4>
+    <p class="hint">預設全部關閉，勾選要通知的事件。</p>
+    {% for ev, d in events.items() %}
+    <fieldset class="tpl">
+      <legend><label class="inline"><input type="checkbox" name="{{ tkey(ev, 'on') }}" value="1" {{ 'checked' if c[tkey(ev, 'on')] }}>
+        {{ d.label }}</label></legend>
+      <label>標題<input name="{{ tkey(ev, 'title') }}" value="{{ c[tkey(ev, 'title')] }}"></label>
+      <label>內容（可用 **粗體**；空一行換段）<textarea name="{{ tkey(ev, 'text') }}" rows="3">{{ c[tkey(ev, 'text')] }}</textarea></label>
+    </fieldset>
+    {% endfor %}
+    <p class="hint">可代入：{% for k, label in fields.items() %}{{ '{' ~ k ~ '}' }} {{ label }}{{ '、' if not loop.last }}{% endfor %}。
+      訊息下方會附「開啟入口後台」按鈕。</p>
+    <div class="actions">
+      <select name="test_event" aria-label="測試的通知">
+        {% for ev, d in events.items() %}<option value="{{ ev }}">{{ d.label.split('：')[0] }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="secondary" formaction="{{ url_for('settings.delivery_test_teams') }}">發 Teams 測試訊息</button>
+    </div>
+    {% if teams_last %}<p class="hint">最近一次 Teams 通知：{{ teams_last }}</p>{% endif %}
+    {% if queued %}<p class="hint">等待送出：{{ queued }} 則（維護背景服務約 10 秒內送出，失敗重試 3 次）。</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h3>Microsoft 365 寄信（Graph）</h3>
+    <p class="hint">由公司 M365 管理員註冊應用程式並授予「應用程式」權限 <code>Mail.Send</code>（建議以 Application Access Policy
+      限制只能用下面的寄件信箱）。主機需要能連到 <code>login.microsoftonline.com</code> 與 <code>graph.microsoft.com</code>。
+      用戶端密碼有到期日，到期前請更新。</p>
+    <div class="form-grid">
+      <label>租用戶 ID（Tenant ID）<input name="graph_tenant_id" value="{{ c.graph_tenant_id }}" placeholder="xxxxxxxx-xxxx-…" spellcheck="false"></label>
+      <label>應用程式 ID（Client ID）<input name="graph_client_id" value="{{ c.graph_client_id }}" spellcheck="false"></label>
+      <label>用戶端密碼（Client Secret）
+        <input type="password" name="graph_client_secret" autocomplete="new-password"
+               placeholder="{{ ('已設定（留空 = 不變更）' if secret_ok else '無法解密，請重新輸入') if has_secret else '尚未設定' }}"></label>
+      {% if has_secret %}<label class="inline"><input type="checkbox" name="clear_secret" value="1"> 清除已儲存的密碼</label>{% endif %}
+      <label>寄件信箱（只能一個）<input name="mail_sender" value="{{ c.mail_sender }}" placeholder="noreply@example.internal"></label>
+      <label class="wide">預設收件人（多個用逗號或換行分隔）<textarea name="mail_to" rows="2">{{ c.mail_to }}</textarea></label>
+      <label class="wide">副本<textarea name="mail_cc" rows="2">{{ c.mail_cc }}</textarea></label>
+    </div>
+    <div class="actions">
+      <input name="test_to" placeholder="測試收件人（空白 = 寄給自己）" style="max-width:260px">
+      <button type="submit" class="secondary" formaction="{{ url_for('settings.delivery_test_mail') }}">寄測試信</button>
+    </div>
+  </section>
+
+  <div class="actions sticky-actions">
+    <button type="submit">儲存</button>
+    <button type="submit" class="secondary" formaction="{{ url_for('settings.delivery_preview') }}">預覽模版</button>
+  </div>
+</form>
+{% endblock %}

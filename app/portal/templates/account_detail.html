@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ u.name }} - 帳號管理 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_admin_nav.html" %}
+<p><a href="{{ url_for('portal.accounts') }}">← 帳號管理</a></p>
+<section class="card">
+  <h3>{{ u.name }}（{{ u.username }}）</h3>
+  <table class="list kv">
+    <tr><th>類型</th><td>{{ '平台緊急帳號' if emergency or u.password_hash else 'AD' }}</td></tr>
+    <tr><th>平台管理員</th><td>{{ platform or '—' }}</td></tr>
+    <tr><th>Email</th><td>{{ u.email or '' }}</td></tr>
+    <tr><th>最後登入</th><td>{{ u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '從未' }}</td></tr>
+    <tr><th>狀態</th><td>{% if u.disabled_at %}已停用（{{ u.disabled_at.strftime('%Y-%m-%d %H:%M') }}）{% else %}正常{% endif %}</td></tr>
+  </table>
+  {% if not u.password_hash and u.id != current_user.id %}
+  <form method="post" action="{{ url_for('portal.account_disable', uid=u.id) }}" class="inline" data-confirm="{{ '啟用' if u.disabled_at else '停用' }} {{ u.username }}？">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="on" value="{{ '0' if u.disabled_at else '1' }}">
+    <button type="submit" class="{{ 'secondary' if u.disabled_at else 'danger' }}">{{ '啟用帳號' if u.disabled_at else '停用帳號' }}</button>
+  </form>
+  <p class="hint">停用後入口與所有專案的登入立即失效；專案中的資料與紀錄保留。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h3>專案權限</h3>
+  {% if emergency %}<p>平台緊急帳號以系統管理員（本機緊急帳號）身分進入每個專案，不需要設定。</p>
+  {% else %}
+  <table class="list">
+    <tr><th>專案</th><th>角色</th><th>系統管理員</th><th>最後進入</th></tr>
+    {% for p in projects %}{% set gr = grants.get(p.code) %}{% set sa = gr and p.effective_sa(gr.role, gr.sys_admin) %}
+    <tr id="p-{{ p.code }}">
+      <td>{{ p.name }}</td>
+      <td>{% if u.disabled_at or u.password_hash %}{{ p.role_label(gr.role) if gr else '無權限' }}{% else %}
+        <form method="post" action="{{ url_for('portal.grant_set') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="user_id" value="{{ u.id }}"><input type="hidden" name="project" value="{{ p.code }}">
+          <input type="hidden" name="back" value="{{ url_for('portal.account', uid=u.id) }}">
+          <select name="role" data-autosubmit aria-label="{{ p.name }} 的角色">
+            <option value="" {{ 'selected' if not gr }}>無權限</option>
+            {% for role in p.grant_roles %}<option value="{{ role }}" {{ 'selected' if gr and gr.role == role }}>{{ p.role_label(role) }}</option>{% endfor %}
+          </select>
+          <noscript><button type="submit" class="secondary small">儲存</button></noscript>
+        </form>{% endif %}</td>
+      <td>{% if gr and gr.role in p.admin_eligible_roles and not u.disabled_at %}
+        <details><summary>{{ '✔ 系統管理員（移除）' if sa else '指派系統管理員' }}</summary>
+          <form method="post" action="{{ url_for('portal.grant_set') }}" class="stack">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="user_id" value="{{ u.id }}"><input type="hidden" name="project" value="{{ p.code }}">
+            <input type="hidden" name="role" value="{{ gr.role }}"><input type="hidden" name="sa" value="{{ '0' if sa else '1' }}">
+            <input type="hidden" name="back" value="{{ url_for('portal.account', uid=u.id) }}">
+            {% if sa %}<label class="inline"><input type="checkbox" name="confirm_no_sa" value="1"> 我了解 {{ p.name }} 將沒有系統管理員（只能由平台緊急帳號或主機指令管理）（是最後一位時才需要）</label>{% endif %}
+            <label>身分確認：你的帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
+            <label>你的密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>
+            <button type="submit" class="{{ 'danger' if sa else '' }} small">{{ '移除系統管理員' if sa else '指派系統管理員' }}</button>
+          </form>
+        </details>
+        {% elif sa %}✔{% else %}<span class="hint">—</span>{% endif %}</td>
+      <td>{% set t = last.get(p.code) %}{{ t.issued_at.strftime('%Y-%m-%d %H:%M') ~ ('（後台）' if t.bo else '') if t else '—' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h3>入口的工作階段</h3>
+  <table class="list">
+    <tr><th>登入時間</th><th>最後活動</th><th>來源</th><th>身分</th><th></th></tr>
+    {% for s in sessions %}
+    <tr><td>{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ s.last_seen.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ s.ip }}</td><td>{{ '後台' if s.backoffice else '一般' }}</td>
+      <td>{% if s.id != my_sid %}<form method="post" action="{{ url_for('portal.account_revoke', uid=u.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="ref" value="{{ ref(s.id) }}">
+          <button type="submit" class="link danger">強制登出</button></form>{% else %}<span class="sev sev-info">目前登入</span>{% endif %}</td></tr>
+    {% else %}
+    <tr><td colspan="5" class="hint">沒有登入中的工作階段。</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section class="card">
+  <h3>最近的稽核紀錄</h3>
+  <table class="list">
+    <tr><th>時間</th><th>動作</th><th>內容</th></tr>
+    {% for a in audits %}<tr><td class="nw">{{ a.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ a.action }}</td><td>{{ a.detail }}</td></tr>
+    {% else %}<tr><td colspan="3" class="hint">沒有紀錄。</td></tr>{% endfor %}
+  </table>
+</section>
+{% endblock %}

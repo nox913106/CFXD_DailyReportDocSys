@@ -139,7 +139,10 @@ def basic(report_id):
     choices = approvers()
     if report.approver and report.approver not in choices:
         choices.append(report.approver)
-    authors = User.query.filter(User.role != "admin").order_by(User.display_name.asc().nulls_first(), User.username).all()
+    # 訪客（沒有權限，例如入口移除授權後）不列入；目前的撰寫人仍保留在清單中，儲存時不會被換掉
+    authors = User.query.filter(User.role.notin_(("admin", "guest"))).order_by(User.display_name.asc().nulls_first(), User.username).all()
+    if report.author and report.author not in authors:
+        authors.append(report.author)
     return render_template("edit_basic.html", report=report, tab="basic", approvers=choices, authors=authors,
                            can_assign=perm.can_assign(current_user, report),
                            can_doc_no=perm.can_override_doc_no(current_user, report),

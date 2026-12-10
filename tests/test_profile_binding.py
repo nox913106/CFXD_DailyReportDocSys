@@ -384,8 +384,9 @@ def test_alembic_head_unchanged():
 
     versions = os.path.join(ROOT, "migrations", "versions")
     files = sorted(f for f in os.listdir(versions) if f.endswith(".py"))
-    assert files == ["v5_0_0_baseline.py"]
-    assert head_revision() == "v5_0_0_baseline"
+    # v5.1.0（文件格式設定檔）不需要結構變更；v5.2.0 只加一個版本（平台入口，見 test_portal_foundation.py）
+    assert files == ["v5_0_0_baseline.py", "v5_2_0_portal.py"]
+    assert head_revision() == "v5_2_0_portal"
 
 
 def test_autogenerate_empty(app):

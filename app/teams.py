@@ -59,6 +59,52 @@ FIELDS = {
     "abnormal": "不是正常的項目清單（健康檢查）", "storage": "各磁碟用量 GB（健康檢查）",
     "system": "系統與專案名稱（例：Rally_DailyReportSys · 專案名稱）",
 }
+# 平台入口（DR_KIND=portal）的通知事件：沒有日報，改通知帳號與安全事件。預設全部關閉（設定頁開啟）。
+# 不加入 EVENTS / defaults()（專案設定頁與 golden 設定傾印不變）；預設值見 portal_defaults()。
+PORTAL_EVENTS = {
+    "p_locked": {
+        "label": "登入鎖定：帳號因多次登入失敗暫時鎖定",
+        "title": "【入口登入鎖定】{username}",
+        "text": "{username} 登入失敗次數過多，暫時鎖定。\n\n來源 {ip}",
+        "default_on": False,
+    },
+    "p_emergency": {
+        "label": "平台緊急帳號登入：有人以平台緊急帳號登入入口後台",
+        "title": "【平台緊急帳號登入】{username}",
+        "text": "**{username}** 以平台緊急帳號登入入口後台（平台緊急帳號在每個專案都是系統管理員）。\n\n來源 {ip}",
+        "default_on": False,
+    },
+    "p_platform_admin": {
+        "label": "平台管理員變更：平台管理員群組、平台緊急帳號或 AD 帳號的平台管理員身分改變",
+        "title": "【平台管理員變更】{username}",
+        "text": "{detail}\n\n操作者：{actor}",
+        "default_on": False,
+    },
+    "p_sys_admin": {
+        "label": "專案系統管理員：在入口新增或移除某個專案的系統管理員",
+        "title": "【專案系統管理員】{project}：{username}",
+        "text": "{detail}\n\n操作者：{actor}",
+        "default_on": False,
+    },
+    "p_job_failed": {
+        "label": "背景工作失敗：備份、還原等維護工作失敗（立即通知）",
+        "title": "【入口背景工作失敗】{job}",
+        "text": "{error}\n\n請到入口後台 → 備份還原查看。",
+        "default_on": False,
+    },
+    "p_health": {
+        "label": "排程推送：入口健康檢查（不是正常的項目逐條列出）",
+        "title": "【平台入口健康檢查】{summary}",
+        "text": "{abnormal}\n\n儲存空間：\n{storage}",
+        "default_on": False,
+    },
+}
+PORTAL_FIELDS = {
+    "username": "帳號", "ip": "來源 IP", "detail": "變更內容", "actor": "操作者", "project": "專案名稱",
+    "job": "工作（備份、還原）", "error": "失敗原因", "summary": "各等級數量（健康檢查）",
+    "abnormal": "不是正常的項目清單（健康檢查）", "storage": "各磁碟用量 GB（健康檢查）", "time": "通知時間",
+    "system": "系統名稱",
+}
 SAMPLE_DATE = date(2026, 11, 10)  # 預覽與測試訊息的範例日報日期
 SAMPLE_NAME = "李大華"  # 範例人名（不用真實人名）
 SAMPLE = {"status": "待審核", "deadline": "13:00",
@@ -70,6 +116,32 @@ SAMPLE = {"status": "待審核", "deadline": "13:00",
           "abnormal": "• [告警] 儲存空間 / 磁碟 /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB\n"
                       "• [注意] 系統 / 時間同步：NTP 未同步",
           "storage": "• /：已用 181.2 GB / 共 200.0 GB（90.6%），剩餘 18.8 GB"}
+
+
+PORTAL_SAMPLE = {"username": "wang.xiaoming", "ip": "（範例來源 IP）", "detail": "專案一：新增系統管理員",
+                 "actor": SAMPLE_NAME, "project": "專案一", "job": "備份", "error": "備份位置 /mnt/nas 無法寫入",
+                 "summary": SAMPLE["summary"], "abnormal": SAMPLE["abnormal"], "storage": SAMPLE["storage"],
+                 "time": "12:30"}
+
+
+def _portal():
+    from .naming import is_portal
+
+    return is_portal()
+
+
+def events():
+    """這個系統實例的通知事件：平台入口是 PORTAL_EVENTS，專案是 EVENTS。"""
+    return PORTAL_EVENTS if _portal() else EVENTS
+
+
+def fields():
+    return PORTAL_FIELDS if _portal() else FIELDS
+
+
+def health_event():
+    """排程推送健康檢查的事件代號（入口的預設關閉，與專案的設定分開）。"""
+    return "p_health" if _portal() else "health"
 
 
 class TeamsError(RuntimeError):
@@ -84,6 +156,16 @@ def defaults():
     out = {"teams_webhook_enc": "", "teams_mention": True, "teams_last_result": "",
            "teams_health_times": "08:30,17:30", "teams_health_only_abnormal": False, "teams_health_last": ""}
     for ev, d in EVENTS.items():
+        out[key(ev, "on")] = d["default_on"]
+        out[key(ev, "title")] = d["title"]
+        out[key(ev, "text")] = d["text"]
+    return out
+
+
+def portal_defaults():
+    """平台入口通知事件的預設值（sysconf.get 讀不到 teams_p_* 時使用；不在 defaults() 裡）。"""
+    out = {}
+    for ev, d in PORTAL_EVENTS.items():
         out[key(ev, "on")] = d["default_on"]
         out[key(ev, "title")] = d["title"]
         out[key(ev, "text")] = d["text"]
@@ -105,6 +187,9 @@ def sample(c=None):
     """預覽／測試用的範例資料；收件人、副本用設定（表單）上實際填的信箱。"""
     from .graph import addresses
     from .naming import site_title
+
+    if _portal():  # 平台入口沒有日報（也沒有文件格式設定檔）
+        return dict(PORTAL_SAMPLE, system=site_title())
     from .pdf.report_pdf import pdf_filename
 
     r = sample_report()
@@ -169,7 +254,7 @@ def render(event, values, title=None, text=None):
     return _Fmt().format(title or "", **v), _Fmt().format(text or "", **v)
 
 
-def card(title, text, link=None, mentions=(), footer=None):
+def card(title, text, link=None, mentions=(), footer=None, link_title="開啟日報"):
     """Teams Workflows 接受的訊息：Adaptive Card；mentions = [(名稱, UPN / email)] 會在卡片最後 @ 這些人。
     footer：卡片最下方的小字（系統與專案名稱），多個專案的通知送到同一個頻道時分得出來。"""
     body = [{"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": True},
@@ -189,7 +274,7 @@ def card(title, text, link=None, mentions=(), footer=None):
     if entities:
         content["msteams"]["entities"] = entities
     if link:
-        content["actions"] = [{"type": "Action.OpenUrl", "title": "開啟日報", "url": link}]
+        content["actions"] = [{"type": "Action.OpenUrl", "title": link_title, "url": link}]
     return {"type": "message",
             "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": content}]}
 
@@ -204,6 +289,14 @@ def mention_list():
 def report_link(report):
     base = (current_app.config.get("PUBLIC_URL") or "").rstrip("/")
     return f"{base}/reports/{report.id}" if base and report is not None else None
+
+
+def portal_link():
+    """平台入口通知的「開啟入口後台」連結。"""
+    from .naming import portal_url
+
+    base = portal_url()
+    return f"{base}/admin/settings/" if base else None
 
 
 # ---------------------------------------------------------------- 傳送
@@ -230,13 +323,21 @@ def notify(event, values, report=None, force=False):
     try:
         if not url:
             raise TeamsError("尚未設定 Teams Workflow 網址" if url == "" else "Teams 網址無法解密，請重新輸入")
-        title, text = render(event, values)
+        if event in FIXED_EVENTS:  # 固定文字的通知（例如入口權限提升）：標題與內容由呼叫端給定，沒有模版設定
+            title, text = str(values.get("title") or ""), str(values.get("text") or "")
+        else:
+            title, text = render(event, values)
         mentions = mention_list() if sysconf.get("teams_mention") and event == "reminder" else []
-        post(url, card(title, text, report_link(report), mentions, footer=site_title()))
+        if _portal():
+            post(url, card(title, text, portal_link(), footer=site_title(), link_title="開啟入口後台"))
+        else:
+            post(url, card(title, text, report_link(report), mentions, footer=site_title()))
         ok, detail = True, f"已傳送「{title}」"
     except TeamsError as e:
         log.warning("Teams 通知失敗（%s）：%s", event, e)
-        ok, detail = False, f"{EVENTS[event]['label'].split('：')[0]}傳送失敗：{e}"
+        evs = events()
+        label = evs[event]["label"] if event in evs else FIXED_EVENTS.get(event, event)
+        ok, detail = False, f"{label.split('：')[0]}傳送失敗：{e}"
     sysconf.put("teams_last_result", f"{now:%Y-%m-%d %H:%M} {detail}")
     db.session.commit()
     return ok, detail
@@ -253,6 +354,26 @@ def enqueue(event, values, report=None):
         return None
     m = TeamsMessage(event=event, values=json.dumps(values, ensure_ascii=False, default=str),
                      report_id=report.id if report is not None else None)
+    db.session.add(m)
+    return m
+
+
+# 不在「發送與通知」頁設定模版的通知（不加入 EVENTS / defaults()：設定頁與 golden 設定傾印不變）
+FIXED_EVENTS = {"portal_alert": "入口權限提升"}
+
+
+def portal_event(event, **values):
+    """平台入口：排入一則通知（事件未啟用就不排）。專案（非入口）不做任何事。不 commit。"""
+    if not _portal() or event not in PORTAL_EVENTS:
+        return None
+    return enqueue(event, values)
+
+
+def enqueue_text(title, text, event="portal_alert"):
+    """排入一則固定文字的通知（Teams 已設定時由維護服務送出）。不 commit。"""
+    from .models import TeamsMessage
+
+    m = TeamsMessage(event=event, values=json.dumps({"title": title, "text": text}, ensure_ascii=False))
     db.session.add(m)
     return m
 
@@ -315,7 +436,7 @@ def health_slots(now):
 def health_due(now=None):
     """今天已到、還沒推送過的最近一個時段（錯過的時段只補推最近的一次）。"""
     now = now or datetime.now()
-    if not sysconf.get(key("health", "on")):
+    if not sysconf.get(key(health_event(), "on")):
         return None
     past = [s for s in health_slots(now) if s <= now]
     if not past:
@@ -349,5 +470,5 @@ def push_health(now=None):
     values, abnormal = health_values(summary)
     if not abnormal and sysconf.get("teams_health_only_abnormal"):
         return None, "全部正常，未推送"
-    return notify("health", values, force=True)
+    return notify(health_event(), values, force=True)
 
