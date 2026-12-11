@@ -395,9 +395,20 @@ def test_doctor_ip_items(ipportal):
         items = {i["name"]: i for i in out}
         assert items["IP 備援入口"]["status"] == "ok" and IP_PORTAL in items["IP 備援入口"]["detail"]
         assert items["IP 備援入口登入"]["status"] == "ok"
+        # 主機名稱之外已有網域控制站 IP：DNS 失效時可改用 IP，正常
+        assert items["DNS 失效時的 AD 登入"]["status"] == "ok"
+        assert "192.0.2.20" in items["DNS 失效時的 AD 登入"]["detail"]
+        # 只有主機名稱：注意
+        out = []
+        doctor._ip_items(out, "設定", ["ldaps://dc1.example.internal", "ldaps://dc2.example.internal:636"])
+        items = {i["name"]: i for i in out}
         assert items["DNS 失效時的 AD 登入"]["status"] == "warn"
         assert "dc1.example.internal" in items["DNS 失效時的 AD 登入"]["detail"]
-        assert "192.0.2.20" not in items["DNS 失效時的 AD 登入"]["detail"]
+        assert "dc2.example.internal" in items["DNS 失效時的 AD 登入"]["detail"]
+        # 沒有設定 AD：沒有這一項
+        out = []
+        doctor._ip_items(out, "設定", ())
+        assert "DNS 失效時的 AD 登入" not in {i["name"] for i in out}
         db.session.add(AuditLog(action="ip_login", target="wang.xiaoming", detail="x"))
         db.session.add(AuditLog(action="ip_login", target="li.dahua", detail="x"))
         old = AuditLog(action="ip_login", target="old.user", detail="x")
@@ -500,3 +511,143 @@ def test_portal_ip_pages_never_link_domain_for_project_without_ip_url(ipportal, 
     assert d.login("plat.admin", local=True).status_code == 302
     assert 'href="https://t2.drs.test/"' in d.page("/")
     assert 'href="https://t2.drs.test/delegations"' in d.page("/admin/settings/delegations-overview")
+
+
+def test_tls_hint_names_certificate_mismatch():
+    """用 IP 連 ldaps、網域控制站憑證沒有這個 IP：提示重新簽發，而不是貼 CA 憑證。"""
+    import ssl
+
+    from app.auth import _tls_hint
+
+    e = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                                        "IP address mismatch, certificate is not valid for '192.0.2.20'.")
+    hint = _tls_hint(e)
+    assert "沒有包含這個名稱或 IP（192.0.2.20）" in hint and "貼上公司 CA" not in hint
+    e = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                                        "unable to get local issuer certificate")
+    assert "貼上公司 CA 憑證" in _tls_hint(e)
+
+
+def _tls_server(sans):
+    """本機 TLS 伺服器（只完成交握就關閉），憑證由測試 CA 簽發、SAN 為 sans。回傳 (port, ca_pem, stop)。"""
+    import datetime as dt
+    import ipaddress
+    import socket
+    import ssl
+    import tempfile
+    import threading
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    now = dt.datetime.now(dt.timezone.utc)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test-ca")])
+    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key())
+          .serial_number(1).not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=2))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+          .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False, key_encipherment=False,
+                                       data_encipherment=False, key_agreement=False, key_cert_sign=True, crl_sign=True,
+                                       encipher_only=False, decipher_only=False), critical=True)
+          .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
+          .sign(ca_key, hashes.SHA256()))
+    key = ec.generate_private_key(ec.SECP256R1())
+    alt = [x509.IPAddress(ipaddress.ip_address(v[3:])) if v.startswith("IP:") else x509.DNSName(v) for v in sans]
+    cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "dc1")]))
+            .issuer_name(ca_name).public_key(key.public_key()).serial_number(2)
+            .not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=2))
+            .add_extension(x509.SubjectAlternativeName(alt), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .sign(ca_key, hashes.SHA256()))
+    d = tempfile.mkdtemp()
+    with open(f"{d}/c.pem", "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+    with open(f"{d}/k.pem", "wb") as f:
+        f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                  serialization.NoEncryption()))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(f"{d}/c.pem", f"{d}/k.pem")
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+    srv.settimeout(0.2)
+    stop = threading.Event()
+
+    def run():
+        while not stop.is_set():
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                continue
+            try:
+                conn.settimeout(2)
+                with ctx.wrap_socket(conn, server_side=True):
+                    pass
+            except OSError:
+                pass
+            finally:
+                conn.close()
+        srv.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return srv.getsockname()[1], ca.public_bytes(serialization.Encoding.PEM).decode(), stop
+
+
+def _ldaps_error(port, ca_pem):
+    from ldap3 import Connection
+
+    from app.auth import _one_server
+
+    try:
+        Connection(_one_server({"ldap_ca_pem": ca_pem, "ldap_timeout": 3}, f"ldaps://127.0.0.1:{port}"), auto_bind=True)
+    except Exception as e:  # noqa: BLE001 — 只看錯誤內容
+        return e
+    return None
+
+
+def test_ldaps_by_ip_accepts_certificate_with_ip_san(ipportal):
+    """ldaps://<IP>：憑證的 IP 位址欄位包含這個 IP 時，憑證檢查通過（ldap3 2.9.1 在 Python 3.12+ 原本會失敗）。"""
+    from app.auth import _tls_hint
+
+    port, ca, stop = _tls_server(["dc1.example.internal", "IP:127.0.0.1"])
+    try:
+        e = _ldaps_error(port, ca)
+    finally:
+        stop.set()
+    # 測試伺服器交握後就關閉，所以仍會失敗，但不能是憑證不符
+    assert e is not None
+    msg = str(e).lower()
+    assert "match" not in msg and "certificate" not in msg, msg
+    # 憑證沒有這個 IP：失敗，並提示憑證沒有包含這個 IP
+    port, ca, stop = _tls_server(["dc1.example.internal", "IP:192.0.2.20"])
+    try:
+        e = _ldaps_error(port, ca)
+    finally:
+        stop.set()
+    assert e is not None and "match" in str(e).lower()
+    hint = _tls_hint(e)
+    assert "沒有包含這個名稱或 IP（127.0.0.1）" in hint and "subjectAltName" not in hint, hint
+
+
+def test_ip_aware_match_hostname_keeps_name_rules():
+    """主機名稱仍用 ldap3 原本的比對；IP 只比對 IP 位址欄位（不接受 DNS 名稱或 CN 剛好寫成 IP）。"""
+    import pytest
+    from ldap3.core import tls as ldap3_tls
+
+    import app.auth  # noqa: F401 — 匯入時套用
+
+    m = ldap3_tls.match_hostname
+    assert getattr(m, "ip_aware", False)
+    cert = {"subject": ((("commonName", "dc1"),),),
+            "subjectAltName": (("DNS", "dc1.example.internal"), ("DNS", "192.0.2.30"), ("IP Address", "192.0.2.20"),
+                               ("IP Address", "2001:DB8:0:0:0:0:0:1\n"))}
+    m(cert, "dc1.example.internal")
+    m(cert, "192.0.2.20")
+    m(cert, "2001:db8::1")
+    m(cert, "[2001:db8::1]")
+    for bad in ("192.0.2.30", "192.0.2.21", "dc2.example.internal"):
+        with pytest.raises(ldap3_tls.CertificateError):
+            m(cert, bad)

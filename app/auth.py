@@ -1,3 +1,4 @@
+import re
 import ssl
 from datetime import datetime
 
@@ -5,6 +6,7 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 from flask_login import login_required, login_user, logout_user
 from ldap3 import ALL, SUBTREE, Connection, Server, Tls
 from werkzeug.security import check_password_hash, generate_password_hash
+from ldap3.core import tls as ldap3_tls
 from ldap3.core.exceptions import LDAPBindError, LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
@@ -24,6 +26,34 @@ def _in_group_filter(username, groups):
     # 1.2.840.113556.1.4.1941 = 遞迴群組成員檢查（含巢狀群組）
     terms = "".join(f"(memberOf:1.2.840.113556.1.4.1941:={escape_filter_chars(g)})" for g in groups)
     return f"(&(sAMAccountName={escape_filter_chars(username)}){terms if len(groups) == 1 else f'(|{terms})'})"
+
+
+def _ip_aware_match_hostname(orig):
+    """ldap3 2.9.1 在 Python 3.12 以後（ssl.match_hostname 已移除）改用自己的備用比對，只看憑證的 DNS 名稱與 CN，
+    不看「IP 位址」欄位：用 ldaps://<IP> 連網域控制站時，即使憑證包含這個 IP 也會失敗。
+    主機是 IP 時改為比對憑證的 IP 位址欄位（與標準函式庫相同的規則）；主機名稱仍用原本的比對。"""
+    import ipaddress
+
+    def match(cert, hostname):
+        try:
+            want = ipaddress.ip_address((hostname or "").strip("[]"))
+        except ValueError:
+            return orig(cert, hostname)
+        for key, value in (cert or {}).get("subjectAltName", ()):
+            if key == "IP Address":
+                try:
+                    if ipaddress.ip_address(value.strip()) == want:
+                        return
+                except ValueError:
+                    continue
+        raise ldap3_tls.CertificateError(f"IP address mismatch, certificate is not valid for '{hostname}'")
+
+    match.ip_aware = True
+    return match
+
+
+if not getattr(ldap3_tls.match_hostname, "ip_aware", False):
+    ldap3_tls.match_hostname = _ip_aware_match_hostname(ldap3_tls.match_hostname)
 
 
 def _one_server(c, url):
@@ -187,7 +217,14 @@ def _short(dns):
 
 def _tls_hint(e):
     msg = str(e)
-    if "certificate" in msg.lower() or isinstance(e, ssl.SSLError):
+    low = msg.lower()
+    if "mismatch" in low or "doesn't match" in low or "not valid for" in low:
+        # ldap3 的訊息會附上整張憑證內容，只取出連線用的名稱或 IP
+        m = re.search(r"doesn't match any name in \[([^\]]*)\]", msg) or re.search(r"not valid for '([^']+)'", msg)
+        who = m.group(1).replace("'", "") if m else ""
+        return (f"網域控制站的憑證沒有包含這個名稱或 IP{f'（{who}）' if who else ''}：請 AD 管理員重新簽發包含它的憑證，"
+                "或改用憑證上的名稱（不需要再貼 CA 憑證）")
+    if "certificate" in low or isinstance(e, ssl.SSLError):
         return f"{msg}。網域控制站的憑證不受信任：在下方貼上公司 CA 憑證（PEM）"
     if "invalidCredentials" in msg or "52e" in msg:
         return "帳號或密碼錯誤"

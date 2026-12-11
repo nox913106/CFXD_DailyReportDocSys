@@ -432,15 +432,24 @@ def _ip_items(out, g, ldap_urls=None):
               "到 稽核紀錄 篩選「IP 備援入口登入」查看來源 IP；DNS 正常時應使用網域，不明的登入請確認帳號本人並通報資安")
     else:
         _item(out, g, "IP 備援入口登入", "ok", "過去 24 小時沒有")
-    names = []
+    names, ips = [], []
     for u in ldap_urls or ():
-        host = (urlsplit(u).hostname or "").strip("[]")
+        try:
+            host = (urlsplit(u).hostname or "").strip("[]")
+        except ValueError:
+            continue
         try:
             ipaddress.ip_address(host)
+            ips.append(host)
         except ValueError:
             if host:
                 names.append(host)
-    if names:
+    if names and ips:
+        _item(out, g, "DNS 失效時的 AD 登入", "ok",
+              f"已設定網域控制站 IP（{'、'.join(dict.fromkeys(ips))}）：DNS 無法使用時，主機名稱查不到會改用這些位址"
+              "（每個主機名稱要先等查詢逾時，登入會慢幾秒）",
+              "使用 ldaps 時，用 AD 驗證設定頁的「測試」確認每一台的憑證都驗證通過（憑證要包含這個 IP）")
+    elif names:
         _item(out, g, "DNS 失效時的 AD 登入", "warn",
               f"AD 網址使用主機名稱（{'、'.join(dict.fromkeys(names))}）：DNS 無法使用時查不到網域控制站，"
               "AD 帳號無法從 IP 備援入口登入（緊急帳號仍可登入）",
