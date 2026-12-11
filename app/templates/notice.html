@@ -4,6 +4,9 @@
 <section class="card">
   <h2>{{ title }}</h2>
   <p>{{ message }}</p>
-  {% if button %}<p><a class="button" href="{{ button[1] }}">{{ button[0] }}</a></p>{% endif %}
+  {% for line in details or [] %}<p class="hint">{{ line }}</p>{% endfor %}
+  {# button：(文字, 網址)；buttons：[(文字, 網址[, 登出])]，第一個是主要按鈕；登出 = 以 POST 登出（data-logout） #}
+  {% set btns = buttons or ([button] if button else []) %}
+  {% if btns %}<p>{% for b in btns %}<a class="button{{ ' secondary' if not loop.first }}" href="{{ b[1] }}"{% if b|length > 2 and b[2] %} data-logout{% endif %}>{{ b[0] }}</a>{{ ' ' if not loop.last }}{% endfor %}</p>{% endif %}
 </section>
 {% endblock %}

@@ -443,6 +443,9 @@ def create_app(config=None):
             if prof is not None:
                 profile.check_binding()
 
+    from . import errors
+
+    errors.install(app)  # 403 / 404 的中文說明頁（背景請求回 JSON）；入口內部 API 在上面已回傳，不受影響
     from flask_wtf.csrf import CSRFError
 
     @app.errorhandler(CSRFError)

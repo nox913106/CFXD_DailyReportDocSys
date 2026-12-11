@@ -41,8 +41,9 @@ def new_psid():
     return secrets.token_urlsafe(24)
 
 
-def _notice(title, message, button=None, status=400):
-    return render_template("notice.html", title=title, message=message, button=button), status
+def _notice(title, message, button=None, status=400, buttons=None, details=None):
+    return render_template("notice.html", title=title, message=message, button=button, buttons=buttons,
+                           details=details), status
 
 
 def remember_path(path):
@@ -57,13 +58,70 @@ def _is_platform_admin():
 
 
 def _require_platform_admin():
-    """入口後台頁：平台管理員（以後台身分登入）；未登入到後台登入頁，其他人 403。"""
+    """入口後台頁：平台管理員（以後台身分登入）；未登入到後台登入頁，其他人見 back_office_denied。"""
     if not current_user.is_authenticated:
         remember_path(request.full_path.rstrip("?"))
         return redirect(url_for("auth.admin_login"), 303)
     if not current_user.is_admin or session.get(FRONT_ONLY):
-        abort(403)
+        return back_office_denied()
     return None
+
+
+PLATFORM_ONLY_TITLE = "只限平台管理員"
+PLATFORM_ONLY = "帳號管理、AD 設定等入口後台功能只限平台管理員。"
+PLATFORM_ONLY_DETAILS = (
+    "平台管理員是「平台緊急帳號」或「平台管理員群組」（AD）的成員。",
+    "需要使用時，請平台管理員把你的 AD 群組加入「入口後台 → AD 驗證 → 平台管理員群組」，"
+    "或用平台緊急帳號從後台登入（/admin）。",
+)
+RELOGIN_TITLE = "請以後台身分登入"
+RELOGIN = "你目前以一般身分（前台）登入入口。入口後台需要以後台身分登入：請到後台登入頁重新登入後再操作。"
+RELOGIN_FLASH = "入口後台需要以後台身分重新登入；登入後回到剛才要開的頁面。"
+
+
+def _is_page_load():
+    """使用者在網址列、連結或書籤開啟的頁面（GET；瀏覽器送了 Sec-Fetch-* 時要是 navigate / document）。
+    .json 網址（下載或程式讀取的資料）不算：登入後回到那裡只會看到原始資料。"""
+    mode = request.headers.get("Sec-Fetch-Mode")
+    dest = request.headers.get("Sec-Fetch-Dest")
+    return (request.method == "GET" and mode in (None, "navigate") and dest in (None, "document")
+            and not request.path.endswith(".json"))
+
+
+def _flash_once(message, category):
+    """同一則提示已經在佇列中（還沒顯示）就不再加（例如連續開了幾個後台頁才去登入）。"""
+    if (category, message) not in [tuple(f) for f in session.get("_flashes") or []]:
+        flash(message, category)
+
+
+def back_office_denied():
+    """已登入、但不能使用入口後台（_require_platform_admin，以及入口 /admin 之下其他頁面的 403，見 app/errors.py）。
+
+    - 以前台登入（FRONT_ONLY）而資料庫中是平台管理員：記住要開的頁面，303 到後台登入頁；以後台身分登入後回到這一頁
+      （models.load_user 只降級了這次請求的物件，所以讀資料庫的身分）。送出表單等非 GET 請求不重送內容，403 說明。
+    - 其他人：403 說明誰是平台管理員、怎麼取得權限（不列出設定的群組或任何帳號）。
+    背景請求（fetch / XHR，以及 .json 網址，例如版本紀錄頁每 3 秒讀一次的升級進度）一律回 403 JSON
+    （不轉址、不記住頁面、不加提示）；只有使用者開啟的頁面（_is_page_load）才記住頁面並提示一次，
+    HEAD、圖片等其他 GET 只轉到後台登入頁（不寫 session）。"""
+    from ..errors import json_error, wants_json
+
+    login = url_for("auth.admin_login")
+    if session.get(FRONT_ONLY) and grants.real_platform_admin_label(current_user):
+        if wants_json() or (request.path.endswith(".json") and request.headers.get("Sec-Fetch-Mode") != "navigate"):
+            return json_error(403, RELOGIN, login=login)
+        if request.method in ("GET", "HEAD"):
+            if _is_page_load():
+                remember_path(request.full_path.rstrip("?"))
+                _flash_once(RELOGIN_FLASH, "warn")
+            return redirect(login, 303)
+        return _notice(RELOGIN_TITLE, RELOGIN, status=403,
+                       buttons=[("後台登入", login), ("回我的專案", url_for("portal.cards"))])
+    if wants_json():
+        return json_error(403, PLATFORM_ONLY + "請洽平台管理員。")
+    # 以後台身分登入的人開 /admin 會回到卡片頁：先登出（POST，app.js 的 data-logout）再到後台登入頁
+    again = ("後台登入", login) if session.get(FRONT_ONLY) else ("登出並改由後台登入", url_for("auth.logout", to="admin"), True)
+    return _notice(PLATFORM_ONLY_TITLE, PLATFORM_ONLY, status=403, details=PLATFORM_ONLY_DETAILS,
+                   buttons=[("我的專案", url_for("portal.cards")), again])
 
 
 # ---------------------------------------------------------------- 卡片

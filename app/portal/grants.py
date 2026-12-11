@@ -41,6 +41,13 @@ def _real(user):
     return row
 
 
+def real_platform_admin_label(user):
+    """資料庫中的身分是不是平台管理員（platform_admin_label；不受前台登入的降級影響）。"""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return ""
+    return platform_admin_label(_real(user))
+
+
 def entry_for(user, proj):
     """這個帳號進入專案 proj（registry.Project）的 (角色, 系統管理員, gver)；沒有權限時 None。"""
     real = _real(user)

@@ -441,8 +441,10 @@ def test_back_office_pages_need_platform_admin(portal_app):
     assert b.post("/admin/accounts/grant", {"user_id": "1", "project": "t1", "role": "viewer"}).status_code == 403
     f = P(portal_app)
     f.login("li.dahua", front=True)
-    assert f.c.get("/admin/accounts").status_code == 403
+    r = f.c.get("/admin/accounts")  # 以一般身分登入的平台管理員：到後台登入頁重新登入（tests/test_forbidden_pages.py）
+    assert r.status_code == 303 and r.headers["Location"] == "/admin"
     assert "你以一般身分登入入口" in f.page("/")
+    assert f.post("/admin/accounts/grant", {"user_id": "1", "project": "t1", "role": "viewer"}).status_code == 403
     anon = portal_app.test_client()
     r = anon.get("/admin/accounts")
     assert r.status_code == 303 and r.headers["Location"] == "/admin"
@@ -1038,8 +1040,8 @@ def _flash(html):
 
 
 def test_s5_pages_need_platform_admin(portal_app):
-    """專案的系統管理員（可以進專案後台）、以一般身分登入的平台管理員：入口後台的每一頁、每個動作都是 403；
-    未登入到後台登入頁。"""
+    """專案的系統管理員（可以進專案後台）：入口後台的每一頁、每個動作都是 403；以一般身分登入的平台管理員：
+    每一頁到後台登入頁重新登入（.json 資料網址 403 JSON）、每個動作 403；未登入到後台登入頁。"""
     _mk(portal_app, "fm.sa", grants={"t1": ("file_manager", True)})
     _mk(portal_app, "li.dahua", sa=True)
     b = P(portal_app)
@@ -1048,7 +1050,13 @@ def test_s5_pages_need_platform_admin(portal_app):
     f.login("li.dahua", front=True)
     for who in (b, f):
         for url in S5_PAGES:
-            assert who.c.get(url).status_code == 403, url
+            r = who.c.get(url)
+            if who is f and url.endswith(".json"):  # 資料網址：403 JSON（不轉址、不記住；tests/test_forbidden_pages.py）
+                assert r.status_code == 403 and r.get_json()["login"] == "/admin", url
+            elif who is f:
+                assert r.status_code == 303 and r.headers["Location"] == "/admin", url
+            else:
+                assert r.status_code == 403, url
         for url in S5_POSTS:
             assert who.post(url, {"teams_health_times": "", "mode": "full"}).status_code == 403, url
     anon = portal_app.test_client()

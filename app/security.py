@@ -499,7 +499,8 @@ def install_origin_check(app):
     def _same_origin_only():
         reason = cross_origin_reason()
         if reason:
-            from flask import abort
+            from flask import abort, g
 
             log.warning("拒絕跨站請求 %s %s：%s（來源 %s）", request.method, request.path, reason, client_ip())
+            g.cross_origin_denied = True  # 403 說明頁（app/errors.py）不讀寫 session、不發 cookie
             abort(403, description="跨站請求已拒絕")

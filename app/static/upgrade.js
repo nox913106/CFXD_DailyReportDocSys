@@ -9,7 +9,15 @@
   let down = 0;
   async function poll() {
     try {
-      const r = await fetch(card.dataset.status, { cache: "no-store", credentials: "same-origin" });
+      // Accept: application/json：沒有權限或登入過期時拿到 403 / 401 JSON（不會被轉到登入頁、也不會記住這個網址）
+      const r = await fetch(card.dataset.status, { cache: "no-store", credentials: "same-origin",
+                                                   headers: { Accept: "application/json" } });
+      if (r.status === 401 || r.status === 403) {
+        const e = await r.json().catch(() => ({}));
+        msg.textContent = (e.error || "目前無法讀取升級進度") + "（重新登入後這一頁會繼續更新）";
+        setTimeout(poll, 3000);
+        return;
+      }
       if (!r.ok) throw new Error(r.status);
       const s = await r.json();
       down = 0;

@@ -8,6 +8,7 @@
     <h3>專案成員</h3>
     {% if PORTAL_URL %}<a class="button secondary" href="{{ PORTAL_URL }}/admin/accounts?project={{ project_code }}">到入口管理帳號</a>{% endif %}
   </div>
+  {% if PORTAL_URL %}<p class="hint">「到入口管理帳號」需要平台管理員，並以入口的後台登入（/admin）；以一般身分登入入口時會先請你以後台身分重新登入。</p>{% endif %}
   <p class="hint">調整角色、指派系統管理員、緊急帳號與 AD／登入設定由平台管理員在入口管理。這裡列出由入口同步的成員（唯讀）；
     入口沒有授權的帳號為訪客（沒有權限），不會出現在核准人、撰寫人等清單。</p>
   <p class="hint">最後同步：{{ sync.at.replace('T', ' ') if sync.at else '尚未同步' }}
