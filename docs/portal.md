@@ -7,6 +7,9 @@
 專案的資料（日報、檔案、資料庫、備份、寄信 / SharePoint / Teams / AI 設定）仍各自獨立；入口只保存帳號、各專案的授權、
 AD 與登入安全設定、入口的工作階段與稽核紀錄。部署與指令見 [deploy.md](deploy.md)。
 
+本文件的 `drs.rallytech.com.tw` 是預設網域；主機以 `--domain` 設定其他網域時（`/etc/rallydrs/host.conf`，例如
+`drs.ad.example.internal`），入口、專案、萬用名稱、cookie、進入票的發行者與 CSP 的 `form-action` 都改用那個網域。
+
 ## 組成
 
 | 元件 | 說明 |

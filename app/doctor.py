@@ -354,6 +354,49 @@ def _settings_items(out, g, cfg):
         _item(out, g, "SECRET_KEY", "ok", f"{len(sk)} 字元")
 
 
+def _url_host(url):
+    from urllib.parse import urlsplit
+
+    try:
+        return (urlsplit(url or "").hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def _domain_items(out, g, cfg):
+    """網址與網域一致（入口、專案、入口登記資料都要在主機 host.conf 的網域之下）。不一致時入口簽發的進入票、
+    發行者比對、cookie 與通知裡的連結都會錯（例如以非預設網域轉換後 app.env 仍是舊網域）。"""
+    hc = naming.host_conf_domain()
+    dom = hc or naming.domain()
+    if not dom:
+        return  # 開發環境：沒有 host.conf 也沒有設定網址
+    code = naming.project()
+    probs, fix = [], ""
+    if naming.is_portal():
+        fix = "sudo rallydrs portal install（依 host.conf 重新產生 app.env 與登記資料）"
+        pd = (cfg.get("DR_PORTAL_DOMAIN") or "").strip().strip("/").lower().rstrip(".")
+        if hc and pd != hc:
+            probs.append(f"DR_PORTAL_DOMAIN={pd or '（空白）'}，主機的網域是 {hc}")
+        from .portal import registry
+
+        for p in registry.projects():
+            if p.host.lower().rstrip(".") != f"{p.code}.{dom}":
+                probs.append(f"專案 {p.code} 登記的網址 {p.url}，應為 https://{p.code}.{dom}")
+                fix += f"；sudo rallydrs portal enroll --project {p.code}"
+    else:
+        fix = f"以 root 執行 {naming.host_cmd('install')}（依 host.conf 重新產生 app.env）"
+        mine = _url_host(cfg.get("PUBLIC_URL"))
+        if mine and code and mine != f"{code}.{dom}":
+            probs.append(f"PUBLIC_URL 的主機 {mine}，應為 {code}.{dom}")
+        portal = _url_host(cfg.get("DR_PORTAL_URL"))
+        if cfg.get("DR_PORTAL_URL") and portal != dom:
+            probs.append(f"DR_PORTAL_URL 的主機 {portal or '（無法解析）'}，應為 {dom}")
+    if probs:
+        _item(out, g, "網址與網域", "fail", f"與網域 {dom}{'（host.conf）' if hc else ''} 不一致：" + "；".join(probs)[:400], fix)
+    else:
+        _item(out, g, "網址與網域", "ok", f"網域 {dom}" + ("（與 host.conf 相同）" if hc else ""))
+
+
 def _cookie_proxy_items(out, g, cfg):
     if cfg.get("SESSION_COOKIE_SECURE"):
         _item(out, g, "Cookie", "ok", "只經 HTTPS 傳送")
@@ -508,6 +551,10 @@ def run_portal(system=False):
         _ldap_reach(out, g, lc["ldap_urls"])
     _cookie_proxy_items(out, g, cfg)
     try:
+        _domain_items(out, g, cfg)
+    except Exception as e:  # noqa: BLE001 - 登記資料讀取失敗另有項目
+        _item(out, g, "網址與網域", "warn", f"無法檢查：{str(e)[:160]}")
+    try:
         _db_items(out, "資料庫")
     except Exception as e:  # noqa: BLE001
         db.session.rollback()
@@ -570,6 +617,7 @@ def run(system=False):
     else:
         _item(out, g, "Cookie", "warn", "COOKIE_SECURE 未開啟（以 HTTP 部署時正常）",
               f"使用 HTTPS 時在 {naming.env_file()} 設定 COOKIE_SECURE=1")
+    _domain_items(out, g, cfg)
 
     if os.environ.get("BEHIND_PROXY") == "1":
         if (os.environ.get("DR_PROXY_TOKEN") or "").strip():
@@ -824,8 +872,10 @@ def _system_checks(out):
               f"{'自簽，' if cert['self_signed'] else ''}{cert['subject']}，剩 {days} 天到期（{cert['not_after']:%Y-%m-%d}）",
               "" if days > 30 else fix)
         if cert.get("covers") is False:
+            dom = naming.domain() or "<網域>"
             _item(out, g, "憑證名稱", "warn", f"憑證不包含 {cert['server_name']}（瀏覽器會顯示名稱不符）",
-                  "請主機管理員換成涵蓋 *.drs.rallytech.com.tw 的憑證：sudo rallydrs host-tls --cert <憑證檔> --key <私鑰檔>")
+                  f"請主機管理員換成涵蓋 {dom} 與 *.{dom} 的憑證：sudo rallydrs host-tls --cert <憑證檔> --key <私鑰檔>"
+                  "（自簽憑證：sudo rallydrs host-setup 會依網域重新產生）")
 
 
 def _ldap_reach(out, g, urls):

@@ -522,6 +522,9 @@ pytest -q
 安裝、新增專案、HTTPS 憑證、升級、救援指令與舊版（v4）主機轉換見 **[docs/deploy.md](docs/deploy.md)**。重點：
 
 - 網址：平台入口 `https://drs.rallytech.com.tw/`（登入與專案卡片，不含任何專案資料），各專案 `https://<專案>.drs.rallytech.com.tw/`。
+  `drs.rallytech.com.tw` 是預設網域：第一次設定主機時可用 `--domain` 指定其他網域（例如 AD 的 DNS 區域下的
+  `--domain drs.ad.example.internal` → 入口 `https://drs.ad.example.internal/`、專案 `https://cfxd.drs.ad.example.internal/`），
+  記在 `/etc/rallydrs/host.conf`，所有網址、nginx、自簽憑證都依它產生；已有專案或入口後不能變更。
   入口與專案必須在同一個上層網域（入口送到專案的登入需要同站的 cookie）。
   DNS 把 `drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向同一台主機（同一個 IP、只開 443 與 80），nginx 依網址名稱分流。
 - 憑證：一張涵蓋 `drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 的憑證（**必須涵蓋 `drs.rallytech.com.tw`**，入口在那裡）；對外開放請用公開 CA 簽發，只有 CA 簽發的憑證才送 HSTS。
@@ -533,8 +536,10 @@ pytest -q
   `sudo rallydrs --project <專案> install | upgrade | backup | restore | restart | status | template | flask | profile | pdf-verify | portal-enable | portal-disable | rescue-link`。
 - 升級前用 `sudo rallydrs --project <專案> pdf-verify` 以新舊兩版程式重新產生已結案日報的正式 PDF 並比對（只讀），「不同 0 份」再升級。
 - 網頁升級：「系統設定 → 版本紀錄」按「升級到最新版」，只升級這個專案（入口後台的「版本紀錄」只升級入口）。先升級入口，再升級專案。
-- 舊版主機（v4，`/opt/dailyreport`）不會自動轉換，需安排停機執行 `sudo rallydrs migrate-legacy --project cfxd`（約 30 分鐘，可 `rollback-legacy` 退回）；
-  新網址 `cfxd.drs.rallytech.com.tw` 要先設好 DNS，查不到時不會開始。
+- 舊版主機（v4，`/opt/dailyreport`）不會自動轉換，需安排停機執行 `sudo rallydrs migrate-legacy --project cfxd [--domain <網域>]`（約 30 分鐘，可 `rollback-legacy` 退回）；
+  新網址 `cfxd.<網域>` 要先設好 DNS，查不到時不會開始。使用預設以外的網域、或主機上的 `rallydrs` 是較早放上來的版本（不認得 `--domain`）時，
+  改用一行指令：`curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh | sudo bash -s -- migrate-legacy --project cfxd --domain drs.ad.example.internal`
+  （見 docs/deploy.md「舊版轉換」）。
 
 ### 硬體與系統需求（每台主機）
 

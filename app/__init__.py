@@ -170,6 +170,8 @@ def create_app(config=None):
         DR_PORTAL_REGISTRY_DIR=(os.environ.get("DR_PORTAL_REGISTRY_DIR") or "").strip(),
         # 入口：nginx 寫入的未知子網域紀錄（app/portal/unknown_hosts.py；空白 = /var/log/rallydrs/unknown-host.log）
         DR_UNKNOWN_HOST_LOG=(os.environ.get("DR_UNKNOWN_HOST_LOG") or "").strip(),
+        # 主機的 host.conf（網域；健康檢查比對 app.env 的網址用。空白 = /etc/rallydrs/host.conf）
+        DR_HOST_CONF=(os.environ.get("DR_HOST_CONF") or "").strip(),
         DR_PROJECT_NAME=os.environ.get("DR_PROJECT_NAME", ""),
         SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
         SQLALCHEMY_DATABASE_URI=url,
@@ -189,9 +191,9 @@ def create_app(config=None):
         CHECK_MD_DIR=os.environ.get("CHECK_MD_DIR", os.path.join(app.instance_path, "check_reports")),
         # 備份位置的預設值；實際位置在「系統設定 → 備份還原」設定
         BACKUP_DIR=os.environ.get("DR_BACKUP_DIR", ""),
-        PUBLIC_URL=os.environ.get("PUBLIC_URL", ""),  # 通知中的日報連結，例如 https://cfxd.drs.rallytech.com.tw
+        PUBLIC_URL=os.environ.get("PUBLIC_URL", ""),  # 通知中的日報連結：https://<專案>.<網域>（主機 host.conf 的 DOMAIN）
     )
-    # Cookie：每個專案在自己的子網域（<專案>.drs.rallytech.com.tw），cookie 名稱含專案代號、不設 Domain。
+    # Cookie：每個專案在自己的子網域（<專案>.<網域>），cookie 名稱含專案代號、不設 Domain。
     # 部署在 HTTPS（nginx）後方時只經 HTTPS 傳送，並用 __Host- 前綴：瀏覽器保證 Secure、Path=/、沒有 Domain，
     # 其他專案的子網域無法設定或覆寫這個 cookie
     secure = os.environ.get("COOKIE_SECURE") == "1"

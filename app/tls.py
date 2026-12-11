@@ -1,6 +1,6 @@
 """HTTPS 憑證（系統設定頁 → HTTPS 憑證，唯讀）。
 
-v5 起憑證是「主機層」設定：一台主機的所有專案共用同一張憑證（*.drs.rallytech.com.tw 與 drs.rallytech.com.tw），
+v5 起憑證是「主機層」設定：一台主機的所有專案共用同一張憑證（<網域> 與 *.<網域>，網域在主機的 host.conf），
 HSTS 也在主機層，只能由主機管理員以 root 執行 `rallydrs host-tls` 更換。專案的網頁服務不能、也不應該更換憑證
 （否則一個專案的系統管理員就能影響其他專案）。
 
@@ -45,7 +45,7 @@ def _describe(cert):
 
 
 def hostname():
-    """這個專案的網址主機名稱（PUBLIC_URL，例如 cfxd.drs.rallytech.com.tw）；平台入口沒有 PUBLIC_URL 時用入口網址；
+    """這個專案的網址主機名稱（PUBLIC_URL，例如 cfxd.<網域>）；平台入口沒有 PUBLIC_URL 時用入口網址；
     沒有設定時為空字串。"""
     url = current_app.config.get("PUBLIC_URL") or ""
     if not url and naming.is_portal():
@@ -100,7 +100,7 @@ def page_context():
     """設定頁用：憑證資訊、這個專案的主機名稱、主機上更換憑證的指令；平台入口另有上傳要求的狀態與需要涵蓋的名稱。"""
     host = hostname()
     ctx = {"cert": current_cert(server_name=host), "hostname": host, "project": naming.project(),
-           "host_cmds": HOST_TLS_CMDS}
+           "host_cmds": HOST_TLS_CMDS, "domain": naming.domain()}
     if naming.is_portal():
         ctx["upload"] = state()
         ctx["required"] = required_hosts()

@@ -16,7 +16,9 @@
 #     curl -fsSL .../bootstrap.sh | sudo bash -s -- portal upgrade | status | doctor | import --project <p> …
 #
 #   舊版主機（v4，/opt/dailyreport）：
-#     轉換到 v5：curl -fsSL .../bootstrap.sh | sudo bash -s -- migrate-legacy --project cfxd
+#     轉換到 v5：curl -fsSL .../bootstrap.sh | sudo bash -s -- migrate-legacy --project cfxd --domain <網域>
+#       （--domain 省略時用 drs.rallytech.com.tw。主機上已有較早放上來的 rallydrs 指令時也用這一行：
+#        舊的指令不認得 --domain，會在更新自己之前就停止）
 #     轉換前，舊的用法照常可用（v4.52.0）：不帶參數 = 重新安裝、doctor、status、backup；
 #     upgrade 不會跨到 v5（會退回 v4.52.0 並提示要先轉換）。
 #
@@ -40,17 +42,23 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
-# 第一個不是選項的參數就是指令（--project 可以放在前面或後面）
+# 第一個不是選項、也不是選項的值的參數就是指令（--project 等選項可以放在前面或後面，
+# 例如 migrate-legacy --project cfxd --domain <網域>，或 --domain <網域> migrate-legacy --project cfxd）
+# 需要一個值的選項：與 scripts/rallydrs.sh 的 VALUE_OPTS 相同
+VALUE_OPTS=" --domain --repo --branch --ntp --name --profile --profile-dir --port --workers --admin-user --ldap-url --ad-domain
+ --base-dn --required-group --template --platform-group --import-from --cert --key --days --user --minutes --base --candidate
+ --cand --since --limit "
+VALUE_OPTS="${VALUE_OPTS//$'\n'/ }"
 CMD="" PROJ="" prev=""
 for a in "$@"; do
   if [[ "$prev" == --project || "$prev" == -p ]]; then PROJ="$a"; prev=""; continue; fi
+  if [[ -n "$prev" ]]; then prev=""; continue; fi   # 選項的值（例如 --domain 後面的網域）
   case "$a" in
     --project|-p) prev="$a" ;;
     --project=*) PROJ="${a#*=}" ;;
-    -*) ;;
+    -*) [[ -z "$CMD" && "$VALUE_OPTS" == *" $a "* ]] && prev="$a" ;;
     *) [[ -n "$CMD" ]] || CMD="$a" ;;
   esac
-  [[ "$a" == --project || "$a" == -p ]] || prev=""
 done
 
 # 舊版主機（尚未轉換）：/opt/dailyreport 有 .env，而且最近一次轉換不是「完成」
@@ -63,7 +71,8 @@ legacy_active() {
 }
 migrate_hint() {
   echo "[提示] 這台是舊版主機（v4，$LEGACY）。v5.0.0 起要先轉換才能升級：" >&2
-  echo "       curl -fsSL $SELF_URL | sudo bash -s -- migrate-legacy --project cfxd" >&2
+  echo "       curl -fsSL $SELF_URL | sudo bash -s -- migrate-legacy --project cfxd [--domain <網域>]" >&2
+  echo "       （--domain：新網址 https://cfxd.<網域>/ 與平台入口 https://<網域>/ 的網域；沒有指定時用 drs.rallytech.com.tw）" >&2
 }
 
 if legacy_active && [[ -z "$PROJ" ]]; then
@@ -78,12 +87,15 @@ if legacy_active && [[ -z "$PROJ" ]]; then
 fi
 
 if [[ -z "$CMD" ]]; then
+  # 還沒有 host.conf（全新主機、v4 主機）時 sed 會失敗：不可讓 set -e / pipefail 在說明印出前就結束
+  DOM="$( { sed -n "s/^DOMAIN=['\"]\{0,1\}\([a-z0-9.-]*\).*/\1/p" "$ROOT/etc/rallydrs/host.conf" 2>/dev/null || true; } | tail -n1)"
   cat >&2 <<EOF
 [錯誤] 請指定專案與指令，例如：
   curl -fsSL $SELF_URL | sudo bash -s -- --project cfxd install
 安裝順序：host-setup → portal install → --project <專案> install（一行安裝會依序自動完成）。
 專案代號為 2～16 個小寫英數字、英文字母開頭（不可用 portal www admin api static host src）；
-網址為 https://<專案>.drs.rallytech.com.tw/，平台入口為 https://drs.rallytech.com.tw/
+網址為 https://<專案>.${DOM:-<網域>}/，平台入口為 https://${DOM:-<網域>}/$([[ -n "$DOM" ]] || echo "
+（網域在第一次安裝時以 --domain <網域> 指定，沒有指定時用 drs.rallytech.com.tw）")
 EOF
   exit 1
 fi

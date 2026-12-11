@@ -570,3 +570,401 @@ def test_logrotate_installed_and_checked():
     assert re.search(r"\blogrotate\b", pkgs)
     body = src.split("doctor_unknown_hosts() {", 1)[1].split("\n}\n", 1)[0]
     assert "command -v logrotate" in body and "沒有安裝 logrotate" in body
+
+
+# ---------------------------------------------------------------- 非預設網域（--domain）
+
+AD_DOM = "drs.ad.example.internal"
+
+
+def _set_host_domain(root, domain, tls="self-signed"):
+    (root / "etc" / "rallydrs" / "host.conf").write_text(f"DOMAIN={domain}\nTLS={tls}\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("given,want", [
+    ("drs.ad.example.internal", "drs.ad.example.internal"),
+    ("DRS.AD.Example.Internal.", "drs.ad.example.internal"),
+    ("a-1.b2.example", "a-1.b2.example"),
+])
+def test_valid_domain_normalizes(root, given, want):
+    assert run(root, f'valid_domain "{given}"; echo "[$REPLY]"').stdout.strip() == f"[{want}]"
+
+
+@pytest.mark.parametrize("bad", ["", "localhost", "-a.example", "a-.example", "a..example", ".example.com",
+                                 "a_b.example", "10.0.0.1", "a.b/c", "drs.ad.example.internal..", "x" * 64 + ".example",
+                                 ("a" * 60 + ".") * 4 + "example"])
+def test_valid_domain_rejects(root, bad):
+    p = run(root, f'valid_domain "{bad}"; echo REACHED', check=False)
+    assert p.returncode != 0 and "REACHED" not in p.stdout and "--domain" in p.stderr
+
+
+def test_host_setup_domain_change_blockers(root):
+    add_instance(root, "cfxd", 8102, MIGRATED_FROM="/opt/dailyreport")
+    assert run(root, "domain_blockers").stdout.split() == ["cfxd"]
+    # 轉換中：這次要轉換、之前退回舊版留下的專案不算；其他專案或入口照樣擋
+    env = "RALLYDRS_FROM_MIGRATE=1 MIGRATE_PROJECT=cfxd"
+    assert run(root, f"{env} domain_blockers").stdout.split() == []
+    assert run(root, "MIGRATE_PROJECT=cfxd domain_blockers").stdout.split() == ["cfxd"]
+    add_instance(root, "te", 8103)
+    add_portal(root)
+    assert run(root, f"{env} domain_blockers").stdout.split() == ["portal", "te"]
+    add_instance(root, "dm", 8104)   # 不是轉換來的專案：不排除
+    assert "dm" in run(root, "RALLYDRS_FROM_MIGRATE=1 MIGRATE_PROJECT=dm domain_blockers").stdout.split()
+
+
+def _sans(cert):
+    return subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def test_ensure_tls_regenerates_self_signed_for_new_domain(root):
+    run(root, "make_self_signed >/dev/null")   # 舊網域 drs.example.internal 的自簽憑證
+    cert = root / "etc" / "rallydrs" / "tls" / "cert.pem"
+    assert f"DNS:*.{AD_DOM}" not in _sans(cert)
+    p = run(root, f"DOMAIN={AD_DOM}; TLS=self-signed; ensure_tls")
+    assert "重新產生" in p.stdout
+    assert f"DNS:{AD_DOM}" in _sans(cert) and f"DNS:*.{AD_DOM}" in _sans(cert)
+    before = cert.read_bytes()
+    assert "沿用" in run(root, f"DOMAIN={AD_DOM}; TLS=self-signed; ensure_tls").stdout   # 已涵蓋：不再產生
+    assert cert.read_bytes() == before
+    # 公司 CA 憑證一律不動，只提醒
+    p = run(root, "DOMAIN=drs.other.example.internal; TLS=custom; ensure_tls")
+    assert cert.read_bytes() == before and "公司 CA 憑證不包含 drs.other.example.internal" in p.stderr
+
+
+def test_static_landing_page_uses_domain(root):
+    _set_host_domain(root, AD_DOM)
+    run(root, "write_portal")
+    html = (root / "var" / "www" / "rallydrs-portal" / "index.html").read_text(encoding="utf-8")
+    assert f"https://&lt;專案代號&gt;.{AD_DOM}/" in html and "rallytech" not in html
+
+
+def test_host_nginx_and_project_nginx_non_default_domain(root):
+    _set_host_domain(root, AD_DOM)
+    conf = _host_conf(root)
+    assert f"server_name *.{AD_DOM};" in conf and f"return 303 https://{AD_DOM}/login;" in conf
+    assert f"server_name {AD_DOM};" in conf and DOMAIN + ";" not in conf.replace(AD_DOM, "")
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS=f"report.{AD_DOM},old-host.example.internal")
+    pconf = _render(root, "cfxd")
+    assert f"server_name cfxd.{AD_DOM};" in pconf
+    assert f"server_name report.{AD_DOM} old-host.example.internal;" in pconf
+    assert f"return 301 https://cfxd.{AD_DOM}$request_uri;" in pconf
+
+
+def _env(root, code, **kv):
+    f = root / "etc" / "rallydrs" / code / "app.env"
+    f.write_text(f.read_text() + "".join(f"{k}={v}\n" for k, v in kv.items()), encoding="utf-8")
+
+
+def test_instance_domain_problems(root):
+    _set_host_domain(root, AD_DOM)
+    add_portal(root)
+    add_instance(root, "cfxd", 8102)
+    _env(root, "portal", DR_PORTAL_DOMAIN=AD_DOM)
+    _env(root, "cfxd", PUBLIC_URL=f"https://cfxd.{AD_DOM}", DR_PORTAL_URL=f"https://{AD_DOM.upper()}/")
+    assert run(root, "instance_domain_problems portal; instance_domain_problems cfxd").stdout == ""
+    reg = root / "etc" / "rallydrs" / "portal" / "projects.d"
+    reg.mkdir()
+    (reg / "cfxd.json").write_text(json.dumps({"code": "cfxd", "url": "https://cfxd.drs.rallytech.com.tw"}))
+    out = run(root, "instance_domain_problems cfxd").stdout
+    assert f"url=https://cfxd.drs.rallytech.com.tw，應為 https://cfxd.{AD_DOM}" in out
+    (reg / "cfxd.json").write_text(json.dumps({"code": "cfxd", "url": f"https://cfxd.{AD_DOM}"}))
+    # 轉換時沒有帶 --domain：app.env 是預設網域
+    add_instance(root, "te", 8103)
+    _env(root, "te", PUBLIC_URL="https://te.drs.rallytech.com.tw", DR_PORTAL_URL="https://drs.rallytech.com.tw")
+    out = run(root, "instance_domain_problems te").stdout.splitlines()
+    assert len(out) == 2 and f"應為 https://te.{AD_DOM}" in out[0] and f"應為 https://{AD_DOM}" in out[1]
+    _set_host_domain(root, "drs.other.example.internal")
+    assert "DR_PORTAL_DOMAIN" in run(root, "instance_domain_problems portal").stdout
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="portal-enable 需要 root")
+def test_portal_enable_refuses_domain_mismatch(root):
+    _set_host_domain(root, AD_DOM)
+    add_portal(root)
+    add_instance(root, "cfxd", 8102)
+    _env(root, "portal", DR_PORTAL_DOMAIN=AD_DOM)
+    _env(root, "cfxd", PUBLIC_URL="https://cfxd.drs.rallytech.com.tw", DR_PORTAL_URL="https://drs.rallytech.com.tw")
+    p = run(root, "healthz_get() { echo CALLED >&2; }; set_project cfxd; cmd_portal_enable", check=False)
+    assert p.returncode != 0 and "CALLED" not in p.stderr
+    assert f"網址與這台主機的網域 {AD_DOM}" in p.stderr and "沒有切換" in p.stderr
+    assert f"應為 https://cfxd.{AD_DOM}" in p.stderr and "sudo rallydrs --project cfxd install" in p.stderr
+    assert "AUTH_MODE=ldap" in (root / "etc" / "rallydrs" / "cfxd" / "app.env").read_text()
+
+
+def _snap(root, **state):
+    d = root / "var" / "lib" / "rallydrs" / "_legacy-20261201-000000"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state").write_text("PROJECT=cfxd\n" + "".join(f"{k}={v}\n" for k, v in state.items()))
+    return d
+
+
+def _pick(root, want="", snap=None):
+    return run(root, f'set_project cfxd; SNAP="{snap or ""}"; legacy_pick_domain "{want}"; '
+                     'echo "$DOMAIN|$DOMAIN_FROM"', check=False)
+
+
+def test_legacy_pick_domain(root):
+    # 全新轉換：--domain；沒有時沿用 host.conf；再沒有時預設網域
+    assert _pick(root, AD_DOM).stdout.strip() == f"{AD_DOM}|--domain"
+    assert _pick(root).stdout.strip().startswith(f"{DOMAIN}|沿用 ")
+    (root / "etc" / "rallydrs" / "host.conf").unlink()
+    assert _pick(root).stdout.strip().startswith("drs.rallytech.com.tw|預設網域")
+    # 快照記錄的網域（主機層設定還沒做）：沿用；不同的 --domain 停止
+    snap = _snap(root, snapshot=1, DOMAIN=AD_DOM, stopped=1)
+    assert _pick(root, "", snap).stdout.strip().startswith(f"{AD_DOM}|沿用 {snap}/state")
+    assert _pick(root, AD_DOM, snap).stdout.strip().startswith(f"{AD_DOM}|")
+    p = _pick(root, "drs.other.example.internal", snap)
+    assert p.returncode != 0 and f"上次未完成的轉換使用網域 {AD_DOM}" in p.stderr and "rollback-legacy" in p.stderr
+    # 主機層設定已完成：host.conf 為準
+    _set_host_domain(root, AD_DOM)
+    snap = _snap(root, snapshot=1, DOMAIN=AD_DOM, host_setup=1)
+    assert _pick(root, "", snap).stdout.strip().startswith(f"{AD_DOM}|沿用 ")
+    p = _pick(root, "drs.rallytech.com.tw", snap)
+    assert p.returncode != 0 and f"這次轉換已經以網域 {AD_DOM} 完成主機層設定" in p.stderr
+    # 已轉換完成：不同的 --domain 停止
+    snap = _snap(root, snapshot=1, DOMAIN=AD_DOM, host_setup=1, STATUS="done")
+    p = _pick(root, "drs.rallytech.com.tw", snap)
+    assert p.returncode != 0 and f"已經以網域 {AD_DOM} 轉換完成" in p.stderr
+
+
+def test_legacy_pick_domain_rerun_before_snapshot(root):
+    """第一次執行在建立快照前就停止（DNS 查不到）：重跑不加 --domain 時沿用當時的 --domain，不改用預設網域。"""
+    (root / "etc" / "rallydrs" / "host.conf").unlink()
+    pend = root / "var" / "lib" / "rallydrs" / ".migrate-legacy-cfxd.domain"
+    run(root, f"set_project cfxd; DOMAIN={AD_DOM}; legacy_pending_save")
+    assert pend.read_text() == f"DOMAIN={AD_DOM}\n"
+    out = _pick(root).stdout.strip()
+    assert out.startswith(f"{AD_DOM}|沿用上次執行的 --domain"), out
+    # 還沒有快照（舊版還沒停止）：新給的 --domain 為準
+    assert _pick(root, "drs.other.example.internal").stdout.strip() == "drs.other.example.internal|--domain"
+    # 快照已記錄網域時以快照為準
+    snap = _snap(root, snapshot=1, DOMAIN="drs.snap.example.internal")
+    assert _pick(root, "", snap).stdout.strip().startswith("drs.snap.example.internal|沿用 ")
+    # 記錄的內容不是有效的網域時不採用
+    pend.write_text("DOMAIN=Bad_Domain\n")
+    assert _pick(root).stdout.strip().startswith("drs.rallytech.com.tw|預設網域")
+    # 其他專案的記錄不影響
+    pend.unlink()
+    run(root, f"set_project te; DOMAIN={AD_DOM}; legacy_pending_save")
+    assert _pick(root).stdout.strip().startswith("drs.rallytech.com.tw|預設網域")
+
+
+def test_migrate_legacy_records_domain_before_dns_check(root):
+    """migrate-legacy 在 DNS 檢查（可能停止）之前記下網域；DNS 停止後重跑不加 --domain 仍用同一個網域。"""
+    _legacy(root)
+    (root / "etc" / "rallydrs" / "host.conf").unlink()
+    stub = ('legacy_self_update() { :; }; need_root() { :; }; lock_host() { :; }; lock_project() { :; }; '
+            'getent() { return 2; }; P=cfxd; ')
+    p = run(root, stub + f"cmd_migrate_legacy --domain {AD_DOM}", check=False)
+    assert p.returncode != 0 and f"查不到 cfxd.{AD_DOM} 的 DNS 紀錄" in p.stderr and "已記下" in p.stderr
+    p = run(root, stub + "cmd_migrate_legacy", check=False)
+    assert p.returncode != 0 and f"查不到 cfxd.{AD_DOM} 的 DNS 紀錄" in p.stderr, p.stderr
+    assert f"網域：{AD_DOM}（沿用上次執行的 --domain" in p.stdout + p.stderr
+    assert "drs.rallytech.com.tw" not in p.stdout
+
+
+def test_migrate_legacy_default_domain_must_point_here(root):
+    """沒有 --domain 的全新轉換（用預設網域）：預設網域的專案網址沒有指到這台主機時，在變更任何東西前停止。
+    主機上較早的 rallydrs 不認得 --domain，使用者省略 --domain 執行後會自動更新到這一版：不可不知不覺以預設網域轉換。"""
+    default = "drs.rallytech.com.tw"   # scripts/rallydrs.sh 的 DEFAULT_DOMAIN
+    _legacy(root)
+    (root / "etc" / "rallydrs" / "host.conf").unlink()
+    pend = root / "var" / "lib" / "rallydrs" / ".migrate-legacy-cfxd.domain"
+    base = ('legacy_self_update() { :; }; need_root() { :; }; lock_host() { :; }; lock_project() { :; }; '
+            'local_addrs() { echo 192.0.2.10; }; preflight() { echo REACHED_PREFLIGHT; exit 0; }; P=cfxd; ')
+    elsewhere = 'getent() { echo "203.0.113.7 STREAM x"; }; '
+    for dns, why in ((elsewhere, "指到 203.0.113.7，不是這台主機"), ("getent() { return 2; }; ", "查不到 DNS 紀錄")):
+        p = run(root, base + dns + "cmd_migrate_legacy", check=False)
+        assert p.returncode != 0 and "REACHED_PREFLIGHT" not in p.stdout, p.stdout + p.stderr
+        assert f"沒有指定 --domain，會使用預設網域 {default}" in p.stderr and why in p.stderr, p.stderr
+        assert "--domain <網域>" in p.stderr and "bootstrap.sh" in p.stderr and "舊版服務與資料都沒有變更" in p.stderr
+        assert not pend.exists() and (root / "opt" / "dailyreport" / ".env").exists()
+    # 預設網域的專案網址指到這台主機：照常繼續（不記下網域）
+    p = run(root, base + 'getent() { echo "192.0.2.10 STREAM x"; }; cmd_migrate_legacy', check=False)
+    assert "REACHED_PREFLIGHT" in p.stdout and not pend.exists(), p.stdout + p.stderr
+    # 明確指定預設網域（DNS 經過 NAT 指到別的位址）：照常繼續，DNS 只提醒
+    p = run(root, base + elsewhere + f"cmd_migrate_legacy --domain {default}", check=False)
+    assert "REACHED_PREFLIGHT" in p.stdout and "不是這台主機的位址" in p.stderr, p.stdout + p.stderr
+    # --skip-dns-check：不檢查
+    pend.unlink()
+    p = run(root, base + elsewhere + "cmd_migrate_legacy --skip-dns-check", check=False)
+    assert "REACHED_PREFLIGHT" in p.stdout, p.stdout + p.stderr
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="host-tls 需要 root")
+@pytest.mark.parametrize("names,reused,missing", [
+    (["*.drs.ad.example.internal"], True, ["drs.ad.example.internal（平台入口）"]),              # 萬用憑證沒有入口本身
+    (["cfxd.drs.ad.example.internal"], True, ["drs.ad.example.internal（平台入口）", "*.drs.ad.example.internal"]),
+    (["drs.ad.example.internal", "*.drs.ad.example.internal"], True, []),
+    (["old-host.example.internal"], False, []),                                                  # 不包含新的專案網址
+])
+def test_legacy_cert_reuses_cert_covering_project(root, tmp_path, names, reused, missing):
+    """轉換：舊版的公司 CA 憑證涵蓋新的專案網址就沿用（少了入口或 *.<網域> 時提醒），不降成自簽。"""
+    _set_host_domain(root, AD_DOM)
+    d = root / "srv" / "tls"
+    d.mkdir(parents=True)
+    cert, key = _ca_cert(d, names)
+    le = root / "etc" / "dailyreport"
+    le.mkdir(parents=True)
+    (le / "install.conf").write_text(f"TLS=custom\nCERT=/srv/tls/{cert.name}\nKEY=/srv/tls/{key.name}\n")
+    p = run(root, "set_project cfxd; legacy_cert; load_host_conf; echo \"TLS=$TLS\"")
+    out = p.stdout + p.stderr
+    tls = root / "etc" / "rallydrs" / "tls" / "cert.pem"
+    if reused:
+        assert "TLS=custom" in p.stdout and tls.read_bytes() == cert.read_bytes(), out
+        assert "舊版的公司 CA 憑證涵蓋 cfxd.drs.ad.example.internal，沿用" in out
+        for m in missing:
+            assert m in out, out
+        assert ("沿用的憑證不包含" in out) == bool(missing)
+    else:
+        assert "TLS=self-signed" in p.stdout and not tls.exists(), out
+        assert "改用自簽憑證" in out
+
+
+def test_legacy_host_ok(root):
+    _set_host_domain(root, AD_DOM)
+    add_instance(root, "te", 8103)
+    body = 'set_project cfxd; for h in "$@"; do legacy_host_ok "$h" && echo "keep $h" || echo "drop $h"; done'
+    out = run(root, f"set -- report.{AD_DOM} old-host.example.internal cfxd.{AD_DOM} {AD_DOM} te.{AD_DOM} "
+                    f"10.1.2.3 'bad host'; {body}").stdout.splitlines()
+    assert out == [f"keep report.{AD_DOM}", "keep old-host.example.internal", f"drop cfxd.{AD_DOM}",
+                   f"drop {AD_DOM}", f"drop te.{AD_DOM}", "drop 10.1.2.3", "drop bad host"]
+
+
+def test_legacy_pick_hosts_refilters_after_rollback(root):
+    """退回舊版後以另一個網域重新轉換：install.conf 留下的舊網址要以新網域重新檢查（不可等於入口或專案網址）。"""
+    _set_host_domain(root, AD_DOM)
+    add_instance(root, "te", 8103)
+    body = ('set_project cfxd; LEGACY_HOSTS="$1"; legacy_pick_hosts "$2"; echo "R=$LEGACY_HOSTS"')
+    cases = [
+        # 第一次（預設網域）留下的舊網址正好是新的入口網域 → 拿掉；舊版 HOST 也是同一個名稱 → 不加回
+        ((AD_DOM, AD_DOM), ""),
+        # 第一次留下的是新的專案網址 → 拿掉；舊版 HOST 也一樣 → 空白
+        ((f"cfxd.{AD_DOM}", f"CFXD.{AD_DOM}."), ""),
+        # 其他專案的網址拿掉，其他名稱保留（大小寫、結尾的點、重複都整理）
+        ((f"te.{AD_DOM},Old-Host.example.internal.,old-host.example.internal", "x.example.internal"),
+         "old-host.example.internal"),
+        # 沒有舊網址：用舊版的 HOST
+        (("", "Old-Host.example.internal"), "old-host.example.internal"),
+        (("", "10.1.2.3"), ""),
+    ]
+    for (lh, host), want in cases:
+        p = run(root, f"set -- '{lh}' '{host}'; {body}")
+        assert p.stdout.strip().splitlines()[-1] == f"R={want}", (lh, host, p.stdout, p.stderr)
+    p = run(root, f"set -- '{AD_DOM}' ''; {body}")
+    assert f"舊網址 {AD_DOM} 是網域 {AD_DOM} 的入口或專案網址" in p.stderr
+    # nginx：專案網址不會同時出現在 301 轉址的站台
+    tok = "b" * 32
+    for lh, has301 in ((f"cfxd.{AD_DOM}", False), ("old-host.example.internal", True)):
+        out = run(root, f"set_project cfxd; load_project_conf; PORT=8102; PROXY_TOKEN={tok}; LEGACY_HOSTS='{lh}'; "
+                        f"legacy_pick_hosts ''; render_project_nginx").stdout
+        assert ("server_name old-host.example.internal;" in out) == has301, out
+        assert ("return 301 https://cfxd." in out) == has301, out
+        assert len(re.findall(rf"server_name[^;]*\bcfxd\.{re.escape(AD_DOM)}\b", out)) >= 1
+
+
+def _legacy(root, ad_domain="", suffix=""):
+    import sqlite3
+
+    leg = root / "opt" / "dailyreport"
+    (leg / "instance").mkdir(parents=True)
+    (leg / ".env").write_text(f"SECRET_KEY=x\nAD_DOMAIN={ad_domain}\n" if ad_domain else "SECRET_KEY=x\n")
+    con = sqlite3.connect(leg / "instance" / "dailyreport.db")
+    con.execute("CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT)")
+    if suffix:
+        con.execute("INSERT INTO app_setting VALUES ('login_suffix', ?)", (json.dumps(suffix),))
+    con.commit()
+    con.close()
+    return leg
+
+
+def test_legacy_check_domain_refuses_ad_domain(root):
+    _legacy(root, ad_domain="AD.Example.Internal", suffix="@corp.example.internal")
+    assert run(root, "legacy_ad_names").stdout.split() == ["ad.example.internal", "corp.example.internal"]
+    for dom in ("ad.example.internal", "corp.example.internal"):
+        p = run(root, f"set_project cfxd; DOMAIN={dom}; legacy_check_domain", check=False)
+        assert p.returncode != 0 and "AD 網域" in p.stderr and f"--domain drs.{dom}" in p.stderr
+    run(root, f"set_project cfxd; DOMAIN={AD_DOM}; legacy_check_domain")
+
+
+def test_legacy_check_domain_refuses_change_with_instances(root):
+    _legacy(root)
+    add_instance(root, "cfxd", 8102, MIGRATED_FROM="/opt/dailyreport")   # 之前轉換後退回舊版留下的
+    run(root, f"set_project cfxd; DOMAIN={AD_DOM}; legacy_check_domain")
+    add_instance(root, "te", 8103)
+    p = run(root, f"set_project cfxd; DOMAIN={AD_DOM}; legacy_check_domain", check=False)
+    assert p.returncode != 0 and f"這台主機的網域是 {DOMAIN}" in p.stderr and "te" in p.stderr
+
+
+def test_migrate_legacy_self_update_before_strict_options(root):
+    """主機上較早的 rallydrs 不認得新選項：先只取 --repo / --branch 更新自己（交給最新版），再檢查其他選項。"""
+    _legacy(root)
+    stub = 'legacy_self_update() { echo "SELF-UPDATE $*"; exit 0; }; need_root() { :; }; P=cfxd; '
+    out = run(root, stub + "cmd_migrate_legacy --bogus x --repo R --branch B --domain D").stdout
+    assert out.strip() == "SELF-UPDATE R B --bogus x --repo R --branch B --domain D"
+    stub = 'legacy_self_update() { :; }; need_root() { :; }; lock_host() { echo LOCKED; }; P=cfxd; '
+    p = run(root, stub + "cmd_migrate_legacy --bogus", check=False)
+    assert p.returncode != 0 and "不認得的選項 --bogus（--domain、--repo、--branch、--skip-dns-check）" in p.stderr
+    p = run(root, stub + "cmd_migrate_legacy --domain Bad_Domain.example", check=False)
+    assert p.returncode != 0 and "格式不正確" in p.stderr and "LOCKED" not in p.stdout
+    p = run(root, stub + "cmd_migrate_legacy --domain", check=False)
+    assert p.returncode != 0 and "--domain 需要網域" in p.stderr
+
+
+def test_main_accepts_options_before_command(root):
+    stub = ('cmd_migrate_legacy() { echo "MIGRATE P=$P ARGS=$*"; }; '
+            'cmd_portal_install() { echo "PORTAL ARGS=$*"; }; need_root() { :; }; ')
+    out = run(root, stub + f"main --domain {AD_DOM} migrate-legacy --project cfxd --skip-dns-check").stdout
+    assert out.strip() == f"MIGRATE P=cfxd ARGS=--domain {AD_DOM} --skip-dns-check"
+    out = run(root, stub + f"main migrate-legacy --project cfxd --domain {AD_DOM}").stdout
+    assert out.strip() == f"MIGRATE P=cfxd ARGS=--domain {AD_DOM}"
+    out = run(root, stub + f"main --domain {AD_DOM} portal install --no-prompt").stdout
+    assert out.strip() == f"PORTAL ARGS=--domain {AD_DOM} --no-prompt"
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="bootstrap 需要 root")
+def test_bootstrap_skips_option_values_when_detecting_command(root, tmp_path):
+    boot = REPO / "scripts" / "bootstrap.sh"
+    env = {"PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8", "RALLYDRS_ROOT": str(root), "HOME": str(tmp_path)}
+    # 只有選項（--domain 的值不是指令）：說明後停止，不下載任何東西
+    _set_host_domain(root, AD_DOM)
+    p = subprocess.run(["bash", str(boot), "--domain", AD_DOM], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert p.returncode == 1 and "請指定專案與指令" in p.stderr
+    assert f"https://<專案>.{AD_DOM}/" in p.stderr and "rallytech" not in p.stderr
+    # 舊版主機：選項的值不會被當成指令（--name x status 仍交給舊版的 dailyreport.sh status）
+    leg = root / "opt" / "dailyreport"
+    (leg / "scripts").mkdir(parents=True)
+    (leg / ".env").write_text("SECRET_KEY=x\n")
+    (leg / "scripts" / "dailyreport.sh").write_text('echo "LEGACY $*"\n')
+    for args in (["--name", "x", "status"], ["--domain", AD_DOM, "status"]):
+        p = subprocess.run(["bash", str(boot), *args], capture_output=True, text=True, env=env,
+                           stdin=subprocess.DEVNULL)
+        assert p.returncode == 0 and p.stdout.strip() == "LEGACY " + " ".join(args), (args, p.stdout, p.stderr)
+    assert f"migrate-legacy --project cfxd [--domain <網域>]" in p.stderr
+
+
+def test_bootstrap_help_without_host_conf(tmp_path):
+    """全新主機或 v4 主機（沒有 host.conf）忘了指令時：印出說明並以 1 結束，不可被 set -e / pipefail 提前中斷。"""
+    boot = REPO / "scripts" / "bootstrap.sh"
+    env = {"PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8", "RALLYDRS_ROOT": str(tmp_path), "HOME": str(tmp_path)}
+    for args in (["--project", "cfxd"], ["--project", "cfxd", "--domain", "drs.ad.example.internal"]):
+        p = subprocess.run(["bash", str(boot), *args], capture_output=True, text=True, env=env,
+                           stdin=subprocess.DEVNULL)
+        assert p.returncode == 1, (args, p.stderr)
+        assert "請指定專案與指令" in p.stderr and "https://<專案>.<網域>/" in p.stderr
+        assert "沒有指定時用 drs.rallytech.com.tw" in p.stderr
+
+
+def test_v4_migration_guidance_mentions_domain():
+    """v4 主機看到的轉換說明（相容腳本的升級結果與提示、host-setup 的拒絕訊息）都要帶 --domain：
+    照著做的非預設網域主機才不會以預設網域轉換。"""
+    lines = [(f, ln) for f in ("dailyreport.sh", "rallydrs.sh", "bootstrap.sh")
+             for ln in (REPO / "scripts" / f).read_text(encoding="utf-8").splitlines()
+             if "migrate-legacy --project cfxd" in ln]
+    assert len(lines) >= 8
+    bad = [(f, ln.strip()) for f, ln in lines if "--domain" not in ln]
+    assert not bad, bad
+    text = (REPO / "scripts" / "dailyreport.sh").read_text(encoding="utf-8")
+    assert "沒有指定時用 drs.rallytech.com.tw" in text and "不認得 --domain" in text

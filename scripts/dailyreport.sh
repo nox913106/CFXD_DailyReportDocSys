@@ -11,7 +11,7 @@
 #     v5 不能直接升級（資料庫改為 PostgreSQL、目錄與服務都改了），這個腳本「不會」自動轉換。
 #     舊版的升級（網頁「升級」按鈕或 dailyreport.sh upgrade）抓到 v5 時，會跑到這裡的 _post_upgrade：
 #       1. 程式退回最後一版 v4（v4.52.0），重新安裝並重啟舊版服務（與 v4 的升級後步驟完全相同）；
-#       2. 在升級記錄與結果中寫明：要在主機執行 sudo rallydrs migrate-legacy --project cfxd。
+#       2. 在升級記錄與結果中寫明：要在主機執行 sudo rallydrs migrate-legacy --project cfxd --domain <網域>。
 #     其他指令也一樣先退回 v4，再交給 v4 的 dailyreport.sh 執行。
 #
 #   已轉換的舊版主機（migrate-legacy 完成後）：/opt/dailyreport 只保留給 rollback-legacy 用，指令轉給 rallydrs。
@@ -69,9 +69,10 @@ main() {
       "v5.0.0 起改為多專案架構（PostgreSQL、每個專案獨立的帳號／資料庫／服務／網址），舊版主機不能直接升級，也不會自動轉換。" \
       "這次升級已退回 v4.52.0 並重新啟動舊版服務，資料沒有變更，系統照常可以使用。" \
       "要升級到 v5，請系統管理員在主機執行（會先備份；中途失敗修正後可重跑；可用 rollback-legacy 退回）：" \
-      "  sudo rallydrs migrate-legacy --project cfxd" \
-      "主機上還沒有 rallydrs 指令時：" \
-      "  curl -fsSL $BOOTSTRAP_URL | sudo bash -s -- migrate-legacy --project cfxd"
+      "  sudo rallydrs migrate-legacy --project cfxd --domain <網域>" \
+      "（--domain：新網址 https://cfxd.<網域>/ 與平台入口 https://<網域>/ 的網域，DNS 要有 <網域> 與 *.<網域>；沒有指定時用 drs.rallytech.com.tw）" \
+      "主機上還沒有 rallydrs 指令，或主機上的 rallydrs 不認得 --domain 時：" \
+      "  curl -fsSL $BOOTSTRAP_URL | sudo bash -s -- migrate-legacy --project cfxd --domain <網域>"
   }
   install_rallydrs_cmd() {  # 把 v5 的 rallydrs 指令先放到主機上（只放指令，不轉換、不動服務）
     local src="$DIR/scripts/rallydrs.sh" dst="$ROOT/usr/local/sbin/rallydrs"
@@ -114,7 +115,7 @@ f = sys.argv[1]
 with open(f, encoding="utf-8") as fh:
     st = json.load(fh)
 st["msg"] = os.environ["DR_NOTICE"]
-st["action"] = "sudo rallydrs migrate-legacy --project cfxd"
+st["action"] = "sudo rallydrs migrate-legacy --project cfxd --domain <網域>（沒有指定時用 drs.rallytech.com.tw）"
 tmp = f + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:
     json.dump(st, fh, ensure_ascii=False)
@@ -175,7 +176,7 @@ PY'
       *)
         install_rallydrs_cmd
         pin_legacy
-        echo "${Y}舊版主機：v5 需要先轉換（sudo rallydrs migrate-legacy --project cfxd），以下用 v4.52.0 執行 ${cmd:-install}${N}" >&2
+        echo "${Y}舊版主機：v5 需要先轉換（sudo rallydrs migrate-legacy --project cfxd --domain <網域>；沒有指定網域時用 drs.rallytech.com.tw），以下用 v4.52.0 執行 ${cmd:-install}${N}" >&2
         exec bash "$DIR/scripts/dailyreport.sh" "$cmd" "$@"
         ;;
     esac

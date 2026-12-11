@@ -73,7 +73,7 @@
   {% if PORTAL_AUTH %}<p>由平台管理員在入口後台或主機指令更換。</p>{% endif %}
   {% if IS_PORTAL %}<p>主機管理員也可以 root 在主機上執行：</p>{% else %}
   <p>HTTPS 憑證與 HSTS 是<strong>主機層</strong>的設定：同一台主機上的所有專案共用一張憑證
-    （涵蓋 <code>*.drs.rallytech.com.tw</code> 與 <code>drs.rallytech.com.tw</code>），所以無法在這個專案的網頁上更換，
+    （涵蓋 {% if domain %}<code>{{ domain }}</code> 與 <code>*.{{ domain }}</code>{% else %}平台入口的網域與 <code>*.&lt;網域&gt;</code>{% endif %}），所以無法在這個專案的網頁上更換，
     請主機管理員以 root 在主機上執行：</p>{% endif %}
   <ul>
     <li>套用公司 CA 簽發的憑證（PEM，可含中繼憑證，伺服器憑證放第一個；私鑰不可加密）：<br><code class="wrap">{{ host_cmds[0] }}</code></li>

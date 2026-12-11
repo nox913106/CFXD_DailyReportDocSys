@@ -41,9 +41,15 @@ _CLEAR_ENV = (
     "BEHIND_PROXY", "MAX_UPLOAD_MB", "SECRET_KEY", "FLASK_DEBUG", "DR_PROJECT", "DR_PROJECT_NAME", "DR_INSTANCE_DIR",
     "DR_ROLE", "DR_PROXY_TOKEN", "DR_PROFILE", "DR_PROFILE_DIR", "DR_PROFILE_EXPECT_SHA",
     "DR_KIND", "DR_PORTAL_URL", "DR_PORTAL_PUBKEY_FILE", "DR_PORTAL_SOCKET", "DR_PORTAL_DOMAIN", "DR_PORTAL_KEYS_DIR",
-    "DR_PORTAL_REGISTRY_DIR", "DR_PORTAL_API", "DR_PORTAL_PEER_MAP", "DR_UNKNOWN_HOST_LOG",
+    "DR_PORTAL_REGISTRY_DIR", "DR_PORTAL_API", "DR_PORTAL_PEER_MAP", "DR_UNKNOWN_HOST_LOG", "DR_HOST_CONF",
 )
 DEMO_PROFILE_DIR = os.path.join(ROOT, "tests", "profiles", "demo")
+
+
+@pytest.fixture(autouse=True)
+def _no_host_conf(monkeypatch, tmp_path_factory):
+    """這台機器的 /etc/rallydrs/host.conf（網域）不影響測試：健康檢查比對網域時讀 DR_HOST_CONF（預設不存在的檔案）。"""
+    monkeypatch.setenv("DR_HOST_CONF", str(tmp_path_factory.getbasetemp() / "no-host.conf"))
 
 
 def pytest_configure(config):
@@ -94,6 +100,8 @@ def isolate_env(mp, base, profile="cfxd"):
     for k in _CLEAR_ENV:
         mp.delenv(k, raising=False)
     mp.setenv("DR_NO_DOTENV", "1")
+    # 主機的 /etc/rallydrs/host.conf（網域）不影響測試：需要時各測試自己指定
+    mp.setenv("DR_HOST_CONF", str(base / "no-host.conf"))
     mp.setenv("DR_PROJECT", "test")
     profile_env(mp, profile)
     mp.setenv("DR_INSTANCE_DIR", str(base / "instance"))

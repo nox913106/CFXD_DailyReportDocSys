@@ -2,13 +2,14 @@
 #
 # Rally_DailyReportSys 主機管理指令（安裝在 /usr/local/sbin/rallydrs）。
 # 一台主機可以放多個專案，每個專案是完全獨立的系統（自己的帳號、資料庫、資料夾、服務、網址）：
-#   https://drs.rallytech.com.tw            平台入口：一次登入、一份帳號清單、各專案的權限與卡片（不含專案資料）
-#   https://<專案>.drs.rallytech.com.tw      專案（例如 cfxd、te）
+#   https://<網域>            平台入口：一次登入、一份帳號清單、各專案的權限與卡片（不含專案資料）
+#   https://<專案>.<網域>      專案（例如 cfxd、te）
+# 網域在 host-setup --domain 設定（記在 /etc/rallydrs/host.conf，預設 drs.rallytech.com.tw）；DNS 要有 <網域> 與 *.<網域>。
 # 安裝順序：host-setup → portal install → 專案 install（一行安裝會依序自動完成）。
 #
 # 主機層（影響所有專案，只能由主機管理員以 root 執行）：
 #   rallydrs host-setup [--ntp <伺服器,…>|none] [--domain <網域>]   系統套件、PostgreSQL、nginx 入口頁、時間同步
-#   rallydrs host-tls --cert <檔案> --key <檔案>                    套用公司 CA 簽發的憑證（*.drs.rallytech.com.tw）
+#   rallydrs host-tls --cert <檔案> --key <檔案>                    套用公司 CA 簽發的憑證（<網域> 與 *.<網域>）
 #   rallydrs host-tls --self-signed                                 改回自簽憑證
 #   rallydrs list                                                   列出這台主機上的平台入口與專案
 #   rallydrs doctor                                                 檢查主機、平台入口與所有專案
@@ -23,7 +24,7 @@
 #   rallydrs portal enroll --project <p> | --all       專案的進入票金鑰與登記資料（install 會自動做）
 #   rallydrs portal rotate-key --project <p> | --all   更換進入票金鑰（不必重新啟動，約 2 分鐘）
 #   rallydrs portal upgrade | backup | restore <資料夾> | restart | status | doctor
-#   rallydrs portal stop | start                       暫停入口（drs.rallytech.com.tw 改顯示替代頁）/ 恢復
+#   rallydrs portal stop | start                       暫停入口（https://<網域>/ 改顯示替代頁）/ 恢復
 #   rallydrs portal remove [--purge] [--yes]           移除入口（所有專案都是本機登入時）
 #   rallydrs portal rescue-link [--user U] [--admin]   入口的一次性救援登入連結
 #   rallydrs portal flask <指令…>                       例如 flask create-admin --username <帳號>（平台緊急帳號）
@@ -53,9 +54,12 @@
 #                                             升級前：用新舊兩版程式重新產生已結案日報的正式 PDF 並比對（只讀）
 #
 # 舊版（v4，/opt/dailyreport 單一系統、SQLite）轉換：
-#   rallydrs migrate-legacy --project cfxd    最後一次備份 → 停舊服務 → 建立專案 → 搬移資料 → SQLite 轉 PostgreSQL
-#                                             → 新服務與 nginx → 健檢；中途失敗修正後可直接重跑
+#   rallydrs migrate-legacy --project cfxd [--domain <網域>]
+#                                             最後一次備份 → 停舊服務 → 建立專案 → 搬移資料 → SQLite 轉 PostgreSQL
+#                                             → 新服務與 nginx → 健檢；中途失敗修正後可直接重跑（網域沿用第一次的）
+#                                             --domain 沒有指定時沿用 host.conf，再沒有時用 drs.rallytech.com.tw
 #                                             新網址 <專案>.<網域> 查不到 DNS 時不會開始（--skip-dns-check 可略過）
+#                                             主機上較早放上來的 rallydrs 不認得 --domain 時，改用 bootstrap.sh 那一行執行
 #   rallydrs rollback-legacy [--yes]          退回轉換前的舊版（轉換後在新系統的變更不會帶回）
 #
 # install 選項（都可省略）：
@@ -107,6 +111,7 @@ LEGACY_PORT=8000
 
 DEFAULT_DOMAIN="drs.rallytech.com.tw"
 DEFAULT_REPO="https://github.com/nox913106/CFXD_DailyReportDocSys.git"
+BOOTSTRAP_URL="https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh"
 DEFAULT_NTP="time.google.com,time1.google.com,time2.google.com,time3.google.com,time4.google.com"
 PROJECT_RE='^[a-z][a-z0-9]{1,15}$'
 PORT_FIRST=8101
@@ -172,6 +177,26 @@ save_host_conf() {
   } > "$HOST_CONF.tmp"
   chmod 644 "$HOST_CONF.tmp"
   mv -f "$HOST_CONF.tmp" "$HOST_CONF"
+}
+
+# 網域（host-setup / install / portal install / migrate-legacy 的 --domain）：轉成小寫、去掉結尾的點，逐段檢查
+# （每段 1～63 個英數字或連字號、不以連字號開頭或結尾；至少兩段；最後一段不是純數字，不能是 IP）。
+# 專案網址是 <專案>.<網域>（專案代號最多 16 字元），所以網域最多 236 字元。結果放在 REPLY（不開子程序，die 才會停止）
+valid_domain() {  # valid_domain <網域> → REPLY
+  local d="${1,,}" label labels
+  d="${d%.}"
+  REPLY=""
+  [[ -n "$d" ]] || die "--domain 不可空白"
+  (( ${#d} <= 236 )) || die "--domain '$1' 太長（最多 236 個字元：專案網址 <專案>.<網域> 不可超過 253 個字元）"
+  [[ "$d" == *.* ]] || die "--domain '$1' 格式不正確：至少要兩段，例如 drs.example.com.tw"
+  IFS=. read -r -a labels <<<"$d"
+  [[ "$d" != *..* && "$d" != .* && "$d" != *. ]] || die "--domain '$1' 格式不正確：有空白的段落"
+  for label in "${labels[@]}"; do
+    [[ "$label" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
+      || die "--domain '$1' 格式不正確：「$label」每一段只能用英數字與連字號（1～63 個字元，不可以連字號開頭或結尾）"
+  done
+  [[ ! "${labels[-1]}" =~ ^[0-9]+$ ]] || die "--domain '$1' 不是網域名稱（不可用 IP 位址）"
+  REPLY="$d"
 }
 
 is_reserved() { [[ " $RESERVED_CODES " == *" $1 "* ]]; }
@@ -577,7 +602,7 @@ setup_postgresql() {
   info "PostgreSQL $(psql_q "SHOW server_version" | awk '{print $1}')，備份工具 pg_dump $(pg_dump --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1)"
 }
 
-# ---------------------------------------------------------------- 主機層：HTTPS 憑證（一張憑證涵蓋 drs.rallytech.com.tw 與 *.drs.rallytech.com.tw）
+# ---------------------------------------------------------------- 主機層：HTTPS 憑證（一張憑證涵蓋 $DOMAIN 與 *.$DOMAIN）
 
 legacy_names() {  # 所有專案 install.conf 的 LEGACY_HOSTS（舊網址），一行一個
   local p
@@ -625,8 +650,16 @@ write_tls_snippet() {
 
 ensure_tls() {
   step "HTTPS 憑證（主機層）"
-  if [[ -f "$TLS_CERT" && -f "$TLS_KEY" ]]; then
+  if [[ -f "$TLS_CERT" && -f "$TLS_KEY" && "$TLS" != custom ]] && ! cert_covers_domain "$TLS_CERT"; then
+    # 自簽憑證是這個指令產生的：網域變更（或第一次以 --domain 設定）後不包含新網域時重新產生；公司 CA 憑證一律不動
+    info "自簽憑證不包含 $DOMAIN 與 *.$DOMAIN，重新產生"
+    TLS=self-signed
+    make_self_signed
+  elif [[ -f "$TLS_CERT" && -f "$TLS_KEY" ]]; then
     info "沿用 $TLS_CERT（$( [[ "$TLS" == custom ]] && echo 公司 CA || echo 自簽)）"
+    if [[ "$TLS" == custom ]] && ! cert_covers_domain "$TLS_CERT"; then
+      warn "公司 CA 憑證不包含 $DOMAIN 與 *.$DOMAIN（入口、專案與未知子網域都會出現憑證錯誤）：請取得涵蓋這兩個名稱的憑證後執行 sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+    fi
   else
     TLS=self-signed
     make_self_signed
@@ -637,6 +670,7 @@ ensure_tls() {
 }
 
 cert_covers() { openssl x509 -in "$1" -noout -checkhost "$2" 2>/dev/null | grep -q "does match"; }
+cert_covers_domain() { cert_covers "$1" "$DOMAIN" && cert_covers "$1" "$WILDCARD_PROBE.$DOMAIN"; }  # $DOMAIN 與 *.$DOMAIN
 
 # 專案的舊網址（LEGACY_HOSTS）加入或變更後（install / migrate-legacy，在主機鎖內）：自簽憑證不包含時重新產生；
 # 公司 CA 憑證不會變更，只提醒舊網址會先出現憑證警告
@@ -881,9 +915,10 @@ EOF
   if portal_installed; then
     echo '<p>入口暫時無法使用，請稍後再試；緊急時請洽主機管理員。</p>' >> "$PORTAL_DIR/index.html.tmp"
   else
-    cat >> "$PORTAL_DIR/index.html.tmp" <<'EOF'
+    # $DOMAIN 已經過 valid_domain（只有小寫英數字、點與連字號），可以直接放進 HTML
+    cat >> "$PORTAL_DIR/index.html.tmp" <<EOF
 <p>日報系統。每個專案有自己的網址，請使用專案提供的網址登入：</p>
-<p><code>https://&lt;專案代號&gt;.drs.rallytech.com.tw/</code></p>
+<p><code>https://&lt;專案代號&gt;.$DOMAIN/</code></p>
 <p>不知道網址請洽專案的系統管理員。</p>
 EOF
   fi
@@ -1194,6 +1229,20 @@ write_project_nginx() {
 
 # ---------------------------------------------------------------- host-setup
 
+domain_blockers() {  # 不能變更網域的原因：已安裝的平台入口與專案，一行一個
+  local i
+  for i in $(instances); do
+    # 舊版轉換中（migrate-legacy，主機層設定還沒做）：這次要轉換的專案已有的設定是之前轉換後又退回舊版留下的，
+    # 不算已有的專案（轉換會重新產生它的 app.env、nginx 設定與登記資料）
+    if [[ "${RALLYDRS_FROM_MIGRATE:-}" == 1 && -n "${MIGRATE_PROJECT:-}" && "$i" == "$MIGRATE_PROJECT" ]] \
+       && [[ -n "$(conf_value "$ETC_BASE/$i/install.conf" MIGRATED_FROM)" ]]; then
+      continue
+    fi
+    echo "$i"
+  done
+  return 0
+}
+
 cmd_host_setup() {
   need_root
   local o_ntp="" o_domain="" o_repo="" o_branch=""
@@ -1213,13 +1262,17 @@ cmd_host_setup() {
   [[ -n "$o_repo" ]] && HOST_REPO="$o_repo"
   [[ -n "$o_branch" ]] && HOST_BRANCH="$o_branch"
   if [[ -n "$o_domain" ]]; then
-    [[ "$o_domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "--domain 格式不正確"
-    [[ -z "$(instances)" || "$o_domain" == "$DOMAIN" ]] || die "已有專案或平台入口時不能變更網域（每個專案的網址、Cookie、進入票與憑證都依網域設定）。"
+    valid_domain "$o_domain"; o_domain="$REPLY"
+    if [[ "$o_domain" != "$DOMAIN" ]]; then
+      local blocking
+      blocking="$(domain_blockers | tr '\n' ' ' | sed 's/ *$//')"
+      [[ -z "$blocking" ]] || die "已有專案或平台入口（$blocking）時不能把網域從 $DOMAIN 改成 $o_domain（每個專案的網址、Cookie、進入票與憑證都依網域設定）。"
+    fi
     DOMAIN="$o_domain"
   fi
   # 舊版單一系統的 nginx 站台是 default_server，與入口頁衝突：必須先轉換
   if [[ -e "$NGINX_DIR/sites-enabled/dailyreport" && "${RALLYDRS_FROM_MIGRATE:-}" != 1 ]]; then
-    die "這台主機有舊版日報系統（$LEGACY_DIR）。請改執行 sudo rallydrs migrate-legacy --project cfxd（會一併完成主機設定）。"
+    die "這台主機有舊版日報系統（$LEGACY_DIR）。請改執行 sudo rallydrs migrate-legacy --project cfxd --domain ${o_domain:-<網域>}（會一併完成主機設定；--domain 沒有指定時用 $DEFAULT_DOMAIN）。"
   fi
   local t0=$SECONDS
   if [[ "${PKGS_DONE:-}" != 1 ]]; then preflight; install_packages; fi
@@ -2065,7 +2118,7 @@ cmd_install() {
       --no-prompt) OPT_NO_PROMPT=1; shift ;;
       --host-setup) do_host=1; shift ;;
       --ntp) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
-      --domain) host_opts+=("$1" "$2"); o_domain="$2"; do_host=1; shift 2 ;;
+      --domain) valid_domain "$2"; o_domain="$REPLY"; host_opts+=(--domain "$o_domain"); do_host=1; shift 2 ;;
       --offline) host_opts+=("$1"); OPT_OFFLINE=1; shift ;;
       --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
       --hostname|--tls|--cert|--key)
@@ -2289,6 +2342,30 @@ enroll_audit() {  # enroll_audit <專案> <說明> [action]：入口與專案兩
 }
 
 # 專案登記資料：flask portal-info（以專案帳號執行）加上 root 知道的 {code, name, url, kid}；網址不採用專案自己的設定
+# instance_domain_problems <執行個體>：app.env（PUBLIC_URL、DR_PORTAL_URL、入口的 DR_PORTAL_DOMAIN）與入口登記資料的網址
+# 和主機的網域（host.conf 的 $DOMAIN）不一致的項目，一行一個；一致或還沒有安裝時沒有輸出（portal-enable 與 doctor 用）
+instance_domain_problems() {
+  local i="$1" env="$ETC_BASE/$1/app.env" v want f
+  [[ -f "$env" ]] || return 0
+  if [[ "$i" == "$PORTAL_CODE" ]]; then
+    v="$(env_get "$env" DR_PORTAL_DOMAIN)"; v="${v,,}"
+    [[ "${v%.}" == "$DOMAIN" ]] || echo "入口 $env 的 DR_PORTAL_DOMAIN=${v:-（空白）}，應為 $DOMAIN"
+    return 0
+  fi
+  want="https://$i.$DOMAIN"
+  v="$(env_get "$env" PUBLIC_URL)"; v="${v,,}"
+  [[ "${v%/}" == "$want" ]] || echo "專案 $i $env 的 PUBLIC_URL=${v:-（空白）}，應為 $want"
+  v="$(env_get "$env" DR_PORTAL_URL)"; v="${v,,}"
+  [[ "${v%/}" == "https://$DOMAIN" ]] || echo "專案 $i $env 的 DR_PORTAL_URL=${v:-（空白）}，應為 https://$DOMAIN"
+  f="$PORTAL_REG/$i.json"
+  if [[ -f "$f" ]]; then
+    v="$(python3 -c 'import json, sys; print(str(json.load(open(sys.argv[1], encoding="utf-8")).get("url") or ""))' "$f" 2>/dev/null || echo "?")"
+    v="${v,,}"
+    [[ "${v%/}" == "$want" ]] || echo "入口登記資料 $f 的 url=${v:-（空白）}，應為 $want"
+  fi
+  return 0
+}
+
 registry_json() {  # registry_json <專案> <portal-info 輸出或空白> <名稱> <kid>：stdout 為 JSON
   CODE="$1" INFO="$2" NAME_="$3" URL="https://$1.$DOMAIN" KID="$4" python3 - <<'PY'
 import json, os
@@ -2467,7 +2544,14 @@ cmd_portal_enable() {  # rallydrs --project <p> portal-enable：改用入口登�
   portal_installed || die "平台入口尚未安裝：sudo rallydrs portal install"
   [[ "$(auth_mode_of "$P")" != portal ]] || { info "專案 $P 已經使用入口登入"; return 0; }
   step "改用入口登入前的檢查"
-  local body port pp hp n kid
+  local body port pp hp n kid probs
+  # 網址都要在主機的網域（host.conf 的 DOMAIN）之下：入口簽發的進入票、專案接受的發行者與 cookie 都依網址比對，
+  # 不一致時切換後所有人都無法從入口進入
+  probs="$(instance_domain_problems "$P"; instance_domain_problems "$PORTAL_CODE")"
+  [[ -z "$probs" ]] || die "網址與這台主機的網域 $DOMAIN（$HOST_CONF）不一致，沒有切換：
+$(sed 's/^/        - /' <<<"$probs")
+        修正：sudo rallydrs --project $P install 與 sudo rallydrs portal install（依 $HOST_CONF 重新產生 app.env 與登記資料），再執行 portal-enable"
+  info "網址：入口 https://$DOMAIN、專案 https://$P_HOSTNAME"
   port="$(conf_value "$PORTAL_ETC/install.conf" PORT)"
   body="$(healthz_get "$port" "$PORTAL_ETC/app.env")"
   [[ -n "$body" ]] && healthz_ok "$body" "$PORTAL_CODE" || die "平台入口的網頁服務沒有正常回應：sudo rallydrs portal status"
@@ -2494,6 +2578,8 @@ print(sum(1 for m in d.get("members", []) if isinstance(m, dict) and (m.get("rol
   n="$(portal_db_q "SELECT count(*) FROM \"user\" WHERE (role = 'admin' OR sys_admin) AND disabled_at IS NULL AND position('#' in username) = 0")"
   [[ "$n" =~ ^[1-9] ]] || die "平台入口沒有平台管理員（平台管理員 AD 群組成員或平台緊急帳號）：sudo rallydrs portal flask create-admin --username <帳號>"
   info "可管理專案的帳號與平台管理員都已設定"
+  probs="$(instance_domain_problems "$P")"
+  [[ -z "$probs" ]] || die "入口登記資料與網域 $DOMAIN 不一致，沒有切換：$probs（sudo rallydrs portal enroll --project $P）"
   step "切換專案 $P 為入口登入"
   set_env "$P_ENV" AUTH_MODE portal
   write_registry "$P"
@@ -2660,7 +2746,7 @@ cmd_portal_install() {  # rallydrs portal install [選項]：平台入口（帳�
       --no-prompt) OPT_NO_PROMPT=1; shift ;;
       --host-setup) do_host=1; shift ;;
       --ntp) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
-      --domain) host_opts+=("$1" "$2"); o_domain="$2"; do_host=1; shift 2 ;;
+      --domain) valid_domain "$2"; o_domain="$REPLY"; host_opts+=(--domain "$o_domain"); do_host=1; shift 2 ;;
       --offline) host_opts+=("$1"); OPT_OFFLINE=1; shift ;;
       --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
       -h|--help) usage; exit 0 ;;
@@ -3229,7 +3315,11 @@ for x in json.load(sys.stdin):
   else item warn "$g" "網頁升級觸發器" "未啟用：系統設定頁的「升級」按鈕不會動作" "sudo systemctl enable --now rallydrs-upgrade@$P.path"; fi
 
   g="網路"
-  local body code hdr
+  local body code hdr probs
+  probs="$(instance_domain_problems "$P")"
+  if [[ -z "$probs" ]]; then item ok "$g" "網址" "https://$P_HOSTNAME（網域 $DOMAIN，$HOST_CONF）"
+  else item fail "$g" "網址" "與網域 $DOMAIN 不一致：${probs//$'\n'/；}" \
+    "sudo rallydrs $RP install（依 $HOST_CONF 重新產生 app.env）$(is_portal_p || ! portal_installed || echo "；sudo rallydrs portal enroll --project $P")"; fi
   body="$(healthz_get "$PORT" "$P_ENV")"
   if [[ -n "$body" ]] && healthz_ok "$body"; then item ok "$g" "網頁服務" "127.0.0.1:$PORT 回應正常"
   else item fail "$g" "網頁服務" "127.0.0.1:$PORT 沒有正常回應" "sudo journalctl -u rallydrs-web@$P -n 50"; fi
@@ -3325,15 +3415,32 @@ doctor_host() {  # 主機層與平台入口（rallydrs doctor 不指定專案時
     END { print n + 0 }')"
   if [[ "$n" == 1 ]]; then item ok "$g" "nginx：$DOMAIN" "只有一個 HTTPS 站台"
   else item fail "$g" "nginx：$DOMAIN" "HTTPS 站台 $n 個（應為 1：平台入口或靜態入口頁）" "sudo rallydrs host-setup"; fi
+  item ok "$g" "網域" "$DOMAIN（入口 https://$DOMAIN/，專案 https://<專案>.$DOMAIN/；$HOST_CONF）"
   if [[ -f "$TLS_CERT" ]]; then
+    # 自簽憑證由 host-setup 重新產生（涵蓋目前的網域）；公司 CA 憑證要換一張涵蓋這個網域的
+    local tfix="sudo rallydrs host-tls --cert <涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證> --key <私鑰>"
+    [[ "$TLS" == custom ]] || tfix="sudo rallydrs host-setup（自簽憑證不包含目前的網域時重新產生）"
     bad=()
     cert_covers "$TLS_CERT" "$DOMAIN" || bad+=("$DOMAIN")
     for p in $(projects); do cert_covers "$TLS_CERT" "$p.$DOMAIN" || bad+=("$p.$DOMAIN"); done
     if ((${#bad[@]} == 0)); then item ok "$g" "憑證涵蓋" "$DOMAIN 與所有專案網址"
-    else item fail "$g" "憑證涵蓋" "不包含 ${bad[*]}" "sudo rallydrs host-tls --cert <涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證> --key <私鑰>"; fi
+    else item fail "$g" "憑證涵蓋" "$( [[ "$TLS" == custom ]] && echo 公司 CA || echo 自簽)憑證不包含 ${bad[*]}（網域是 $DOMAIN）" "$tfix"; fi
     if cert_covers "$TLS_CERT" "$WILDCARD_PROBE.$DOMAIN"; then item ok "$g" "憑證涵蓋未知子網域" "*.$DOMAIN"
-    else item warn "$g" "憑證涵蓋未知子網域" "不涵蓋 *.$DOMAIN：打錯的專案網址會出現憑證錯誤，無法轉到入口與記錄" "sudo rallydrs host-tls --cert <涵蓋 *.$DOMAIN 的憑證> --key <私鑰>"; fi
+    else item "$( [[ "$TLS" == custom ]] && echo warn || echo fail)" "$g" "憑證涵蓋未知子網域" "不涵蓋 *.$DOMAIN：打錯的專案網址會出現憑證錯誤，無法轉到入口與記錄" "$tfix"; fi
   else item fail "$g" "憑證" "沒有主機憑證" "sudo rallydrs host-setup"; fi
+  # 每個執行個體的網址（app.env、入口登記資料）都要在 $DOMAIN 之下：不一致時入口無法簽發專案接受的進入票
+  local probs
+  for p in $(instances); do
+    probs="$(instance_domain_problems "$p")"
+    if [[ -z "$probs" ]]; then
+      item ok "$g" "網址一致：$p" "$( [[ "$p" == "$PORTAL_CODE" ]] && echo "https://$DOMAIN" || echo "https://$p.$DOMAIN")"
+    elif [[ "$p" == "$PORTAL_CODE" ]]; then
+      item fail "$g" "網址一致：$p" "${probs//$'\n'/；}" "sudo rallydrs portal install（依 $HOST_CONF 重新產生 app.env）"
+    else
+      item fail "$g" "網址一致：$p" "${probs//$'\n'/；}" \
+        "sudo rallydrs --project $p install（依 $HOST_CONF 重新產生 app.env）$(portal_installed && echo "；sudo rallydrs portal enroll --project $p")"
+    fi
+  done
   doctor_unknown_hosts
   if ! portal_installed; then
     item event "平台入口" "安裝" "尚未安裝（各專案使用自己的登入）" "sudo rallydrs portal install --platform-group \"<平台管理員 AD 群組 DN>\""
@@ -3786,17 +3893,161 @@ legacy_park_db() {  # 轉換完成後，把 SQLite 檔移出資料夾（否則�
 }
 
 legacy_cert() {  # 舊版的公司 CA 憑證涵蓋新網址時沿用
-  local tls cert key
+  local tls cert key miss=()
   tls="$(legacy_conf TLS)"; cert="$(legacy_conf CERT)"; key="$(legacy_conf KEY)"
   [[ "$tls" == custom && -f "$ROOT$cert" && -f "$ROOT$key" ]] || return 0
   load_host_conf
   [[ "$TLS" == custom ]] && return 0
+  # 轉換後使用者連的是 $P.$DOMAIN（入口之後才安裝）：涵蓋它的有效公司 CA 憑證就沿用（比自簽好：瀏覽器信任、送出 HSTS），
+  # 少了入口 $DOMAIN 或 *.$DOMAIN 時提醒（doctor 也會列出），安裝平台入口前再換一張涵蓋兩者的憑證
   if cert_covers "$ROOT$cert" "$P.$DOMAIN" && openssl x509 -in "$ROOT$cert" -noout -checkend 0 >/dev/null 2>&1; then
+    cert_covers "$ROOT$cert" "$DOMAIN" || miss+=("$DOMAIN（平台入口）")
+    cert_covers "$ROOT$cert" "$WILDCARD_PROBE.$DOMAIN" || miss+=("*.$DOMAIN（其他專案與未知子網域）")
     info "舊版的公司 CA 憑證涵蓋 $P.$DOMAIN，沿用"
-    cmd_host_tls --cert "$ROOT$cert" --key "$ROOT$key" --force
+    cmd_host_tls --cert "$ROOT$cert" --key "$ROOT$key" --force --allow-no-wildcard
+    if ((${#miss[@]})); then
+      warn "沿用的憑證不包含 ${miss[*]}：安裝平台入口前請取得涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證，執行 sudo rallydrs host-tls --cert … --key …"
+    fi
   else
-    warn "舊版的憑證不包含 $P.$DOMAIN，目前改用自簽憑證：取得涵蓋 *.$DOMAIN 的憑證後執行 sudo rallydrs host-tls --cert … --key …"
+    warn "舊版的憑證不包含 $P.$DOMAIN（或已過期），目前改用自簽憑證：取得涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證後執行 sudo rallydrs host-tls --cert … --key …"
   fi
+}
+
+# 轉換的網域（load_host_conf 與 find_snapshot 之後）→ DOMAIN、DOMAIN_FROM（說明來源）：
+#   已轉換完成、或這次轉換已完成主機層設定：host.conf 為準；快照已記錄網域（還沒做主機層設定）：沿用快照的；
+#   全新轉換：--domain，沒有時沿用上次執行（建立快照前就停止）記下的網域、host.conf（之前轉換後退回舊版留下的），
+#   再沒有時用預設網域。
+#   已決定網域後又給了不同的 --domain 一律停止（網址、憑證、Cookie 與入口的設定都依網域，不能中途變更）
+legacy_pick_domain() {  # legacy_pick_domain <--domain 或空白>
+  local want="$1" have="" why="" from=""
+  DOMAIN_DEFAULTED=0
+  if [[ -n "$SNAP" && "$(st_get STATUS)" == "done" ]]; then
+    have="$DOMAIN" from="$HOST_CONF" why="專案 $P 已經以網域 $DOMAIN 轉換完成（$HOST_CONF）"
+  elif [[ -n "$SNAP" ]] && st_done host_setup; then
+    have="$DOMAIN" from="$HOST_CONF" why="這次轉換已經以網域 $DOMAIN 完成主機層設定（$HOST_CONF）"
+  elif [[ -n "$SNAP" && -n "$(st_get DOMAIN)" ]]; then
+    have="$(st_get DOMAIN)" from="$SNAP/state" why="上次未完成的轉換使用網域 $(st_get DOMAIN)（$SNAP/state）"
+  fi
+  local pend=""
+  [[ -f "$(legacy_pending_file)" ]] && pend="$(sed -n 's/^DOMAIN=//p' "$(legacy_pending_file)" | tail -n1)"
+  if [[ -n "$have" ]]; then
+    if [[ -n "$want" && "$want" != "$have" ]]; then
+      die "${why}，不能改用 --domain $want。"$'\n'"        繼續：sudo rallydrs migrate-legacy --project $P（不加 --domain，或 --domain $have）"$'\n'"        要換網域：先 sudo rallydrs rollback-legacy 退回舊版，再以新網域重新轉換"
+    fi
+    DOMAIN="$have" DOMAIN_FROM="沿用 $from"
+  elif [[ -n "$want" ]]; then
+    DOMAIN="$want" DOMAIN_FROM="--domain"
+  elif [[ -n "$pend" ]] && (valid_domain "$pend") >/dev/null 2>&1; then
+    # 上次執行在建立快照前就停止（例如 DNS 查不到）：沿用當時的 --domain，不會不知不覺改用預設網域
+    DOMAIN="$pend" DOMAIN_FROM="沿用上次執行的 --domain（$(legacy_pending_file)）"
+  elif [[ -f "$HOST_CONF" ]]; then
+    DOMAIN_FROM="沿用 $HOST_CONF"
+  else
+    DOMAIN_FROM="預設網域；其他網域請加 --domain <網域>" DOMAIN_DEFAULTED=1
+  fi
+  return 0
+}
+
+# 全新轉換沒有指定 --domain（也沒有沿用的網域）而用預設網域時：預設網域的專案網址要指到這台主機才繼續，
+# 否則在變更任何東西前停止。避免不知不覺以預設網域轉換，例如主機上較早的 rallydrs 不認得 --domain，
+# 使用者省略 --domain 執行後自動更新到這一版；DNS 經過 NAT 指到別的位址時明確加 --domain <預設網域> 即可
+legacy_default_domain_guard() {
+  [[ "${DOMAIN_DEFAULTED:-0}" == 1 && "${OPT_SKIP_DNS:-0}" != 1 ]] || return 0
+  local addrs a locals
+  addrs="$(getent ahosts "$P_HOSTNAME" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd ' ' || true)"
+  locals="$(local_addrs)"
+  for a in $addrs; do
+    if [[ "$a" == 127.* || "$a" == ::1 ]] || grep -qxF "$a" <<<"$locals"; then return 0; fi
+  done
+  die "沒有指定 --domain，會使用預設網域 $DOMAIN（新網址 https://$P_HOSTNAME/），但 $P_HOSTNAME $( [[ -n "$addrs" ]] && echo "指到 $addrs，不是這台主機" || echo "查不到 DNS 紀錄")。"$'\n'"        請指定這台主機的網域：sudo rallydrs migrate-legacy --project $P --domain <網域>（例如 AD 的 DNS 區域下的 drs.<AD 網域>）；"$'\n'"        主機上的 rallydrs 不認得 --domain 時改用：curl -fsSL $BOOTSTRAP_URL | sudo bash -s -- migrate-legacy --project $P --domain <網域>"$'\n'"        確定要用預設網域（例如 DNS 經過 NAT）：加 --domain $DOMAIN。舊版服務與資料都沒有變更。"
+}
+
+# 這次轉換選定的網域，在建立快照前就記下（DNS、主機檢查或套件安裝失敗時還沒有快照）：重跑不加 --domain 時沿用，
+# 快照記錄網域後刪除。不符合 _legacy-* 也不是專案資料夾（以點開頭）
+legacy_pending_file() { echo "$LIB_BASE/.migrate-legacy-$P.domain"; }
+legacy_pending_save() {
+  install -d -m 755 "$LIB_BASE"
+  printf 'DOMAIN=%s\n' "$DOMAIN" > "$(legacy_pending_file).tmp" && mv -f "$(legacy_pending_file).tmp" "$(legacy_pending_file)"
+}
+
+legacy_ad_names() {  # 舊版的 AD 網域與登入頁帳號後綴（.env 的 AD_DOMAIN、系統設定的 ad_domain 與 login_suffix），小寫，一行一個
+  local db
+  db="$( (legacy_db_path) 2>/dev/null || true)"
+  {
+    env_get "$LEGACY_DIR/.env" AD_DOMAIN; echo
+    if [[ -n "$db" && -f "$db" ]]; then sqlite_setting "$db" ad_domain; echo; sqlite_setting "$db" login_suffix; echo; fi
+  } | tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]*@?//; s/[[:space:].]*$//' | grep -v '^$' | sort -u || true
+}
+
+# 主機層設定之前（還沒有停止舊版服務）：網域不能與 AD 網域相同、主機已有其他專案或入口時不能換網域
+legacy_check_domain() {
+  local n blocking
+  while read -r n; do
+    [[ -n "$n" && "$n" == "$DOMAIN" ]] && die "網域 $DOMAIN 與舊版設定的 AD 網域（或登入頁帳號後綴）相同：平台入口會佔用 AD 網域本身的名稱。"$'\n'"        請改用 AD 網域下專用的子網域，例如 --domain drs.$DOMAIN（DNS 再加上 *.drs.$DOMAIN 萬用紀錄）。舊版服務與資料都沒有變更。"
+  done < <(legacy_ad_names)
+  if [[ -f "$HOST_CONF" && "$(conf_value "$HOST_CONF" DOMAIN)" != "$DOMAIN" ]]; then
+    blocking="$(RALLYDRS_FROM_MIGRATE=1 MIGRATE_PROJECT="$P" domain_blockers | tr '\n' ' ' | sed 's/ *$//')"
+    [[ -z "$blocking" ]] || die "這台主機的網域是 $(conf_value "$HOST_CONF" DOMAIN)（$HOST_CONF），已有 $blocking，不能改成 $DOMAIN。舊版服務與資料都沒有變更。"
+  fi
+  return 0
+}
+
+# 入口 $DOMAIN 與萬用紀錄 *.$DOMAIN（以一個隨機名稱查詢）：查不到或不是這台主機時只提醒，不停止
+dns_domain_hints() {
+  [[ "${OPT_SKIP_DNS:-0}" == 1 ]] && return 0
+  local n what addrs locals a mine
+  locals="$(local_addrs)"
+  for n in "$DOMAIN" "zz-dns-$(openssl rand -hex 4).$DOMAIN"; do
+    if [[ "$n" == "$DOMAIN" ]]; then what="平台入口 $DOMAIN"; else what="萬用紀錄 *.$DOMAIN（以 $n 查詢）"; fi
+    addrs="$(getent ahosts "$n" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd ' ' || true)"
+    if [[ -z "$addrs" ]]; then
+      if [[ "$n" == "$DOMAIN" ]]; then
+        warn "查不到$what 的 DNS 紀錄：轉換可以繼續，但安裝平台入口、改用入口登入前要先請 DNS 管理員把 $DOMAIN 指到這台主機"
+      else
+        warn "查不到$what：打錯的專案網址不會轉到入口，之後新增的專案也要各自設定 DNS；建議請 DNS 管理員加上 *.$DOMAIN 指到這台主機"
+      fi
+      continue
+    fi
+    mine=0
+    for a in $addrs; do
+      if [[ "$a" == 127.* || "$a" == ::1 ]] || grep -qxF "$a" <<<"$locals"; then mine=1; fi
+    done
+    if [[ $mine == 1 ]]; then info "DNS：$what → $addrs（這台主機）"
+    else warn "$what 指到 $addrs，不是這台主機的位址（經過 NAT 或負載平衡器時可以忽略）"; fi
+  done
+  return 0
+}
+
+legacy_host_ok() {  # legacy_host_ok <舊網址>：可以當 LEGACY_HOSTS（轉到新網址）的名稱
+  local h="$1" p
+  [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && ! "$h" =~ ^[0-9.]+$ ]] || return 1
+  [[ "$h" != "$P_HOSTNAME" && "$h" != "$DOMAIN" ]] || return 1
+  for p in $(projects); do [[ "$h" != "$p.$DOMAIN" ]] || return 1; done
+  return 0
+}
+
+# 舊網址（LEGACY_HOSTS，逗號分隔）→ 新網址（301），在 set_project 與 load_project_conf 之後：
+#   之前轉換後又退回舊版時，install.conf 留著當時（可能是另一個網域）選的舊網址：逐一以目前的網域重新檢查，
+#   變成新的專案網址、入口（$DOMAIN）或其他專案網址的名稱拿掉（否則 nginx 的 server_name 重複，轉址無效）。
+#   沒有舊網址時用舊版的 HOST（主機名稱，不是 IP）。舊網址也可能在新網域之下（例如 report.<網域>）：
+#   只排除上面那些名稱，其他名稱一律保留，否則會被當成未知子網域轉到入口
+legacy_pick_hosts() {  # legacy_pick_hosts <舊版 .env 的 HOST>
+  local lh="${1,,}" h keep=()
+  lh="${lh%.}"
+  for h in ${LEGACY_HOSTS//,/ }; do
+    h="${h,,}"; h="${h%.}"
+    [[ -n "$h" ]] || continue
+    if legacy_host_ok "$h"; then
+      [[ " ${keep[*]} " == *" $h "* ]] || keep+=("$h")
+    else
+      warn "舊網址 $h 是網域 $DOMAIN 的入口或專案網址，不再當成舊網址轉址（$P_CONF 的 LEGACY_HOSTS）"
+    fi
+  done
+  LEGACY_HOSTS="$(IFS=,; echo "${keep[*]}")"
+  if [[ -n "$lh" && -z "$LEGACY_HOSTS" ]] && legacy_host_ok "$lh"; then
+    LEGACY_HOSTS="$lh"
+  fi
+  return 0
 }
 
 find_snapshot() {  # find_snapshot <專案|空白> [all]：最近一次（未退回的）轉換快照
@@ -3816,18 +4067,26 @@ find_snapshot() {  # find_snapshot <專案|空白> [all]：最近一次（未退
 
 cmd_migrate_legacy() {
   need_root
-  [[ -n "${P:-}" ]] || die "用法：rallydrs migrate-legacy --project cfxd"
-  local o_repo="" o_branch="" args=("$@")
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --repo) o_repo="$2"; shift 2 ;;
-      --branch) o_branch="$2"; shift 2 ;;
-      --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
-      *) die "migrate-legacy 不認得的選項 $1（--repo、--branch、--skip-dns-check）" ;;
+  [[ -n "${P:-}" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--domain <網域>]"
+  local o_repo="" o_branch="" o_domain="" args=("$@") i
+  # 先只找 --repo / --branch（不認得的選項先不管）：主機上的 rallydrs 可能是較早的版本，還不認得之後新增的選項
+  # （例如 --domain）。先更新成最新版再交給它以完整的規則檢查選項，舊版本才不會在更新自己之前就停止
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[$i]}" in
+      --repo) o_repo="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
+      --branch) o_branch="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
     esac
   done
   [[ -d "$LEGACY_DIR" && -f "$LEGACY_DIR/.env" ]] || die "找不到舊版安裝（$LEGACY_DIR/.env）。"
   legacy_self_update "$o_repo" "$o_branch" "${args[@]}"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --repo|--branch) [[ $# -ge 2 ]] || die "$1 需要一個值"; shift 2 ;;
+      --domain) [[ $# -ge 2 ]] || die "--domain 需要網域，例如 --domain drs.example.com.tw"; valid_domain "$2"; o_domain="$REPLY"; shift 2 ;;
+      --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
+      *) die "migrate-legacy 不認得的選項 $1（--domain、--repo、--branch、--skip-dns-check）" ;;
+    esac
+  done
   lock_host
   # 從程式目錄執行（curl 那一行或上面改用的最新版）：先換掉主機上較早放上來的 rallydrs 指令，
   # 中途中斷後重跑 sudo rallydrs migrate-legacy 時才會用到這一版（主機層設定在後面的步驟）
@@ -3839,8 +4098,10 @@ cmd_migrate_legacy() {
   set_project "$P"
   lock_project
   SNAP="$(find_snapshot "$P")"
+  legacy_pick_domain "$o_domain"
+  set_project "$P"
   if [[ -n "$SNAP" && "$(st_get STATUS)" == "done" ]]; then
-    echo "${G}專案 $P 已經從舊版轉換完成${N}（$SNAP）。"
+    echo "${G}專案 $P 已經從舊版轉換完成${N}（$SNAP）：https://$P_HOSTNAME/"
     info "退回舊版：sudo rallydrs rollback-legacy"
     cmd_doctor || true
     return 0
@@ -3848,10 +4109,20 @@ cmd_migrate_legacy() {
   if [[ -f "$P_CONF" && -z "$(conf_value "$P_CONF" MIGRATED_FROM)" ]]; then
     die "專案 $P 已經是全新安裝（$P_CONF），不能再從舊版轉換。"
   fi
+  if ! st_done host_setup; then
+    legacy_check_domain
+  fi
+  if [[ -z "$SNAP" ]]; then
+    legacy_default_domain_guard
+    # 只記下明確給的 --domain（預設網域不必記；沿用上次的已經記著）
+    [[ "$DOMAIN_FROM" != "--domain" ]] || legacy_pending_save
+  fi
   local t0=$SECONDS
   echo "${B}舊版轉換：$LEGACY_DIR → 專案 $P（https://$P_HOSTNAME/）${N}"
+  info "網域：$DOMAIN（$DOMAIN_FROM）；平台入口 https://$DOMAIN/"
   # 停止任何東西之前：新網址查不到 DNS 就停止（中途重跑時舊服務已停止，只提醒）
-  dns_preflight "$( [[ -z "$SNAP" ]] && echo die || echo warn)" 轉換 "舊版服務與資料都沒有變更，系統照常可以使用。"
+  dns_preflight "$( [[ -z "$SNAP" ]] && echo die || echo warn)" 轉換 "舊版服務與資料都沒有變更，系統照常可以使用（網域 $DOMAIN 已記下，重跑時不加 --domain 也會沿用）。"
+  dns_domain_hints
   # 主機檢查與系統套件（最常因網路、或系統自動更新佔用 apt 而失敗）也在停止舊版服務之前：失敗時舊版照常執行
   if ! st_done stopped && ! st_done host_setup; then
     preflight
@@ -3865,6 +4136,9 @@ cmd_migrate_legacy() {
   else
     info "繼續上次未完成的轉換（$SNAP）"
   fi
+  # 這次轉換的網域記在快照（中途重跑時沿用；主機層設定完成後以 host.conf 為準）
+  [[ "$(st_get DOMAIN)" == "$DOMAIN" ]] || st_set DOMAIN "$DOMAIN"
+  rm -f "$(legacy_pending_file)"
   # 1. 停舊服務 → 最後一次備份（停止後不會再有寫入）
   # 從這裡起舊版服務已停止：任何一步失敗都要讓管理員知道使用者目前連不上，以及怎麼繼續或退回
   trap 'legacy_abort_notice $?' EXIT
@@ -3881,11 +4155,15 @@ cmd_migrate_legacy() {
       hargs+=(--repo "${o_repo:-$(git -C "$LEGACY_DIR" remote get-url origin 2>/dev/null || echo "$DEFAULT_REPO")}")
       [[ -n "$o_branch" ]] && hargs+=(--branch "$o_branch")
     fi
-    RALLYDRS_FROM_MIGRATE=1 cmd_host_setup ${ntp:+--ntp "$ntp"} "${hargs[@]}"
+    local want="$DOMAIN"
+    RALLYDRS_FROM_MIGRATE=1 MIGRATE_PROJECT="$P" cmd_host_setup ${ntp:+--ntp "$ntp"} --domain "$want" "${hargs[@]}"
+    load_host_conf
+    [[ "$DOMAIN" == "$want" ]] || die "主機層設定的網域是 $DOMAIN（$HOST_CONF），不是這次轉換的 $want，已停止。"
     legacy_cert
     st_set host_setup
   fi
   load_host_conf
+  [[ "$DOMAIN" == "$(st_get DOMAIN)" ]] || die "主機的網域 $DOMAIN（$HOST_CONF）與這次轉換的網域 $(st_get DOMAIN)（$SNAP/state）不同，已停止。"
   set_project "$P"
   # 3. 專案：帳號、程式、套件、資料夾
   load_project_conf
@@ -3897,11 +4175,7 @@ cmd_migrate_legacy() {
   local la; la="$(legacy_conf ADMIN_USER)"; [[ -n "$la" && "$ADMIN_USER" == sysadmin ]] && ADMIN_USER="$la"
   # shellcheck disable=SC2034  # save_project_conf 以間接參照寫入
   MIGRATED_FROM="$LEGACY_DIR"
-  local lh; lh="$(legacy_conf HOST)"
-  # 舊網址（主機名稱，不是 IP、不在新網域下）轉到新網址
-  if [[ -n "$lh" && -z "$LEGACY_HOSTS" && ! "$lh" =~ ^[0-9.]+$ && "$lh" != *:* && "$lh" != *".$DOMAIN" && "$lh" != "$DOMAIN" ]]; then
-    LEGACY_HOSTS="$lh"
-  fi
+  legacy_pick_hosts "$(legacy_conf HOST)"
   validate_project_conf
   alloc_port
   create_project_user
@@ -3941,17 +4215,20 @@ cmd_migrate_legacy() {
   echo
   echo "${G}${B}轉換完成${N}（$(( SECONDS - t0 )) 秒）"
   echo "  新網址：${B}https://$P_HOSTNAME/${N}$([[ -n "$LEGACY_HOSTS" ]] && echo "（舊網址 $LEGACY_HOSTS 自動轉過來）")"
+  echo "  網域：$DOMAIN（$HOST_CONF；平台入口安裝後在 https://$DOMAIN/）"
   [[ -n "${ADMIN_PW:-}" ]] && echo "  舊版沒有本機緊急帳號，已建立：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}（也存在 $P_ETC/.admin-initial-password）"
   echo "  轉換前快照：$SNAP（舊版設定、服務、資料庫副本）"
   echo "  舊版程式 $LEGACY_DIR 保留（scripts/dailyreport.sh 改為轉給 rallydrs，退回時還原）；確認新系統正常一段時間後可刪除（刪除後無法退回）。"
   echo "  有問題要退回舊版：sudo rallydrs rollback-legacy（轉換後在新系統的變更不會帶回）"
   echo
   echo "${B}接下來請確認${N}："
-  echo "  [ ] DNS：$P_HOSTNAME（或萬用紀錄 *.$DOMAIN）指到這台主機$([[ -n "$LEGACY_HOSTS" ]] && echo "；舊網址 $LEGACY_HOSTS 的 DNS 繼續指到這台主機")"
-  if [[ "$TLS" == custom ]]; then
-    echo "  [ ] 憑證：公司 CA 憑證（涵蓋 *.$DOMAIN）"
+  echo "  [ ] DNS：$P_HOSTNAME、$DOMAIN（平台入口）與萬用紀錄 *.$DOMAIN 都指到這台主機$([[ -n "$LEGACY_HOSTS" ]] && echo "；舊網址 $LEGACY_HOSTS 的 DNS 繼續指到這台主機")"
+  if [[ "$TLS" == custom ]] && cert_covers_domain "$TLS_CERT"; then
+    echo "  [ ] 憑證：公司 CA 憑證（涵蓋 $DOMAIN 與 *.$DOMAIN）"
+  elif [[ "$TLS" == custom ]]; then
+    echo "  [ ] 憑證：沿用舊版的公司 CA 憑證（涵蓋 $P_HOSTNAME，但不包含 $DOMAIN 或 *.$DOMAIN）；安裝平台入口前換成涵蓋兩者的憑證：sudo rallydrs host-tls --cert <檔案> --key <檔案>"
   else
-    echo "  [ ] 憑證：目前是自簽（瀏覽器第一次會警告）；正式使用請換成公司 CA 簽發、涵蓋 *.$DOMAIN 的憑證：sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+    echo "  [ ] 憑證：目前是自簽（瀏覽器第一次會警告）；正式使用請換成公司 CA 簽發、涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證：sudo rallydrs host-tls --cert <檔案> --key <檔案>"
   fi
   echo "  [ ] 通知使用者新網址 https://$P_HOSTNAME/（書籤、捷徑與文件裡的連結都要改）"
   if [[ -n "$LEGACY_HOSTS" ]]; then
@@ -3965,7 +4242,7 @@ cmd_migrate_legacy() {
   echo "  1. sudo rallydrs host-setup"
   echo "  2. sudo rallydrs portal install --import-from $P --platform-group \"<平台管理員 AD 群組 DN>\""
   echo "  3. sudo rallydrs portal import --project $P --emergency-accounts --dry-run（確認後去掉 --dry-run；本機緊急帳號成為平台緊急帳號）"
-  echo "  4. 以平台帳號登入 https://$DOMAIN/admin，確認帳號管理"
+  echo "  4. 以平台帳號登入 https://$DOMAIN/admin，確認帳號管理（$DOMAIN 的 DNS 要先指到這台主機）"
   echo "  5. sudo rallydrs --project $P portal-enable"
   echo "  6. sudo rallydrs doctor"
   echo "  （安裝平台入口後，要先 portal-disable 與 portal remove 才能用 rollback-legacy 退回舊版）"
@@ -4135,7 +4412,7 @@ cmd_rollback_legacy() {
   st_set ROLLED_BACK "$(date '+%Y-%m-%d %H:%M:%S')"
   if [[ $ok == 1 ]]; then echo "${G}${B}已退回舊版${N}：$LEGACY_DIR（127.0.0.1:$LEGACY_PORT 回應正常）"
   else warn "舊版網頁服務 60 秒內沒有回應：sudo journalctl -u dailyreport -n 50"; fi
-  info "新系統的程式 $P_CODE 與設定 $P_ETC 保留；要再轉換時重跑 sudo rallydrs migrate-legacy --project $P"
+  info "新系統的程式 $P_CODE 與設定 $P_ETC 保留；要再轉換時重跑 sudo rallydrs migrate-legacy --project $P（網域沿用 $DOMAIN；要換網域加 --domain <網域>）"
 }
 
 # ---------------------------------------------------------------- main
@@ -4191,15 +4468,25 @@ run_instance_cmd() {  # run_instance_cmd <指令> 參數…：專案或平台入
   esac
 }
 
+# 需要一個值的選項（與 scripts/bootstrap.sh 相同）：指令前面的選項連同它的值一起交給指令，值不會被當成指令
+VALUE_OPTS="--domain --repo --branch --ntp --name --profile --profile-dir --port --workers --admin-user --ldap-url --ad-domain
+ --base-dn --required-group --template --platform-group --import-from --cert --key --days --user --minutes --base --candidate
+ --cand --since --limit"
+
 main() {
-  local cmd="" args=() proj=""
+  local cmd="" args=() proj="" pre=()
   while (($#)); do
     case "$1" in
       --project|-p) [[ $# -ge 2 ]] || die "--project 需要專案代號"; proj="$2"; shift 2; continue ;;
       --project=*) proj="${1#*=}"; shift; continue ;;
-      --yes|-y) if [[ -n "$cmd" ]]; then OPT_YES=1; shift; continue; fi ;;
+      --yes|-y) OPT_YES=1; shift; continue ;;
     esac
     if [[ -z "$cmd" ]]; then
+      # 指令前面的選項（例如 rallydrs --domain <網域> migrate-legacy --project cfxd）：放到指令的參數最前面
+      if [[ "$1" == --* && "$1" != --help ]]; then
+        if [[ " ${VALUE_OPTS//$'\n'/ } " == *" $1 "* && $# -ge 2 ]]; then pre+=("$1" "$2"); shift 2; else pre+=("$1"); shift; fi
+        continue
+      fi
       cmd="$1"; shift
       if [[ "$cmd" == flask ]]; then args=("$@"); break; fi
       # rallydrs portal flask …：flask 的參數原樣交給 flask（例如 grant-admin --project <p>）
@@ -4208,6 +4495,8 @@ main() {
     fi
     args+=("$1"); shift
   done
+  if [[ "$cmd" == portal && ${#pre[@]} -gt 0 && ${#args[@]} -gt 0 ]]; then args=("${args[0]}" "${pre[@]}" "${args[@]:1}")  # portal <子指令> 選項…
+  else args=("${pre[@]}" "${args[@]}"); fi
   P=""
   case "$cmd" in
     ""|-h|--help|help) usage; return 0 ;;
@@ -4217,7 +4506,7 @@ main() {
     list) cmd_list; return ;;
     audit-reconcile) PORTAL_TARGET="$proj"; cmd_audit_reconcile "${args[@]}"; return ;;
     rollback-legacy) [[ -n "$proj" ]] && P="$proj"; cmd_rollback_legacy; return ;;
-    migrate-legacy) [[ -n "$proj" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--repo <Git 來源>] [--branch <分支>] [--skip-dns-check]"; P="$proj"; cmd_migrate_legacy "${args[@]}"; return ;;
+    migrate-legacy) [[ -n "$proj" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--domain <網域>] [--repo <Git 來源>] [--branch <分支>] [--skip-dns-check]"; P="$proj"; cmd_migrate_legacy "${args[@]}"; return ;;
   esac
   # 服務範本（rallydrs-upgrade@portal）與升級交接以 --project portal 呼叫：只接受入口本身的指令
   if [[ "$proj" == "$PORTAL_CODE" ]]; then

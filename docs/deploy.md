@@ -4,6 +4,13 @@ v5.0.0 起，一台主機可以放多個專案（例如 `cfxd`、`te`）。每�
 v5.2.0 起，所有專案共用**平台入口** `https://drs.rallytech.com.tw/`：一次登入、一份帳號清單（各專案的角色由平台管理員在入口設定），
 入口的設計、信任模型與進入票協定見 [portal.md](portal.md)。
 
+**網域**：本文件以預設網域 `drs.rallytech.com.tw` 舉例。網域是主機層設定（`/etc/rallydrs/host.conf` 的 `DOMAIN`），
+第一次設定時以 `--domain` 指定（`host-setup`、一行安裝的 `install`、`portal install`、`migrate-legacy` 都接受），
+例如公司 AD 的 DNS 區域下的 `--domain drs.ad.example.internal`：平台入口是 `https://drs.ad.example.internal/`、
+專案是 `https://cfxd.drs.ad.example.internal/`，DNS 要有 `drs.ad.example.internal` 與 `*.drs.ad.example.internal`。
+網域轉成小寫、去掉結尾的點、逐段檢查；已有專案或平台入口後不能再變更。所有網址（`app.env` 的 `PUBLIC_URL`、`DR_PORTAL_URL`、
+入口的 `DR_PORTAL_DOMAIN`、入口登記資料、nginx、自簽憑證、入口頁的說明）都依這個網域產生，`rallydrs doctor` 檢查它們是否一致。
+
 | 項目 | 每個專案 `<p>` 各自一份 |
 |---|---|
 | 網址 | `https://<p>.drs.rallytech.com.tw/`（平台入口 `https://drs.rallytech.com.tw/` 不含任何專案資料） |
@@ -265,7 +272,8 @@ cd / && rm -rf $W
 （他們仍是 CFXD 的系統管理員，但不能管理入口）。入口記「匯入帳號」，專案記一筆主機操作。
 
 **`portal-enable` 先檢查，全部通過才切換**：入口網站正常、專案的金鑰已登記且公鑰相符、以專案帳號（加上 `rallydrs_portalc` 群組）
-能連到內部 API、兩邊有共同的進入票版本、入口有人能管理這個專案（系統管理員授權或平台緊急帳號）、入口至少有一位平台管理員。
+能連到內部 API、兩邊有共同的進入票版本、入口有人能管理這個專案（系統管理員授權或平台緊急帳號）、入口至少有一位平台管理員、
+專案與入口的網址（`PUBLIC_URL`、`DR_PORTAL_URL`、入口的 `DR_PORTAL_DOMAIN`、登記資料的 url）都在 `host.conf` 的網域之下。
 切換：`AUTH_MODE=portal` → 更新登記 → 重新啟動 → 清除所有登入中的工作階段 → 排入成員同步 → 健康檢查。
 
 **第 7 步確認清單**：卡片進入；直接開專案的網址（深層連結，例如 `https://cfxd.drs.rallytech.com.tw/reports/1`）：
@@ -304,7 +312,9 @@ TE 的維護服務 5 分鐘內同步成員，核准人與 Teams @提及在任何
 - 主機與入口：入口的服務（啟用、執行中、重啟次數）、OCR / AI 已遮蔽；檔案與資料夾權限（含 socket 資料夾 750
   rallydrs_portal:rallydrs_portalc）；隔離（`rallydrs_portal` 不在任何專案群組、`rallydrs_portalc` 沒有成員、資料庫權限兩個方向都沒有、
   沒有超級使用者）；每個登記專案的私鑰可讀、公鑰在 `portal.pub` 裡、專案目錄下沒有私鑰；登記資料與已安裝的專案相符；
-  nginx 443 只有一個 `drs.rallytech.com.tw`；入口 healthz（直接與經過 nginx）與 `/login`；憑證涵蓋入口與每個專案；
+  nginx 443 只有一個 `drs.rallytech.com.tw`；入口 healthz（直接與經過 nginx）與 `/login`；憑證涵蓋入口與每個專案（自簽憑證不涵蓋
+  目前的網域時 `host-setup` 會重新產生，公司 CA 憑證要換一張）；「網址一致」：每個執行個體的 `app.env`（`PUBLIC_URL`、
+  `DR_PORTAL_URL`、入口的 `DR_PORTAL_DOMAIN`）與入口登記資料的網址都在 `host.conf` 的網域之下（不一致時失敗，附修正指令）；
   每個入口登入的專案帳號都能連到內部 API、`nobody` 被拒絕；進入票版本相容；`audit-reconcile` 7 天；入口程式本身的健康檢查。
 - 主機：未知子網域 `https://zz-doctor.drs.rallytech.com.tw/x` 303 到入口 `/login`、`/admin/x` 到 `/admin`、HTTP 也 303；
   `/var/log/rallydrs`（0751 root:rallydrs_portal）與 `unknown-host.log`（0640，群組 rallydrs_portal）、logrotate 設定；
@@ -343,24 +353,47 @@ HTTP 與 HTTPS）一律 303 到入口，並以 JSON 一行一筆（時間、來�
 照 v4 的步驟重新安裝並重啟舊版服務，並在升級記錄與結果寫明要執行下面的指令（網頁顯示「升級失敗，請看下方記錄」）。
 
 ```bash
-sudo rallydrs migrate-legacy --project cfxd
-# 主機上還沒有 rallydrs 指令時（這一行一定用最新版）：
+# 使用預設網域 drs.rallytech.com.tw 以外的網域時（例如 AD 的 DNS 區域下的 drs.ad.example.internal），一律用這一行：
 curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh \
-  | sudo bash -s -- migrate-legacy --project cfxd
+  | sudo bash -s -- migrate-legacy --project cfxd --domain drs.ad.example.internal
+# 預設網域：
+sudo rallydrs migrate-legacy --project cfxd
 ```
+
+**網域（`--domain`）**：新網址是 `https://cfxd.<網域>/`，之後的平台入口是 `https://<網域>/`。沒有指定時依序沿用
+上次執行的 `--domain`（見下）、`/etc/rallydrs/host.conf`（之前轉換後又退回舊版時留下的），再沒有時用預設的 `drs.rallytech.com.tw`；
+這時預設網域的新網址 `cfxd.drs.rallytech.com.tw` 必須指到這台主機，否則在變更任何東西前停止並提示加 `--domain`
+（DNS 經過 NAT 指到別的位址、確定要用預設網域時，明確加 `--domain drs.rallytech.com.tw`）。
+網域不能與舊版設定的 AD 網域（或登入頁帳號後綴）相同（入口會佔用 AD 網域本身的名稱），請用 AD 網域下專用的子網域。
+決定的網域在檢查 DNS 之前就記在 `/var/lib/rallydrs/.migrate-legacy-cfxd.domain`（DNS、主機檢查或套件安裝失敗時還沒有快照），
+建立快照後改記在快照的 `state`（`DOMAIN=`），主機層設定完成後以 `host.conf` 為準；所以中途重跑（包括在 DNS 檢查就停止的情況）
+不必再加 `--domain`，畫面上「網域：…」那一行會寫出沿用的來源，請確認是正確的網域。建立快照後加了不同的網域會停止
+（要換網域：先 `rollback-legacy` 退回舊版，再以新網域重新轉換）；還沒有建立快照時（舊版服務還沒停止）以新給的 `--domain` 為準。
+轉換完成後也不能用 `--domain` 變更。退回舊版後再轉換時，之前記下的舊網址（`LEGACY_HOSTS`）會以新網域重新檢查，
+變成入口或專案網址的名稱會拿掉。
+
+**主機上已經有較早的 `rallydrs` 指令時**（v4 的網頁升級碰到 v5 時由相容腳本放上來的那一份）：那一份不認得 `--domain`，
+`sudo rallydrs migrate-legacy --project cfxd --domain …` 會在更新自己之前就停止（「migrate-legacy 不認得的選項 --domain」，
+沒有做任何變更）。請改用上面 curl 那一行：bootstrap 先下載最新的程式，再以最新的 `rallydrs` 執行轉換，並把主機上的
+`rallydrs` 指令換成這一版；之後中途重跑可以直接用 `sudo rallydrs migrate-legacy --project cfxd`。
+不加 `--domain` 執行舊的指令會自動更新後以**預設網域**繼續，不要這樣做：預設網域的新網址沒有指到這台主機時
+雖然會在變更任何東西前停止（「沒有指定 --domain，會使用預設網域…」），仍請一律用上面 curl 那一行。
+這一版起的 `rallydrs` 先只取 `--repo`、`--branch` 更新自己，再以最新版檢查其他選項，之後新增的選項不會再有這個問題。
 
 v5.0.0 時放到舊版主機上的 `rallydrs` 指令還不會自動更新（沒有下面第 0 步、DNS 檢查、舊網址憑證與其他轉換修正）：
 `grep -c legacy_self_update /usr/local/sbin/rallydrs` 是 0 就是這一版。這種主機請改用上面 curl 那一行，或在舊版網頁再按一次
 「升級」（相容腳本會把最新的 `rallydrs` 指令放到主機上，舊版照常執行）；已經用舊的指令轉換完成時，
 執行 `sudo rallydrs host-tls --self-signed` 把舊網址加入自簽憑證。
 
-轉換前先確認 DNS：`cfxd.drs.rallytech.com.tw`（或 `*.drs.rallytech.com.tw`）要指到這台主機，舊網址的 DNS 不用改。
+轉換前先確認 DNS：`cfxd.<網域>`（或 `*.<網域>`）要指到這台主機，舊網址的 DNS 不用改；平台入口 `<網域>` 與萬用紀錄
+`*.<網域>` 查不到時只提醒（安裝平台入口前要設定）。
 安排停機時避開舊版的排程備份時間（備份中途被停止的那一份不能還原，會移到 `rallydrs-partial-<時間>/`）。
 
 轉換步驟（每一步完成就記在快照 `/var/lib/rallydrs/_legacy-<時間>/state`，中途失敗修正後重跑會從失敗的地方繼續）：
 
 0. 主機上的 `rallydrs` 指令先從 Git 來源取得最新版（有更新就改用 `/opt/rallydrs/_src` 的最新版執行；無法連線時沿用目前的版本）。
-   接著查新網址的 DNS：完全查不到就停止（舊版服務與資料都還沒變更）；位址不是這台主機只提醒；`--skip-dns-check` 略過。
+   接著決定網域（見上方「網域」）並查新網址 `cfxd.<網域>` 的 DNS：完全查不到就停止（舊版服務與資料都還沒變更）；
+   位址不是這台主機只提醒；`<網域>` 與 `*.<網域>`（以隨機名稱查詢）查不到只提醒；`--skip-dns-check` 全部略過。
    中途失敗重跑時舊服務已經停止，DNS 查不到只提醒。
    主機檢查與系統套件（`apt-get`）也在停止舊版服務之前安裝：失敗時舊版照常執行。系統的自動更新（apt-daily、
    unattended-upgrades）正在使用 apt 時，等它結束（最多約 10 分鐘）再繼續。
@@ -368,8 +401,9 @@ v5.0.0 時放到舊版主機上的 `rallydrs` 指令還不會自動更新（沒�
    備份位置裡沒有 SHA256SUMS 的備份資料夾（停止時正在進行的排程備份、或上次在最後一次備份中斷的那一份；舊版與新版都不能還原）
    移到 `<備份位置>/rallydrs-partial-<時間>/`，不會被列為最近一次備份。
    從這一步起任何一步失敗，最後都會提醒「舊版服務已停止」，以及重跑或退回的指令。
-2. 主機層設定（拿掉舊的 default_server 站台）；舊的自訂憑證若涵蓋新網址就沿用。舊網址（舊版 install.conf 的 `HOST`，
-   不是 IP 時）記在新專案的 `LEGACY_HOSTS`；自簽憑證重新產生並加入舊網址，使用者從舊網址連線時不會先出現名稱不符，
+2. 主機層設定（拿掉舊的 default_server 站台；以 `--domain` 的網域寫入 `host.conf`，完成後確認 `host.conf` 的網域相同）；
+   舊的自訂憑證（公司 CA、未過期）涵蓋新網址 `cfxd.<網域>` 時沿用（不包含 `<網域>` 或 `*.<網域>` 時提醒，安裝平台入口前要換一張涵蓋兩者的憑證；`doctor` 也會列出），否則改用自簽。舊網址（舊版 install.conf 的 `HOST`，
+   不是 IP 時；在新網域之下也保留，只排除新的專案網址、`<網域>` 與其他專案的網址）記在新專案的 `LEGACY_HOSTS`；自簽憑證重新產生並加入舊網址，使用者從舊網址連線時不會先出現名稱不符，
    直接轉到新網址（301）。使用公司 CA 憑證而不包含舊網址時只提醒（舊網址會先出現憑證警告）。
 3. 建立 `rallydrs_cfxd` 帳號、全新下載程式到 `/opt/rallydrs/cfxd`、建立 venv（OCR 模型可從舊 venv 複製）。
    `/opt/dailyreport/scripts/dailyreport.sh` 換成新版的相容腳本（轉換中途執行時停止並說明，轉換後轉給 `rallydrs`），
@@ -383,7 +417,7 @@ v5.0.0 時放到舊版主機上的 `rallydrs` 指令還不會自動更新（沒�
    最後列出要確認的事項：DNS、憑證、通知使用者新網址、舊網址會自動轉到新網址。
    只有舊版 install.conf 的 `HOST` 會轉址：舊版接受任何名稱與 IP，v5 只接受專案網址與 `LEGACY_HOSTS`，
    用 IP 或其他網域的名稱連線會被拒絕（HTTP 444、HTTPS 拒絕交握），不會轉址；
-   `*.drs.rallytech.com.tw` 中其他的名稱轉到入口的登入頁並記錄（見「未知子網域紀錄」）。
+   `*.<網域>` 中其他的名稱轉到入口的登入頁並記錄（見「未知子網域紀錄」）。
    其他舊名稱可加到 `/etc/rallydrs/cfxd/install.conf` 的 `LEGACY_HOSTS`（逗號分隔）後執行 `sudo rallydrs --project cfxd install`
    （nginx 轉址與自簽憑證一併更新）。
 
@@ -416,7 +450,20 @@ sudo rallydrs rollback-legacy        # 新資料庫改名保留、資料搬回 /
 v5.2.0：轉換的結果與 v5.0.1 相同（本機登入，`AUTH_MODE=ldap`，v4 的 AD 設定與本機管理員帳號沿用），另外清除從 v4 複製過來的
 登入中工作階段。轉換完成後依畫面提示改用平台入口：上方「v5.1.0 → v5.2.0」的第 1、3–7 步（`host-setup`、
 `portal install --import-from cfxd`、`portal import --project cfxd --emergency-accounts --dry-run`、`portal-enable`）。只寫在 v4 `.env` 的 AD 設定也會帶入入口。
+這些步驟都不用再加 `--domain`：網域沿用 `host.conf`（入口在 `https://<網域>/`，例如 `https://drs.ad.example.internal/`）；
+入口的 `<網域>` DNS 要先指到這台主機。`portal-enable` 先確認專案與入口的網址（`PUBLIC_URL`、`DR_PORTAL_URL`、`DR_PORTAL_DOMAIN`、
+登記資料）都在 `host.conf` 的網域之下，不一致時停止並列出要執行的修正指令。
 平台入口安裝後 `rollback-legacy` 拒絕執行：先 `sudo rallydrs --project cfxd portal-disable` 與 `sudo rallydrs portal remove`。
+
+**驗收（`scripts/acceptance.sh`，只讀）**：`portal-enable` 之後在主機上執行，檢查 DNS（含萬用名稱）、沒有登入的請求一律 303 到入口
+`/login`（`/admin` 開頭到 `/admin`）且不快取、XHR 401、HTTP 轉 HTTPS、未知子網域、入口頁、舊網址 301、憑證涵蓋範圍與期限、
+`rallydrs doctor` 摘要，最後列出專案與入口最近的「疑似異常連線」（含來源 IP）。它自己送出的沒有 cookie 的請求也會被記成
+「疑似異常連線」（瀏覽器欄位 `rallydrs-acceptance`），這是預期的。
+
+```bash
+sudo bash /opt/rallydrs/_src/scripts/acceptance.sh            # 網域讀 host.conf，專案預設 cfxd
+sudo bash /opt/rallydrs/_src/scripts/acceptance.sh --help     # 選項：--domain --project --old-host --resolve --no-doctor --rows
+```
 
 ## 相容指令
 

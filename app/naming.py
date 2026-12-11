@@ -10,7 +10,10 @@ from flask import current_app, has_app_context
 
 SYSTEM_NAME = "Rally_DailyReportSys"
 HOST_SLUG = "rallydrs"  # 主機上的指令、帳號、服務、資料夾都用這個前綴
+# 預設網域（與 scripts/rallydrs.sh 的 DEFAULT_DOMAIN 相同）。實際的網域是主機的 /etc/rallydrs/host.conf（host-setup --domain），
+# 程式一律用 domain()（app.env 的 DR_PORTAL_URL / DR_PORTAL_DOMAIN / PUBLIC_URL），不直接用這個常數
 DOMAIN = "drs.rallytech.com.tw"
+HOST_CONF = f"/etc/{HOST_SLUG}/host.conf"
 
 # GitHub 儲存庫（日後可能改名：只改這一個常數）
 GITHUB_REPO = "nox913106/CFXD_DailyReportDocSys"
@@ -49,6 +52,43 @@ def portal_url():
         domain = _config("DR_PORTAL_DOMAIN").strip().strip("/")
         url = f"https://{domain}" if domain else ""
     return url.rstrip("/")
+
+
+def domain():
+    """這台主機的網域（小寫，例如 drs.example.com.tw）：入口網址的主機名稱（專案 DR_PORTAL_URL、入口 DR_PORTAL_DOMAIN）；
+    都沒有時從 PUBLIC_URL（https://<專案>.<網域>）去掉第一段；仍然沒有時為空字串。"""
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit(portal_url()).hostname or ""
+        if not host:
+            host = (urlsplit(_config("PUBLIC_URL").strip()).hostname or "").partition(".")[2]
+    except ValueError:
+        return ""
+    return host.lower().rstrip(".")
+
+
+def host_conf_domain(path=None):
+    """主機 host.conf 的 DOMAIN（小寫；讀不到時 None）。服務帳號可讀（0644）；測試以 DR_HOST_CONF 指定檔案。"""
+    import re
+    import shlex
+
+    path = path or _config("DR_HOST_CONF") or HOST_CONF
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    value = None
+    for line in lines:
+        m = re.match(r"\s*DOMAIN=(.*)$", line)
+        if m:
+            try:
+                parts = shlex.split(m.group(1), comments=True)
+            except ValueError:
+                parts = []
+            value = parts[0] if parts else ""
+    return value.lower().rstrip(".") if value is not None else None
 
 
 def project():
