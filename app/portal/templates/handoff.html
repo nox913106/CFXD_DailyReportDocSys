@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
+  {# strict-origin：瀏覽器跨網域送出這個表單時，Origin 必須是入口網址（no-referrer / same-origin 會讓 Chrome 送 Origin: null，專案拒絕）；Referer 只有網域、不含路徑 #}
+  <meta name="referrer" content="strict-origin">
   <title>正在進入 {{ proj.name }}… - {{ SITE_TITLE }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}">
 </head>

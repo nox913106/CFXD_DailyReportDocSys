@@ -558,7 +558,10 @@ def test_go_success_mints_ticket(portal_app):
     assert "base-uri 'none'" in csp and "style-src 'self'" in csp and "'self'" not in csp.split("form-action")[1].split(";")[0]
     m = re.search(r"script-src 'nonce-([^']+)'", csp)
     assert m and f'nonce="{m.group(1)}"' in html
-    assert r.headers["Cache-Control"] == "no-store" and r.headers["Referrer-Policy"] == "no-referrer"
+    assert r.headers["Cache-Control"] == "no-store" and r.headers["Referrer-Policy"] == "strict-origin"
+    # 文件的 meta 會蓋過 nginx 統一送的 Referrer-Policy；no-referrer / same-origin 會讓瀏覽器跨網域 POST 時送 Origin: null
+    metas = re.findall(r'<meta name="referrer" content="([^"]+)"', html)
+    assert metas == ["strict-origin"]
     token = re.search(r'name="t" value="([^"]+)"', html).group(1)
     assert token not in (r.headers.get("Location") or "")
     claims = tickets.verify(token, tickets.load_pubkeys(portal_app.portal_keys["t1"].pub_file), iss=PORTAL_TEST_URL,

@@ -188,7 +188,7 @@ def go(code):
     g.csp_override = (f"default-src 'none'; script-src 'nonce-{current_app.jinja_env.globals['csp_nonce']()}'; "
                       f"style-src 'self'; form-action {proj.url}; base-uri 'none'; frame-ancestors 'none'")
     resp.headers["Cache-Control"] = "no-store"
-    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Referrer-Policy"] = "strict-origin"  # 見 handoff.html：Origin 必須是入口網址
     return resp
 
 
