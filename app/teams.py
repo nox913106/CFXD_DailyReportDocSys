@@ -75,7 +75,7 @@ PORTAL_EVENTS = {
         "default_on": False,
     },
     "p_platform_admin": {
-        "label": "平台管理員變更：平台管理員群組、平台緊急帳號或 AD 帳號的平台管理員身分改變",
+        "label": "平台管理員變更：平台管理員群組、平台緊急帳號、個別指定的平台管理員，或 AD 帳號的群組成員身分改變",
         "title": "【平台管理員變更】{username}",
         "text": "{detail}\n\n操作者：{actor}",
         "default_on": False,

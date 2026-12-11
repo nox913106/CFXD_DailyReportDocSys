@@ -102,7 +102,7 @@ def import_accounts(code, data, dry_run=False, overwrite=False, emergency=False)
             add(name, kind, role, False, "新增（等待開通）" if created else "略過：已存在，沒有權限可匯入")
             continue
         new = (role, proj.effective_sa(role, sa))
-        if new[1] and not existing.sys_admin:
+        if new[1] and not grants.is_platform_admin(existing):
             not_platform.append(name)
         gr = PortalGrant.query.filter_by(user_id=existing.id, project=code).first()
         if gr is not None and not overwrite:

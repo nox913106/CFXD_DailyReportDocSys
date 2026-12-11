@@ -895,8 +895,9 @@ def test_doctor_portal_items(portal_app):
     with _ctx(portal_app):
         items = doctor.run()
     names = {(i["group"], i["name"]): i for i in items}
-    assert names[("平台入口", "平台管理員")]["status"] == "ok"
-    assert names[("平台入口", "平台管理員群組")]["status"] == "warn"
+    # 只有平台緊急帳號（沒有 AD 帳號的平台管理員）：注意（v5.5.0 起併入「平台管理員」，見 test_portal_platform_admin.py）
+    assert names[("平台入口", "平台管理員")]["status"] == "warn"
+    assert ("平台入口", "平台管理員群組") not in names
 
 
 # ---------------------------------------------------------------- 匯入與主機指令

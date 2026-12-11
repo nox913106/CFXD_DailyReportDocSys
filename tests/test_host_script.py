@@ -85,8 +85,57 @@ def test_help_lists_portal_commands(root):
     assert p.returncode == 0
     for cmd in ("portal install", "portal import --project", "portal enroll", "portal rotate-key", "portal stop",
                 "portal remove", "portal rescue-link", "portal-enable", "portal-disable", "rescue-link",
-                "audit-reconcile", "--platform-group", "--import-from"):
+                "audit-reconcile", "--platform-group", "--import-from",
+                "portal platform-admin add <帳號> | remove <帳號> | list"):
         assert cmd in p.stdout, cmd
+
+
+def test_portal_platform_admin_dispatch(root):
+    """rallydrs portal platform-admin add|remove|list：以入口的帳號執行 flask platform-admin（參數原樣），
+    用法錯誤時說明；專案不接受（個別指定的平台管理員只在入口）。"""
+    add_portal(root)
+    add_instance(root, "cfxd", 8102)
+    stubs = 'need_root() { :; }; flask_p() { echo "FLASK[$P]:$*"; }; '
+    for args, want in (("add wang.xiaoming", "FLASK[portal]:platform-admin add wang.xiaoming"),
+                       ("remove 'CORP\\wang.xiaoming'", "FLASK[portal]:platform-admin remove CORP\\wang.xiaoming"),
+                       ("list", "FLASK[portal]:platform-admin list")):
+        p = run(root, stubs + f"main portal platform-admin {args}")
+        assert p.stdout.strip() == want, (args, p.stdout, p.stderr)
+    for args in ("", "add", "add a b", "list x", "bogus", "add --user"):
+        p = run(root, stubs + f"main portal platform-admin {args}", check=False)
+        assert p.returncode != 0 and "FLASK" not in p.stdout and "用法" in p.stderr, (args, p.stdout, p.stderr)
+    p = run(root, stubs + "main portal platform-admin add x --project cfxd", check=False)
+    assert p.returncode != 0 and "不需要 --project" in p.stderr
+    p = run(root, stubs + "main --project cfxd platform-admin list", check=False)
+    assert p.returncode != 0 and "只能在平台入口" in p.stderr and "FLASK" not in p.stdout
+
+
+def test_portal_admin_commands_when_portal_missing(root):
+    """入口還沒安裝時 platform-admin 與 rescue-link 說明 sudo rallydrs portal install（不是 --project portal install）。"""
+    stubs = 'need_root() { :; }; flask_p() { echo "FLASK[$P]:$*"; }; '
+    for args in ("platform-admin list", "platform-admin add wang.xiaoming", "rescue-link"):
+        p = run(root, stubs + f"main portal {args}", check=False)
+        assert p.returncode != 0 and "FLASK" not in p.stdout, (args, p.stdout, p.stderr)
+        assert "平台入口尚未安裝：sudo rallydrs portal install" in p.stderr and "--project portal" not in p.stderr, args
+
+
+def test_portal_platform_admin_count_and_install_note(root):
+    """portal-enable 的平台管理員檢查含個別指定（v5.5.0）；入口還沒升級（沒有 platform_admin 欄位）時改用舊的條件。
+    portal install 摘要沒有設定群組時依個別指定的人數說明（實際 SQL 在 test_portal_platform_admin 對資料庫執行）。"""
+    p = run(root, 'portal_db_q() { echo "Q:$1" >&2; echo 3; }; portal_platform_admins')
+    assert p.stdout.strip() == "3" and "platform_admin" in p.stderr and p.stderr.count("Q:") == 1
+    p = run(root, 'portal_db_q() { echo "Q:$1" >&2; [[ "$1" == *platform_admin* ]] || echo 2; }; portal_platform_admins')
+    assert p.stdout.strip() == "2" and p.stderr.count("Q:") == 2
+    p = run(root, 'portal_db_q() { echo 2; }; portal_no_group_note')
+    assert "平台管理員是平台緊急帳號與個別指定的 2 位 AD 帳號" in p.stdout and "只有平台緊急帳號" not in p.stdout
+    for out in ("0", ""):
+        p = run(root, f'portal_db_q() {{ echo "{out}"; }}; portal_no_group_note')
+        assert "只有平台緊急帳號能管理入口" in p.stdout and "sudo rallydrs portal platform-admin add <帳號>" in p.stdout
+        assert "設為平台管理員" in p.stdout
+    src = SCRIPT.read_text(encoding="utf-8")
+    assert "平台入口沒有平台管理員（平台緊急帳號、平台管理員 AD 群組成員或個別指定的 AD 帳號）：$PLATFORM_ADMIN_HELP" in src
+    assert "平台管理員：平台緊急帳號、平台管理員 AD 群組成員或個別指定的 AD 帳號" in src
+    assert "平台管理員 AD 群組成員或平台緊急帳號" not in src
 
 
 # ---------------------------------------------------------------- 代號、清單、連接埠

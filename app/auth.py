@@ -383,7 +383,8 @@ def _ad_login(username, password):
     user = existing
     if naming.is_portal():
         # 平台入口：首次登入建立平台帳號（member，等待平台管理員授權專案）；設定了平台管理員群組時，
-        # 每次登入以群組成員身分決定是否為平台管理員（失去時其他工作階段由 security._on_flush 撤銷）
+        # 每次登入以群組成員身分決定 sys_admin（平台管理員的「AD 群組」來源；失去時，如果也不是個別指定的平台管理員，
+        # 其他工作階段由 security._on_flush 撤銷）。個別指定（platform_admin）不在這裡判斷，也永遠不清除
         if not user:
             user = User(username=username, kind="ad")
             user.set_role("member")
@@ -395,8 +396,12 @@ def _ad_login(username, password):
             if was != user.sys_admin and user.id is not None:  # AD 群組成員身分改變（首次登入不通知）
                 from . import teams
 
+                if user.sys_admin:
+                    rest = "（原本已是個別指定的平台管理員）" if user.platform_admin else "（成為平台管理員）"
+                else:
+                    rest = "（仍是個別指定的平台管理員）" if user.platform_admin else "（不再是平台管理員）"
                 teams.portal_event("p_platform_admin", username=username, actor="AD 登入同步",
-                                   detail=f"{username} {'成為' if user.sys_admin else '不再是'}平台管理員（平台管理員群組成員身分改變）")
+                                   detail=f"{username} {'成為' if user.sys_admin else '不再是'}平台管理員群組的成員{rest}")
         if current_app.config["AUTH_MODE"] != "dev" or not user.display_name:  # 開發模式沒有 AD 資料可同步
             user.display_name = display_name or user.display_name
             user.email = email or user.email
@@ -653,6 +658,8 @@ def admin_login():
             _finish(user)
             return redirect(_return_url(ret) or _next_url(default=_backoffice_home(user)))
         if user:  # 帳密正確但不是二線以上：不登入（帳密正確，不計入鎖定）
+            # 平台入口：這次 AD 登入判斷已不是平台管理員群組成員（只清除群組來源 sys_admin；個別指定的平台管理員
+            # 在 grants.backoffice_ok 就通過，不會到這裡，platform_admin 也不在這裡變更）
             lost_sa = naming.is_portal() and user.id is not None and not user.sys_admin
             uid = user.id
             db.session.rollback()

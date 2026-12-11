@@ -67,12 +67,14 @@ def _require_platform_admin():
     return None
 
 
+PLATFORM_ADMIN_ADD_CMD = "sudo rallydrs portal platform-admin add <帳號>"
 PLATFORM_ONLY_TITLE = "只限平台管理員"
 PLATFORM_ONLY = "帳號管理、AD 設定等入口後台功能只限平台管理員。"
 PLATFORM_ONLY_DETAILS = (
-    "平台管理員是「平台緊急帳號」或「平台管理員群組」（AD）的成員。",
-    "需要使用時，請平台管理員把你的 AD 群組加入「入口後台 → AD 驗證 → 平台管理員群組」，"
-    "或用平台緊急帳號從後台登入（/admin）。",
+    "平台管理員有三種：「平台緊急帳號」、「平台管理員群組」（AD）的成員，或被個別指定為平台管理員的 AD 帳號。",
+    "需要使用時，請平台管理員在「入口後台 → 帳號管理」開啟你的帳號，按「設為平台管理員」（個別指定）；"
+    "或把你的 AD 群組加入「入口後台 → AD 驗證 → 平台管理員群組」；也可以用平台緊急帳號從後台登入（/admin）。",
+    f"主機管理員也可以在主機上執行 {PLATFORM_ADMIN_ADD_CMD}（帳號是你的 AD 帳號）。",
 )
 RELOGIN_TITLE = "請以後台身分登入"
 RELOGIN = "你目前以一般身分（前台）登入入口。入口後台需要以後台身分登入：請到後台登入頁重新登入後再操作。"
@@ -171,7 +173,8 @@ def cards():
     attention = sum(1 for p in registry.load_all().values() if not p.ok or card_state(p) in ("incompatible", "unknown")) \
         if admin else 0
     if not items:
-        admins = [u for u in User.query.filter(User.sys_admin.is_(True), User.disabled_at.is_(None),
+        admins = [u for u in User.query.filter(User.sys_admin.is_(True) | User.platform_admin.is_(True),
+                                               User.disabled_at.is_(None),
                                                User.password_hash.is_(None), ~User.username.contains("#"))
                   .order_by(User.display_name.asc().nulls_first(), User.username)]
         return render_template("welcome.html", admins=admins, real_admin=real_admin, pending=pending, admin=admin,
@@ -345,7 +348,8 @@ def _back(user=None, anchor=""):
 
 
 def _reauth(what):
-    """入口的高風險操作（系統管理員、平台管理員群組、平台緊急帳號、複製權限）前再次確認身分。通過回傳 None。"""
+    """入口的高風險操作（系統管理員、平台管理員群組、個別指定的平台管理員、平台緊急帳號、複製權限）前再次確認身分。
+    通過回傳 None。"""
     from ..auth import confirm_identity
 
     return confirm_identity(what, "admin_auth_fail")
@@ -408,7 +412,48 @@ def account(uid):
 
     return render_template("account_detail.html", tab="users", u=u, projects=projs, grants=ug, sessions=sessions,
                            last=last, audits=audits, ref=security.session_ref, my_sid=session.get(SID),
-                           emergency=grants.is_emergency(u), platform=grants.platform_admin_label(u))
+                           emergency=grants.is_emergency(u), platform=grants.platform_admin_label(u),
+                           sources=grants.platform_admin_sources(u))
+
+
+SELF_REMOVE = ("不能取消自己的個別指定（避免把自己鎖在入口後台外面）。請由另一位平台管理員操作，"
+               "或由主機管理員執行 sudo rallydrs portal platform-admin remove <帳號>。")
+
+
+@bp.post("/admin/accounts/<int:uid>/platform-admin")
+def account_platform_admin(uid):
+    """設為 / 取消個別指定的平台管理員（on=1 / on=0）：只限平台管理員（後台身分）、需要再次確認身分；
+    不能取消自己的（防自鎖）；平台緊急帳號（本機帳號）一律是平台管理員、停用的帳號不能設定。
+    AD 群組的成員身分（sys_admin）不在這裡變更（每次 AD 登入依群組判斷）。"""
+    deny = _require_platform_admin()
+    if deny:
+        return deny
+    u = _form_user(uid)
+    if "#" in u.username:
+        abort(404)
+    if request.form.get("on") not in ("0", "1"):
+        abort(400)
+    on = request.form.get("on") == "1"
+    back = redirect(url_for("portal.account", uid=u.id) + "#platform")
+    if bool(u.platform_admin) == on:
+        flash(f"{u.name} {'已經是' if on else '不是'}個別指定的平台管理員。", "success")
+        return back
+    if not on and u.id == current_user.id:
+        flash(SELF_REMOVE, "error")
+        return back
+    try:
+        grants.check_platform_admin(u, on)
+    except grants.GrantError as e:
+        flash(str(e), "error")
+        return back
+    err = _reauth("設為平台管理員" if on else "取消平台管理員")
+    if err:
+        flash(err, "error")
+        return back
+    text = grants.set_platform_admin(u, on, current_user)
+    db.session.commit()
+    flash(f"{u.name}：{text}。", "success")
+    return back
 
 
 @bp.post("/admin/accounts/grant")
@@ -466,6 +511,9 @@ def account_disable(uid):
         flash("平台緊急帳號請在「平台緊急帳號」區塊停用。", "error")
     elif on == (u.disabled_at is not None):
         pass
+    elif not on and u.platform_admin and (err := _reauth("啟用帳號（" + grants.ENABLE_RESTORES + "）")):
+        # 個別指定在停用時保留、AD 不會重新判斷：啟用等於恢復平台管理員，與設為平台管理員相同要求再次確認身分
+        flash(err, "error")
     else:
         grants.set_disabled(u, on, current_user)
         db.session.commit()

@@ -13,7 +13,8 @@ from test_portal_app import P, _mk
 
 ENGLISH = ("Forbidden", "You don't have the permission", "Not Found", "The requested URL was not found")
 PLATFORM_ONLY = ("帳號管理、AD 設定等入口後台功能只限平台管理員", "平台緊急帳號", "平台管理員群組",
-                 "入口後台 → AD 驗證 → 平台管理員群組")
+                 "入口後台 → AD 驗證 → 平台管理員群組", "個別指定", "入口後台 → 帳號管理",
+                 "sudo rallydrs portal platform-admin add &lt;帳號&gt;")
 
 
 def _no_english(html):
@@ -84,7 +85,9 @@ def test_member_gets_platform_admin_only_notice(portal_app, front):
             assert "data-logout" not in card and "登出並改由後台登入" not in card
         else:  # 以後台身分登入的人開 /admin 會回到卡片頁：先以 POST 登出（data-logout）再到後台登入頁
             assert '<a class="button secondary" href="/logout?to=admin" data-logout>登出並改由後台登入</a>' in card
-        assert "li.dahua" not in html and "李大華" not in html and "platform-admin" not in html
+        # 不列出任何帳號（平台緊急帳號預設名稱 platform-admin 與主機指令 rallydrs portal platform-admin 同名，先去掉指令）
+        bare = html.replace("rallydrs portal platform-admin add", "")
+        assert "li.dahua" not in bare and "李大華" not in bare and "platform-admin" not in bare
         _no_english(html)
         with b.c.session_transaction() as s:
             assert "login_return" not in s

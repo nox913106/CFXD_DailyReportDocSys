@@ -1,7 +1,11 @@
 """入口端：專案權限（portal_grant）的規則、版本號與保護。
 
 - 平台緊急帳號：role=admin、有本機密碼、沒有停用（帳號不含 #）。以 admin 角色進入每個登記的專案（D-10）。
-- 平台管理員：平台緊急帳號，或屬於「平台管理員群組」的 AD 帳號（user.sys_admin，每次 AD 登入重新判斷）。
+- 平台管理員（沒有停用，三種來源，效果相同）：
+  (a) 平台緊急帳號；
+  (b) 屬於「平台管理員群組」的 AD 帳號（user.sys_admin，每次 AD 登入重新判斷，群組變更時清除）；
+  (c) 個別指定的 AD 帳號（user.platform_admin，v5.5.0；由平台管理員在帳號管理或主機指令設定，群組的判斷永遠不會清除）。
+  平台管理員身分只決定入口後台；專案的權限仍是 portal_grant（只有平台緊急帳號在每個專案都是本機緊急帳號）。
 - 一般 AD 帳號（role=member）：每個專案一筆 portal_grant（角色 + 系統管理員）；沒有這筆 = 沒有權限。
 - 每次變更：該筆 gver + 1（專案的工作階段在下一次向入口確認時失效、以新角色重新進入），該專案的名單版本
   portal_project.rev + 1（專案維護服務看到後重新同步成員名單）。
@@ -19,12 +23,33 @@ def is_emergency(user):
             and user.disabled_at is None)
 
 
-def platform_admin_label(user):
+SOURCE_EMERGENCY = "平台緊急帳號"
+SOURCE_GROUP = "AD 群組"
+SOURCE_INDIVIDUAL = "個別指定"
+
+
+def platform_admin_sources(user):
+    """這個帳號目前是平台管理員的來源（依序：平台緊急帳號、AD 群組、個別指定）；不是平台管理員（含停用）時是空的。
+    user 可以是 User 或 _real 的資料列。"""
+    if user is None or user.disabled_at is not None:
+        return []
     if is_emergency(user):
-        return "平台緊急帳號"
-    if user.sys_admin and user.disabled_at is None:
-        return "AD 群組"
-    return ""
+        return [SOURCE_EMERGENCY]
+    out = []
+    if user.sys_admin:
+        out.append(SOURCE_GROUP)
+    if getattr(user, "platform_admin", False):
+        out.append(SOURCE_INDIVIDUAL)
+    return out
+
+
+def platform_admin_label(user):
+    """「平台緊急帳號」「AD 群組」「個別指定」「AD 群組、個別指定」或空字串。"""
+    return "、".join(platform_admin_sources(user))
+
+
+def is_platform_admin(user):
+    return bool(platform_admin_sources(user))
 
 
 def grants_of(user):
@@ -36,8 +61,8 @@ def _real(user):
     """資料庫中的角色與旗標（前台登入的降級只改了這次請求的物件，見 models.load_user）。"""
     if user.id is None:  # 這次登入才建立的帳號
         db.session.flush()
-    row = db.session.query(User.role, User.sys_admin, User.password_hash, User.disabled_at, User.username).filter(
-        User.id == user.id).one()
+    row = db.session.query(User.role, User.sys_admin, User.platform_admin, User.password_hash, User.disabled_at,
+                           User.username).filter(User.id == user.id).one()
     return row
 
 
@@ -70,7 +95,7 @@ def backoffice_ok(user):
         return False
     if real.role == "admin" and real.password_hash:
         return True
-    if real.sys_admin:
+    if real.sys_admin or real.platform_admin:  # 平台管理員（AD 群組或個別指定）
         return True
     regs = {p.code: p for p in registry.projects()}
     for g in PortalGrant.query.filter_by(user_id=user.id):
@@ -81,10 +106,10 @@ def backoffice_ok(user):
 
 
 def pending_query():
-    """等待開通：AD 帳號（member）、沒有任何專案權限、沒有停用、不是平台管理員。"""
+    """等待開通：AD 帳號（member）、沒有任何專案權限、沒有停用、不是平台管理員（AD 群組或個別指定）。"""
     has = db.session.query(PortalGrant.id).filter(PortalGrant.user_id == User.id).exists()
     return User.query.filter(User.role == "member", User.disabled_at.is_(None), ~User.username.contains("#"),
-                             User.sys_admin.isnot(True), ~has)
+                             User.sys_admin.isnot(True), User.platform_admin.isnot(True), ~has)
 
 
 def new_epoch():
@@ -205,12 +230,90 @@ def apply(user, proj, new, actor, action="grant_set"):
     return text
 
 
+ENABLE_RESTORES = "恢復平台管理員（個別指定）"
+
+
 def set_disabled(user, disabled, actor):
-    """停用 / 啟用 AD 帳號：撤銷入口的工作階段、該帳號有權限的專案名單版本 + 1。"""
+    """停用 / 啟用 AD 帳號：撤銷入口的工作階段、該帳號有權限的專案名單版本 + 1。
+    個別指定（platform_admin）停用時保留（AD 不會重新判斷，啟用時恢復）：停用與啟用這種帳號時稽核註明、送 Teams
+    「平台管理員變更」；網頁啟用前要求再次確認身分（views.account_disable）。"""
     user.disabled_at = datetime.now() if disabled else None
     if disabled:
         revoke_portal_sessions(user.id)
     for code in grants_of(user):
         bump_rev(code)
-    _audit(actor, "user_disable" if disabled else "user_enable", user.username,
-           "停用帳號（入口與所有專案的登入立即失效）" if disabled else "啟用帳號")
+    if disabled:
+        text = "停用帳號（入口與所有專案的登入立即失效）"
+        extra = "；個別指定的平台管理員保留，啟用時恢復" if user.platform_admin else ""
+    else:
+        text = "啟用帳號"
+        extra = "；" + ENABLE_RESTORES if user.platform_admin else ""
+    _audit(actor, "user_disable" if disabled else "user_enable", user.username, text + extra)
+    if user.platform_admin:
+        from .. import teams
+
+        what = ("停用帳號，暫時不是平台管理員（個別指定保留）" if disabled else f"啟用帳號，{ENABLE_RESTORES}")
+        teams.portal_event("p_platform_admin", username=user.username, detail=f"{user.username}：{what}",
+                           actor=getattr(actor, "name", "") or "主機指令")
+
+
+# ---------------------------------------------------------------- 個別指定的平台管理員（v5.5.0）
+
+
+def check_platform_admin(user, on):
+    """設為（on=True）/ 取消個別指定前的檢查（網頁與主機指令共用）。不能指定時 GrantError。
+    已有旗標時一律可以取消（例如舊版殘留在後來改成本機帳號的資料列上），不會留下取消不了的旗標。"""
+    if not on and user.platform_admin:
+        return
+    if "#" in user.username:
+        raise GrantError("這個帳號不能設定平台管理員。")
+    if user.password_hash or user.kind == "local":
+        if user.disabled_at is not None:
+            raise GrantError(f"{user.username} 是已停用的本機帳號，不能設定平台管理員。")
+        raise GrantError(f"{user.username} 是平台緊急帳號（本機帳號），一律是平台管理員，不需要個別指定。")
+    if user.role == "admin":  # 沒有密碼的 admin 列（入口名單或救援帳號）：不是平台管理員
+        raise GrantError(f"{user.username} 是保留的帳號，不能設定平台管理員。")
+    if on and user.disabled_at is not None:
+        raise GrantError(f"{user.username} 已停用，請先啟用帳號再設為平台管理員。")
+
+
+def set_platform_admin(user, on, actor, host_user=None):
+    """設定個別指定的旗標，寫稽核（platform_admin）與 Teams 通知（p_platform_admin）。回傳說明或 None（沒有變更）。
+    actor=None 表示主機指令（host_user 是執行的主機帳號）。取消後不再是平台管理員時，security._on_flush 撤銷這個帳號的
+    入口工作階段（後台與一般；專案在下一次向入口確認時一併登出），與失去平台管理員群組相同。呼叫端 commit。"""
+    check_platform_admin(user, on)
+    if bool(user.platform_admin) == bool(on):
+        return None
+    user.platform_admin = bool(on)
+    if on:
+        text = "個別指定為平台管理員"
+    else:
+        if user.disabled_at is not None or "#" in user.username:
+            rest = "（帳號已停用）"
+        elif is_emergency(user):
+            rest = "（仍是平台管理員：平台緊急帳號）"
+        elif user.sys_admin:
+            rest = "（仍是平台管理員：AD 群組）"
+        else:
+            rest = "（不再是平台管理員，入口的工作階段已撤銷）"
+        text = "取消個別指定的平台管理員" + rest
+    who = (actor.name if actor is not None else f"主機指令（{host_user or 'root'}）")
+    detail = text + ("" if actor is not None else f"；主機使用者 {host_user or 'root'}")
+    _audit(actor, "platform_admin", user.username, detail)
+    from .. import teams
+
+    teams.portal_event("p_platform_admin", username=user.username, actor=who, detail=f"{user.username}：{text}")
+    return text
+
+
+def platform_admins():
+    """目前生效的平台管理員與停用但仍有旗標的帳號：[(User, 來源清單)]，依帳號排序（主機指令 list、健康檢查）。"""
+    q = User.query.filter((User.role == "admin") | User.sys_admin.is_(True) | User.platform_admin.is_(True))
+    out = []
+    for u in q.order_by(User.username):
+        if "#" in u.username:
+            continue
+        if u.role == "admin" and not u.password_hash:
+            continue  # 沒有密碼的 admin 列（入口名單或救援帳號），不是平台管理員
+        out.append((u, platform_admin_sources(u)))
+    return out

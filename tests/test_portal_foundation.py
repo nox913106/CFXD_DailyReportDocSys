@@ -1,4 +1,4 @@
-"""v5.2.0 基礎：Alembic 版本 v5_2_0_portal 與之後的 v5_3_0_access_gate（升級、降級、再升級）、命名與保留代號、EXTRA_DEFAULTS、
+"""v5.2.0 基礎：Alembic 版本 v5_2_0_portal 與之後的 v5_3_0_access_gate、v5_5_0_platform_admin（升級、降級、再升級）、命名與保留代號、EXTRA_DEFAULTS、
 還原備份後清除登入中的工作階段（網頁還原、主機指令 restore-backup、SQLite 轉入）。"""
 
 import os
@@ -14,7 +14,7 @@ PW = "a-very-long-pass"
 OK = {"auth_username": "sysadmin", "auth_password": PW}
 PORTAL_TABLES = {"portal_grant", "portal_project", "ticket_issue", "entry_ticket", "rescue_token"}
 SESSION_COLS = {"psid", "via", "backoffice", "gver", "idle_s", "abs_until", "grace_s", "portal_ok_at"}
-USER_COLS = {"portal_uid", "kind", "disabled_at", "synced_at"}
+USER_COLS = {"portal_uid", "kind", "disabled_at", "synced_at", "platform_admin"}
 
 
 # ---------------------------------------------------------------- 資料庫結構
@@ -32,7 +32,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("DATABASE_URL", url)
     app = create_app({"TESTING": True, "DR_SKIP_DB_CHECK": True})
-    assert head_revision() == "v5_3_0_access_gate"
+    assert head_revision() == "v5_5_0_platform_admin"
 
     def state():
         db.session.remove()
@@ -46,7 +46,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     with app.app_context():
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_3_0_access_gate" and PORTAL_TABLES <= tables and "gate_hit" in tables
+        assert rev == "v5_5_0_platform_admin" and PORTAL_TABLES <= tables and "gate_hit" in tables
         assert SESSION_COLS <= cols["user_session"] and USER_COLS <= cols["user"]
         # v5.1.0 的程式（不認得新欄位）寫入的工作階段：預設值由資料庫補上
         db.session.execute(text("INSERT INTO \"user\" (username, role) VALUES ('wang.xiaoming', 'first_line')"))
@@ -66,7 +66,8 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
 
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_3_0_access_gate" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
+        assert rev == "v5_5_0_platform_admin" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
+        assert "platform_admin" in cols["user"]
         db.session.remove()
         db.engine.dispose()
 

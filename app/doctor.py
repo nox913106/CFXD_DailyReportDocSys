@@ -485,15 +485,29 @@ def _portal_kind_items(out):
     now = datetime.now()
     groups = sysconf.get("platform_admin_group") or []
     emergency = [u for u in User.query.filter(User.role == "admin", User.password_hash.isnot(None)) if grants.is_emergency(u)]
-    if groups or emergency:
-        _item(out, g, "平台管理員", "ok", ("平台管理員群組 " + "；".join(groups) if groups else "未設定平台管理員群組")
-              + f"；平台緊急帳號 {len(emergency)} 個")
+    # 平台管理員的三種來源（v5.5.0）：平台緊急帳號、AD 群組（最後一次 AD 登入時是群組成員）、個別指定
+    active = [src for _u, src in grants.platform_admins() if src]
+    n_group = sum(1 for src in active if grants.SOURCE_GROUP in src)
+    n_ind = sum(1 for src in active if grants.SOURCE_INDIVIDUAL in src)
+    n_ad = sum(1 for src in active if grants.SOURCE_EMERGENCY not in src)
+    counts = (f"平台緊急帳號 {len(emergency)} 個；AD 群組 {n_group} 位"
+              + (f"（平台管理員群組 {'；'.join(groups)}）" if groups else "（未設定平台管理員群組）")
+              + f"；個別指定 {n_ind} 位")
+    add_fix = (("以平台緊急帳號登入入口後台 → 帳號管理 → 開啟該 AD 帳號 →「設為平台管理員」，或在主機執行 "
+                if emergency else "在主機執行 ")
+               + "sudo rallydrs portal platform-admin add <帳號>"
+               + ("" if groups else "；也可以在 AD 驗證設定平台管理員群組"))
+    if not emergency and not n_ad and not groups:
+        _item(out, g, "平台管理員", "fail", "沒有平台管理員群組、個別指定的平台管理員，也沒有平台緊急帳號：沒有人能管理入口",
+              "sudo rallydrs portal flask create-admin --username platform-admin；"
+              "sudo rallydrs portal platform-admin add <帳號>")
+    elif not n_ad:
+        who = ("只有平台緊急帳號能管理入口" if emergency
+               else "目前沒有可用的平台管理員（群組成員以 AD 從後台登入後才生效）")
+        _item(out, g, "平台管理員", "warn", counts + "：沒有 AD 帳號的平台管理員，" + who
+              + ("（群組成員要先以 AD 從後台登入一次）" if groups and emergency else ""), add_fix)
     else:
-        _item(out, g, "平台管理員", "fail", "沒有平台管理員群組，也沒有平台緊急帳號：沒有人能管理入口",
-              "sudo rallydrs portal flask create-admin --username platform-admin")
-    if not groups and emergency:
-        _item(out, g, "平台管理員群組", "warn", "尚未設定：只有平台緊急帳號能管理入口",
-              "以平台緊急帳號登入 → 系統設定 → AD 驗證 → 平台管理員群組")
+        _item(out, g, "平台管理員", "ok", counts)
     if not emergency:
         _item(out, g, "平台緊急帳號", "alert", "沒有平台緊急帳號：AD 無法使用時沒有人能登入入口後台",
               "sudo rallydrs portal flask create-admin --username platform-admin")

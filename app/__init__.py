@@ -532,10 +532,11 @@ def create_app(config=None):
             db.session.rollback()
             return {"status": "error", "project": project, **extra}, 503
 
-    from .cli import register_cli, register_portal_cli, register_portal_kind_cli
+    from .cli import register_cli, register_platform_admin_cli, register_portal_cli, register_portal_kind_cli
 
     register_cli(app)
     register_portal_cli(app)
+    register_platform_admin_cli(app)  # 專案也註冊：執行時說明只能在平台入口使用
     if kind == "portal":
         register_portal_kind_cli(app)
 

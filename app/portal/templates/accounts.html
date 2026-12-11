@@ -5,7 +5,9 @@
 <section class="card">
   <h3>帳號管理</h3>
   <p class="hint">同一個帳號在各專案的角色與系統管理員在這裡設定，變更後各專案的工作階段在下一個請求就以新角色重新進入。
-    AD 帳號首次登入後出現在「等待開通」。系統管理員只能指派給可擔任的角色；變更系統管理員請開啟帳號頁面（需要再次確認身分）。</p>
+    AD 帳號首次登入後出現在「等待開通」。系統管理員只能指派給可擔任的角色；變更系統管理員請開啟帳號頁面（需要再次確認身分）。
+    「平台管理員」欄是入口後台的使用資格與來源：平台緊急帳號、AD 群組（平台管理員群組）、個別指定；
+    個別指定在帳號頁面的「平台管理員」設定。</p>
   {% if pending %}<div class="flash" id="pending">等待開通（{{ pending|length }}）：{% for r in pending %}<a href="{{ url_for('portal.account', uid=r.u.id) }}"><strong>{{ r.u.name }}</strong></a>（{{ r.u.username }}）{{ '、' if not loop.last }}{% endfor %}。</div>{% endif %}
   <form method="get" class="filters">
     <label>專案<select name="project"><option value="">全部</option>{% for p in projects %}<option value="{{ p.code }}" {{ 'selected' if f.project == p.code }}>{{ p.name }}</option>{% endfor %}</select></label>

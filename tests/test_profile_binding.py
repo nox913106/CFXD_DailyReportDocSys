@@ -385,9 +385,9 @@ def test_alembic_head_unchanged():
     versions = os.path.join(ROOT, "migrations", "versions")
     files = sorted(f for f in os.listdir(versions) if f.endswith(".py"))
     # v5.1.0（文件格式設定檔）不需要結構變更；v5.2.0 加平台入口；之後加直接訪問閘門的 gate_hit
-    # （見 test_portal_foundation.py）
-    assert files == ["v5_0_0_baseline.py", "v5_2_0_portal.py", "v5_3_0_access_gate.py"]
-    assert head_revision() == "v5_3_0_access_gate"
+    # （見 test_portal_foundation.py）；v5.5.0 加個別指定的平台管理員 user.platform_admin
+    assert files == ["v5_0_0_baseline.py", "v5_2_0_portal.py", "v5_3_0_access_gate.py", "v5_5_0_platform_admin.py"]
+    assert head_revision() == "v5_5_0_platform_admin"
 
 
 def test_autogenerate_empty(app):

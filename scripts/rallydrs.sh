@@ -31,6 +31,9 @@
 #   rallydrs portal stop | start                       暫停入口（https://<網域>/ 改顯示替代頁）/ 恢復
 #   rallydrs portal remove [--purge] [--yes]           移除入口（所有專案都是本機登入時）
 #   rallydrs portal rescue-link [--user U] [--admin]   入口的一次性救援登入連結
+#   rallydrs portal platform-admin add <帳號> | remove <帳號> | list
+#                                            個別指定的平台管理員（AD 帳號；不受平台管理員群組影響）：add 帳號不存在時預先建立、
+#                                            remove 只取消個別指定（AD 群組、平台緊急帳號不變）、list 列出所有平台管理員與來源
 #   rallydrs portal flask <指令…>                       例如 flask create-admin --username <帳號>（平台緊急帳號）
 #
 # 專案（--project <代號>，代號為 2～16 個小寫英數字、英文字母開頭）：
@@ -3034,6 +3037,28 @@ portal_db_q() {  # portal_db_q <SQL>：入口資料庫的查詢結果（無法�
   psql_q "$1" "rallydrs_$PORTAL_CODE" 2>/dev/null || true
 }
 
+# 平台管理員的三種來源（v5.5.0，與 app/portal/grants.platform_admin_sources 相同）：平台緊急帳號（有密碼的 admin）、
+# 平台管理員 AD 群組（sys_admin）、個別指定（platform_admin）；不含停用與改名（#）的帳號
+PLATFORM_ADMIN_WHERE="((role = 'admin' AND password_hash IS NOT NULL) OR sys_admin OR platform_admin) AND disabled_at IS NULL AND position('#' in username) = 0"
+PLATFORM_ADMIN_HELP="個別指定 AD 帳號：sudo rallydrs portal platform-admin add <帳號>；平台緊急帳號：sudo rallydrs portal flask create-admin --username <帳號>"
+
+portal_platform_admins() {  # 入口的平台管理員人數（無法查詢時空白；入口還沒升級到 v5.5.0 時不含個別指定）
+  local n
+  n="$(portal_db_q "SELECT count(*) FROM \"user\" WHERE $PLATFORM_ADMIN_WHERE")"
+  [[ -n "$n" ]] || n="$(portal_db_q "SELECT count(*) FROM \"user\" WHERE ((role = 'admin' AND password_hash IS NOT NULL) OR sys_admin) AND disabled_at IS NULL AND position('#' in username) = 0")"
+  echo "$n"
+}
+
+portal_no_group_note() {  # portal install 摘要：沒有設定平台管理員 AD 群組時的說明（依個別指定的人數）
+  local n
+  n="$(portal_db_q "SELECT count(*) FROM \"user\" WHERE platform_admin AND role <> 'admin' AND password_hash IS NULL AND disabled_at IS NULL AND position('#' in username) = 0")"
+  if [[ "$n" =~ ^[1-9] ]]; then
+    echo "  ${Y}尚未設定平台管理員 AD 群組${N}：平台管理員是平台緊急帳號與個別指定的 $n 位 AD 帳號（sudo rallydrs portal platform-admin list；群組可在後台 → AD 驗證 → 平台管理員群組設定）"
+  else
+    echo "  ${Y}尚未設定平台管理員 AD 群組${N}：只有平台緊急帳號能管理入口。指定 IT 人員：後台 → 帳號管理 → 開啟帳號 →「設為平台管理員」，或 sudo rallydrs portal platform-admin add <帳號>；也可以設定群組（後台 → AD 驗證 → 平台管理員群組）"
+  fi
+}
+
 restart_and_wait() {
   systemctl restart "$P_TARGET"
   wait_healthy
@@ -3162,8 +3187,8 @@ except ValueError:
     d = {}
 print(sum(1 for m in d.get("members", []) if isinstance(m, dict) and (m.get("role") == "admin" or m.get("sa") is True)))' 2>/dev/null || echo 0)"
   [[ "$n" =~ ^[1-9] ]] || die "入口沒有任何人能管理專案 $P（沒有系統管理員授權，也沒有平台緊急帳號）：到 https://$DOMAIN/admin/accounts?project=$P 指派"
-  n="$(portal_db_q "SELECT count(*) FROM \"user\" WHERE (role = 'admin' OR sys_admin) AND disabled_at IS NULL AND position('#' in username) = 0")"
-  [[ "$n" =~ ^[1-9] ]] || die "平台入口沒有平台管理員（平台管理員 AD 群組成員或平台緊急帳號）：sudo rallydrs portal flask create-admin --username <帳號>"
+  n="$(portal_platform_admins)"
+  [[ "$n" =~ ^[1-9] ]] || die "平台入口沒有平台管理員（平台緊急帳號、平台管理員 AD 群組成員或個別指定的 AD 帳號）：$PLATFORM_ADMIN_HELP"
   info "可管理專案的帳號與平台管理員都已設定"
   probs="$(instance_domain_problems "$P")"
   [[ -z "$probs" ]] || die "入口登記資料與網域 $DOMAIN 不一致，沒有切換：$probs（sudo rallydrs portal enroll --project $P）"
@@ -3271,8 +3296,23 @@ cmd_portal_remove() {  # rallydrs portal remove [--purge] [--yes]：所有專案
 
 cmd_rescue_link() {  # rallydrs --project <p> rescue-link [--user U] [--admin] [--minutes N]（入口：rallydrs portal rescue-link）
   need_root
+  if is_portal_p; then portal_installed || die "平台入口尚未安裝：sudo rallydrs portal install"; fi
   need_project
   flask_p rescue-link "$@"
+}
+
+cmd_platform_admin() {  # rallydrs portal platform-admin add <帳號> | remove <帳號> | list：個別指定的平台管理員
+  is_portal_p || die "platform-admin 只能在平台入口使用：sudo rallydrs portal platform-admin add <帳號> | remove <帳號> | list"
+  local sub="${1:-}"
+  case "$sub" in
+    add|remove) [[ $# -eq 2 && -n "$2" && "$2" != -* ]] || die "用法：sudo rallydrs portal platform-admin $sub <帳號>（AD 帳號，例如 wang.xiaoming）" ;;
+    list) [[ $# -eq 1 ]] || die "用法：sudo rallydrs portal platform-admin list" ;;
+    *) die "用法：sudo rallydrs portal platform-admin add <帳號> | remove <帳號> | list" ;;
+  esac
+  need_root
+  portal_installed || die "平台入口尚未安裝：sudo rallydrs portal install"
+  need_project
+  flask_p platform-admin "$@"
 }
 
 cmd_audit_reconcile() {  # rallydrs audit-reconcile [--days 7] [--project p]：專案接受過、入口卻沒有發出的進入票
@@ -3413,7 +3453,7 @@ cmd_portal_install() {  # rallydrs portal install [選項]：平台入口（帳�
   echo
   echo "${G}${B}平台入口安裝完成${N}（$(( SECONDS - t0 )) 秒）"
   echo "  網址：${B}https://$DOMAIN/${N}$([[ "$TLS" == self-signed ]] && echo "（自簽憑證，瀏覽器第一次會警告）")"
-  echo "  後台：${B}https://$DOMAIN/admin${N}（平台管理員：平台管理員 AD 群組成員或平台緊急帳號）"
+  echo "  後台：${B}https://$DOMAIN/admin${N}（平台管理員：平台緊急帳號、平台管理員 AD 群組成員或個別指定的 AD 帳號）"
   ip_on && echo "  IP 備援入口（DNS 無法使用時）：https://$IP_ADDR/ 與 https://$IP_ADDR/admin（自簽憑證；登入會記「IP 備援入口登入」）"
   if [[ -n "${ADMIN_PW:-}" ]]; then
     echo "  平台緊急帳號：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}"
@@ -3422,7 +3462,7 @@ cmd_portal_install() {  # rallydrs portal install [選項]：平台入口（帳�
     echo "  平台緊急帳號：${B}$ADMIN_USER${N}（密碼是你剛設定的）"
   fi
   if [[ "$(flask_p config-get platform_admin_group 2>/dev/null | tail -n1)" =~ ^(\[\])?$ ]]; then
-    echo "  ${Y}尚未設定平台管理員 AD 群組${N}：只有平台緊急帳號能管理入口（後台 → AD 驗證 → 平台管理員群組）"
+    portal_no_group_note
   fi
   echo "  下一步："
   for p in $(projects); do
@@ -5220,7 +5260,7 @@ cmd_rollback_legacy() {
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$SELF" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
-PORTAL_SELF_CMDS="install upgrade web-upgrade _post_upgrade backup restore restart status doctor check flask rescue-link stop start remove"
+PORTAL_SELF_CMDS="install upgrade web-upgrade _post_upgrade backup restore restart status doctor check flask rescue-link platform-admin stop start remove"
 
 main_portal() {  # rallydrs portal <指令>（--project 是 enroll / rotate-key / import 的對象專案）
   local sub="${1:-}"
@@ -5260,6 +5300,7 @@ run_instance_cmd() {  # run_instance_cmd <指令> 參數…：專案或平台入
     doctor|check) need_root; cmd_doctor ;;
     flask) need_root; need_project; flask_p "$@" ;;
     rescue-link) cmd_rescue_link "$@" ;;
+    platform-admin) cmd_platform_admin "$@" ;;
     template) is_portal_p && die "平台入口沒有 CheckList 範本"; cmd_template "$@" ;;
     profile) is_portal_p && die "平台入口沒有文件格式設定檔"; cmd_profile "$@" ;;
     pdf-verify) is_portal_p && die "平台入口沒有日報 PDF"; cmd_pdf_verify "$@" ;;

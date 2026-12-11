@@ -163,19 +163,28 @@ def _save_platform_groups(groups, c):
     err = confirm_identity("變更平台管理員群組", "admin_auth_fail")
     if err:
         return err
-    if not grants.is_emergency(current_user) and current_app.config["AUTH_MODE"] != "dev":
+    # 個別指定的平台管理員（v5.5.0）不受群組影響：操作者本人是個別指定時不必是新群組的成員
+    individual = bool(db.session.query(User.platform_admin).filter(User.id == current_user.id).scalar())
+    verified = False
+    if not grants.is_emergency(current_user) and current_app.config["AUTH_MODE"] != "dev" and not individual:
         res = ad_authenticate(current_user.username, request.form.get("auth_password", ""), c,
                               platform_groups=groups) if groups else None
         if not res or not res[2]:
             return "儲存後你將不再是平台管理員，已取消。"
+        verified = True
     sysconf.put("platform_admin_group", groups, current_user)
-    # AD 帳號的平台管理員身分只在登入時依群組判斷：群組改變後，其他 AD 平台管理員一律取消，重新登入時依新群組判斷
-    # （security._on_flush 撤銷他們的入口工作階段）；操作者本人已在上面確認是新群組的成員
+    # AD 帳號的群組來源（sys_admin）只在登入時依群組判斷：群組改變後一律取消，重新登入時依新群組判斷
+    # （不再是平台管理員的人由 security._on_flush 撤銷入口工作階段；個別指定的平台管理員不受影響）。
+    # 操作者本人已在上面確認是新群組的成員時保留
     n = 0
-    for u in User.query.filter(User.sys_admin.is_(True), User.password_hash.is_(None), User.id != current_user.id):
+    q = User.query.filter(User.sys_admin.is_(True), User.password_hash.is_(None))
+    if verified or not individual:
+        q = q.filter(User.id != current_user.id)
+    for u in q:
         u.sys_admin = False
-        n += 1
-    detail = ("；".join(groups) if groups else "清除（只有平台緊急帳號是平台管理員）") + (
+        if not u.platform_admin:
+            n += 1
+    detail = ("；".join(groups) if groups else "清除（只有平台緊急帳號與個別指定的 AD 帳號是平台管理員）") + (
         f"；{n} 位 AD 平台管理員需重新登入，依新的群組重新判斷" if n else "")
     _audit("platform_group", "平台管理員群組", detail)
     from . import teams
@@ -442,6 +451,7 @@ def local_disable(uid):
     # 不刪除（稽核紀錄、日報會參照）：清除密碼並改名，原名稱之後不會被 AD 帳號接手成系統管理員
     u.username = f"{name}#停用{u.id}"[:128]
     u.password_hash = None
+    u.platform_admin = False  # 不留下殘留的個別指定（停用的資料列不是平台管理員）
     u.set_role("member" if naming.is_portal() else "first_line")
     _audit("local_account", name, f"停用{label}")
     from . import teams
@@ -953,7 +963,7 @@ AUDIT_LABELS = {"delete_report": "刪除日報", "set_role": "變更角色", "se
                 "project_enter": "進入專案", "project_enter_denied": "拒絕進入專案", "reauth_ok": "身分確認（專案）",
                 "reauth_fail": "身分確認失敗（專案）", "grant_set": "專案權限", "grant_copy": "複製權限",
                 "user_create": "建立帳號", "user_disable": "停用帳號", "user_enable": "啟用帳號",
-                "platform_group": "平台管理員群組", "import_accounts": "匯入帳號", "import_login_config": "匯入登入設定",
+                "platform_group": "平台管理員群組", "platform_admin": "平台管理員（個別指定）", "import_accounts": "匯入帳號", "import_login_config": "匯入登入設定",
                 "admin_auth_fail": "後台身分確認失敗", "tls_request": "要求更換憑證", "tls_apply": "套用憑證",
                 # 直接訪問一律轉到入口（app/access_gate.py）
                 "suspicious_access": "疑似異常連線", "session_expired": "工作階段過期",

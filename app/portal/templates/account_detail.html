@@ -13,12 +13,65 @@
     <tr><th>狀態</th><td>{% if u.disabled_at %}已停用（{{ u.disabled_at.strftime('%Y-%m-%d %H:%M') }}）{% else %}正常{% endif %}</td></tr>
   </table>
   {% if not u.password_hash and u.id != current_user.id %}
+  {% if u.disabled_at and u.platform_admin %}
+  <p class="flash error">這個帳號是個別指定的平台管理員（停用時保留）：啟用後立即恢復平台管理員，可以使用入口後台。
+    不再需要時，請先在下方「平台管理員」取消個別指定再啟用。</p>
+  <details><summary>啟用帳號（恢復平台管理員）</summary>
+    <form method="post" action="{{ url_for('portal.account_disable', uid=u.id) }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="on" value="0">
+      <label>身分確認：你的帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
+      <label>你的密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="danger small">啟用帳號並恢復平台管理員</button>
+    </form>
+  </details>
+  {% else %}
   <form method="post" action="{{ url_for('portal.account_disable', uid=u.id) }}" class="inline" data-confirm="{{ '啟用' if u.disabled_at else '停用' }} {{ u.username }}？">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="on" value="{{ '0' if u.disabled_at else '1' }}">
     <button type="submit" class="{{ 'secondary' if u.disabled_at else 'danger' }}">{{ '啟用帳號' if u.disabled_at else '停用帳號' }}</button>
   </form>
-  <p class="hint">停用後入口與所有專案的登入立即失效；專案中的資料與紀錄保留。</p>
+  {% endif %}
+  <p class="hint">停用後入口與所有專案的登入立即失效；專案中的資料與紀錄保留。{% if u.platform_admin and not u.disabled_at %}個別指定的平台管理員停用時保留，啟用時恢復（啟用需要再次確認身分）。{% endif %}</p>
+  {% endif %}
+</section>
+
+<section class="card" id="platform">
+  <h3>平台管理員</h3>
+  <p class="hint">平台管理員可以使用入口後台（帳號管理、AD 驗證等）。來源有三種，任一種成立就是平台管理員：
+    平台緊急帳號（本機帳號）、平台管理員群組（AD，每次 AD 登入時依群組判斷）、個別指定（在這裡或主機指令設定，群組的判斷不會清除）。
+    平台管理員身分不影響各專案的權限。</p>
+  <table class="list kv">
+    <tr><th>目前</th><td>{{ platform or '不是平台管理員' }}</td></tr>
+    {% if emergency or u.password_hash %}
+    <tr><th>平台緊急帳號</th><td>{% if u.disabled_at %}是，但已停用（不是平台管理員）{% else %}是（本機帳號一律是平台管理員，不需要個別指定）{% endif %}</td></tr>
+    {% else %}
+    <tr><th>AD 群組</th><td>{% if u.sys_admin %}是（最後一次 AD 登入時是平台管理員群組的成員）{% else %}否{% endif %}
+      <span class="hint">（唯讀：依 AD 群組判斷，在「入口後台 → AD 驗證 → 平台管理員群組」設定）</span></td></tr>
+    <tr><th>個別指定</th><td>{{ '是' if u.platform_admin else '否' }}
+      {% if u.platform_admin and u.disabled_at %}<span class="hint">（帳號已停用，暫時不是平台管理員；啟用時恢復）</span>{% endif %}
+      {% if u.platform_admin and u.sys_admin %}<span class="hint">（取消個別指定後，仍因 AD 群組是平台管理員）</span>{% endif %}</td></tr>
+    {% endif %}
+  </table>
+  {% if not (emergency or u.password_hash) %}
+    {% if u.platform_admin and u.id == current_user.id %}
+    <p class="hint">不能取消自己的個別指定（避免把自己鎖在入口後台外面）；請由另一位平台管理員操作，或由主機管理員執行
+      <code>sudo rallydrs portal platform-admin remove {{ u.username }}</code>。</p>
+    {% elif u.disabled_at and not u.platform_admin %}
+    <p class="hint">帳號已停用，請先啟用帳號再設為平台管理員。</p>
+    {% else %}
+    <details><summary>{{ '取消平台管理員（個別指定）' if u.platform_admin else '設為平台管理員' }}</summary>
+      <form method="post" action="{{ url_for('portal.account_platform_admin', uid=u.id) }}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="on" value="{{ '0' if u.platform_admin else '1' }}">
+        {% if u.platform_admin %}<p class="hint">{% if u.sys_admin %}取消後仍因 AD 群組是平台管理員。{% else %}取消後 {{ u.username }} 不再是平台管理員，入口的工作階段立即失效（各專案在下一次向入口確認時一併登出）。{% endif %}</p>
+        {% else %}<p class="hint">設定後 {{ u.username }} 可以使用入口後台（帳號管理、AD 驗證等），不受平台管理員群組變更影響。{% if not u.last_login %}帳號還沒登入過：首次以 AD 登入後台即可使用。{% endif %}</p>{% endif %}
+        <label>身分確認：你的帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" required></label>
+        <label>你的密碼<input name="auth_password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="{{ 'danger' if u.platform_admin else '' }} small">{{ '取消平台管理員' if u.platform_admin else '設為平台管理員' }}</button>
+      </form>
+    </details>
+    {% endif %}
   {% endif %}
 </section>
 

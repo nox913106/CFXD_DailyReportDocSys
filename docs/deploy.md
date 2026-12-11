@@ -90,6 +90,9 @@ sudo rallydrs --project cfxd install --name "CFXD SLA"
 - AD 設定、允許登入的群組、登入安全與緊急帳號都在入口（`--ldap-url`、`--ad-domain`、`--base-dn`、`--required-group`、`--admin-user`
   是 `portal install` 的選項；入口已安裝時給專案 `install` 會被拒絕「已移到入口」）。
 - `--platform-group` 可省略（只有平台緊急帳號能管理入口，健康檢查列為注意），之後在入口後台「AD 驗證」設定。群組 DN 不要寫進 repo。
+- 平台管理員有三種來源：平台緊急帳號、平台管理員群組（AD，每次 AD 登入重新判斷）、個別指定的 AD 帳號（群組的判斷不會清除）。
+  沒有設定群組時，用平台緊急帳號登入入口後台 → 帳號管理 → 開啟 IT 人員的 AD 帳號 →「設為平台管理員」，或在主機執行
+  `sudo rallydrs portal platform-admin add <帳號>`（帳號不存在時預先建立）。說明見 [portal.md](portal.md)「平台管理員」。
 
 同一台主機再加一個專案（連接埠從 8101 起自動分配，不重複）：
 
@@ -151,6 +154,8 @@ sudo rallydrs portal rotate-key --project <p> | --all      # 更換進入票金�
 sudo rallydrs portal stop | start                          # 暫停入口（drs. 顯示靜態替代頁）/ 恢復
 sudo rallydrs portal remove [--purge] [--yes]              # 移除入口（所有專案都已退回本機登入時）
 sudo rallydrs portal rescue-link [--user U] [--admin]      # 入口的一次性救援連結
+sudo rallydrs portal platform-admin add <帳號> | remove <帳號> | list   # 個別指定的平台管理員（AD 帳號）與清單
+# 從 v5.5.0 以前升級時：rallydrs portal upgrade 只更新程式，主機上的 rallydrs 指令要再執行 sudo rallydrs host-setup 才認得 platform-admin
 sudo rallydrs --project <p> portal-enable | portal-disable # 專案改用入口登入 / 退回本機登入
 sudo rallydrs --project <p> rescue-link [--user U] [--admin] [--minutes N]   # 專案的一次性救援連結（預設 10 分鐘，最多 60）
 ```
@@ -271,8 +276,8 @@ cd / && rm -rf $W
 | 已停用（`#停用`） | 略過 |
 | 同名但 AD / 本機類型不同 | 略過並列出原因 |
 
-可重跑（已存在的授權不變；`--overwrite` 改成專案目前的角色）。表格最後列出專案的系統管理員中不在平台管理員群組的人
-（他們仍是 CFXD 的系統管理員，但不能管理入口）。入口記「匯入帳號」，專案記一筆主機操作。
+可重跑（已存在的授權不變；`--overwrite` 改成專案目前的角色）。表格最後列出專案的系統管理員中不是平台管理員的人
+（他們仍是 CFXD 的系統管理員，但不能管理入口；需要時加入平台管理員群組，或 `sudo rallydrs portal platform-admin add <帳號>`）。入口記「匯入帳號」，專案記一筆主機操作。
 
 **`portal-enable` 先檢查，全部通過才切換**：入口網站正常、專案的金鑰已登記且公鑰相符、以專案帳號（加上 `rallydrs_portalc` 群組）
 能連到內部 API、兩邊有共同的進入票版本、入口有人能管理這個專案（系統管理員授權或平台緊急帳號）、入口至少有一位平台管理員、
@@ -297,6 +302,7 @@ cd / && rm -rf $W
 | 入口暫停對外 | `sudo rallydrs portal stop` | `drs.rallytech.com.tw` 顯示靜態替代頁；入口登入的專案在寬限時間後需要救援連結或 `portal-disable` |
 | 移除入口 | `sudo rallydrs portal remove [--purge]` | 只有所有專案都已退回本機登入時可以；刪除金鑰與各專案的 `portal.pub`，`--purge` 另外刪除入口的資料庫、資料與程式（備份保留） |
 | 專案程式退回 v5.1.0 | 只限本機登入（入口登入時先 `portal-disable`）：以目前 v5.2.0 的程式執行 `sudo rallydrs --project cfxd flask db downgrade v5_0_0_baseline`，再換回 v5.1.0 的程式。順序不能顛倒：v5.1.0 的程式只接受自己的資料庫版本，在 v5.2.0 的結構上拒絕啟動 | 資料庫回到 v5.1.0 的結構 |
+| 程式從 v5.5.0 退回 v5.4.x | v5.5.0 的資料庫版本 `v5_5_0_platform_admin` 套用在入口與每一個專案，v5.4.x 的程式在這個結構上拒絕啟動。先記下個別指定的平台管理員（`sudo rallydrs portal platform-admin list`），再以目前 v5.5.0 的程式對入口與每個專案執行 `sudo rallydrs portal flask db downgrade v5_3_0_access_gate`、`sudo rallydrs --project <p> flask db downgrade v5_3_0_access_gate`，之後才換回 v5.4.x 的程式。順序不能顛倒 | 刪除 `user.platform_admin`：**個別指定的平台管理員全部取消**，入口只剩平台緊急帳號與平台管理員 AD 群組；沒有設定群組時只有平台緊急帳號能管理入口（退回前先設定群組，或之後用平台緊急帳號管理） |
 | 主機退回 v4 | `portal remove` 之後 `rollback-legacy` | 入口安裝時 `rollback-legacy` 拒絕 |
 
 v5.2.0 不刪除專案的密碼雜湊、專案的 AD 設定與登入失敗紀錄（退回用）；入口正式使用一段時間後再移除（見 TODO.md）。

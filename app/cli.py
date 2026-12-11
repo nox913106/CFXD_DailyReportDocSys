@@ -480,12 +480,137 @@ def register_cli(app):
             db.session.add(user)
         user.set_role("admin")
         user.password_hash = generate_password_hash(password)
+        detail = "create-admin 指令"
         if naming.is_portal():  # 平台入口：平台緊急帳號
             user.kind = "local"
             user.disabled_at = None
-        db.session.add(AuditLog(action="set_admin", target=username, detail="create-admin 指令"))
+            if user.platform_admin:  # 預先建立、個別指定過的 AD 帳號改成本機帳號：旗標不再適用，不留在資料列上
+                user.platform_admin = False
+                detail += "（原本個別指定為平台管理員，已清除；平台緊急帳號一律是平台管理員）"
+        db.session.add(AuditLog(action="set_admin", target=username, detail=detail))
         db.session.commit()
         click.echo(f"{'平台緊急帳號' if naming.is_portal() else '系統管理員'} {username} 已設定。請妥善保管密碼，平時不要使用此帳號。")
+
+
+# ---------------------------------------------------------------- 平台入口（v5.5.0）：個別指定的平台管理員
+
+
+def _host_user():
+    import os
+
+    return os.environ.get("SUDO_USER") or "root"
+
+
+def _need_portal(sub):
+    from . import naming
+
+    if not naming.is_portal():
+        raise click.ClickException(f"這個指令只能在平台入口執行：sudo rallydrs portal platform-admin {sub}"
+                                   "（專案的系統管理員在入口的帳號管理設定）。")
+
+
+def register_platform_admin_cli(app):
+    @app.cli.group("platform-admin")
+    def platform_admin_group():
+        """平台入口：個別指定的平台管理員（sudo rallydrs portal platform-admin add|remove|list）。"""
+
+    @platform_admin_group.command("add")
+    @click.argument("username")
+    def platform_admin_add(username):
+        """把 AD 帳號個別指定為平台管理員（帳號不存在時預先建立；AD 群組的判斷不會清除）。"""
+        _need_portal("add <帳號>")
+        from . import db
+        from .admin_views import USERNAME_RE
+        from .auth import clean_username
+        from .models import AuditLog, User
+        from .portal import grants
+
+        name = clean_username(username)
+        if not USERNAME_RE.match(name or ""):
+            raise click.ClickException("帳號名稱需 3～64 個字元，只能用英數字與 . _ -（AD 帳號，不含網域）。")
+        from sqlalchemy.exc import IntegrityError
+
+        user = User.query.filter_by(username=name).first()
+        created = user is None
+        try:
+            if created:  # 與「帳號管理 → 預先建立 AD 帳號」相同：首次登入時名稱與 Email 以 AD 為準
+                user = User(username=name, kind="ad")
+                user.set_role("member")
+                db.session.add(user)
+                db.session.flush()
+                db.session.add(AuditLog(action="user_create", actor_id=None, target=name,
+                                        detail=f"預先建立 AD 帳號（主機指令 platform-admin add；主機使用者 {_host_user()}）"))
+            text = grants.set_platform_admin(user, True, None, host_user=_host_user())
+            db.session.commit()
+        except grants.GrantError as e:
+            db.session.rollback()
+            raise click.ClickException(str(e)) from None
+        except IntegrityError:  # 同時有另一個操作建立了同名帳號（AD 首次登入、另一個 add）
+            db.session.rollback()
+            raise click.ClickException(f"{name} 剛由另一個操作建立，沒有變更；請重跑同一個指令。") from None
+        if text is None:
+            click.echo(f"{name} 已經是個別指定的平台管理員，沒有變更。")
+            return
+        click.echo(f"{name}：{text}" + ("（已預先建立 AD 帳號，首次登入時名稱與 Email 以 AD 為準）" if created else "") + "。")
+        click.echo("以 AD 帳號從入口的後台登入頁（/admin）登入即可使用入口後台。")
+
+    @platform_admin_group.command("remove")
+    @click.argument("username")
+    def platform_admin_remove(username):
+        """取消個別指定（不變更 AD 群組與平台緊急帳號）。"""
+        _need_portal("remove <帳號>")
+        from . import db
+        from .auth import clean_username
+        from .models import User
+        from .portal import grants
+
+        name = clean_username(username)
+        user = User.query.filter_by(username=name).first() if name else None
+        if user is None:
+            raise click.ClickException(f"找不到帳號 {name or username}。")
+        try:
+            text = grants.set_platform_admin(user, False, None, host_user=_host_user())
+        except grants.GrantError as e:
+            db.session.rollback()
+            raise click.ClickException(str(e)) from None
+        db.session.commit()
+        still = grants.platform_admin_label(user)
+        if text is None:
+            click.echo(f"{name} 不是個別指定的平台管理員，沒有變更。"
+                       + (f"目前仍是平台管理員（{still}）。" if still else ""))
+            return
+        click.echo(f"{name}：{text}。")
+        if still:
+            click.echo(f"{name} 仍是平台管理員（{still}）；要完全移除，請把他移出平台管理員群組（AD）。")
+
+    @platform_admin_group.command("list")
+    def platform_admin_list():
+        """列出平台管理員與來源（平台緊急帳號、AD 群組、個別指定）。"""
+        _need_portal("list")
+        from .portal import grants
+
+        rows = grants.platform_admins()
+        click.echo("帳號\t名稱\t來源\t狀態")
+        active = []
+        for u, src in rows:
+            state = "已停用" if u.disabled_at is not None else ("正常" if src else "不是平台管理員")
+            if src:
+                active.append(src)
+            via = "、".join(src) or ("個別指定（已停用）" if u.platform_admin else "AD 群組（已停用）" if u.sys_admin else "")
+            click.echo(f"{u.username}\t{u.display_name or ''}\t{via}\t{state}")
+        ad = sum(1 for src in active if grants.SOURCE_EMERGENCY not in src)
+        em = len(active) - ad
+        click.echo(f"平台管理員 {len(active)} 位：平台緊急帳號 {em}、AD 帳號 {ad}"
+                   f"（AD 群組 {sum(1 for s in active if grants.SOURCE_GROUP in s)}、"
+                   f"個別指定 {sum(1 for s in active if grants.SOURCE_INDIVIDUAL in s)}）")
+        if not ad and em:
+            click.echo("注意：沒有 AD 帳號的平台管理員，只有平台緊急帳號能管理入口。"
+                       "指定：sudo rallydrs portal platform-admin add <帳號>，"
+                       "或以平台緊急帳號登入 → 帳號管理 → 帳號頁面 →「設為平台管理員」。")
+        elif not ad:
+            click.echo("注意：目前沒有可用的平台管理員，沒有人能管理入口。"
+                       "指定：sudo rallydrs portal platform-admin add <帳號>，"
+                       "或建立平台緊急帳號：sudo rallydrs portal flask create-admin --username platform-admin。")
 
 
 # ---------------------------------------------------------------- 平台入口（v5.2.0）：專案端指令（主機以 root 經 flask_p 執行）
@@ -501,7 +626,7 @@ def _portal_grant_admin(username, project):
     from .portal import grants, registry
 
     if not project:
-        raise click.ClickException("平台入口請用 --project 指定專案（平台管理員由 AD 群組或平台緊急帳號決定）。")
+        raise click.ClickException("平台入口請用 --project 指定專案（平台管理員：sudo rallydrs portal platform-admin add <帳號>）。")
     proj = registry.get(project)
     if proj is None:
         raise click.ClickException(f"專案 {project} 沒有登記。")
@@ -694,7 +819,8 @@ def register_portal_kind_cli(app):
         c = r["counts"]
         click.echo(f"{'（試算，未寫入）' if dry_run else ''}新增 {c['新增']}、合併 {c['合併']}、略過 {c['略過']}")
         if r["not_platform"]:
-            click.echo("以下專案系統管理員不是平台管理員（入口的帳號管理需由平台管理員操作，必要時加入平台管理員群組）："
+            click.echo("以下專案系統管理員不是平台管理員（入口的帳號管理需由平台管理員操作，必要時加入平台管理員群組，"
+                       "或 sudo rallydrs portal platform-admin add <帳號>）："
                        + "、".join(r["not_platform"]))
 
     @app.cli.command("import-login-config")

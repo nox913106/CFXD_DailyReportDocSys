@@ -384,6 +384,13 @@ def safe_next(url):
 # 權限變小或身分憑證變更時撤銷這個人的工作階段，舊 cookie 立刻失效：
 # 角色變更（訪客開通除外）、移除系統管理員、本機密碼變更或停用、帳號改名。
 # 自己改自己的密碼時保留目前這一個工作階段。權限變大（開通、指派系統管理員）不必重新登入。
+# 平台入口（v5.5.0）：平台管理員有兩個 AD 來源，平台管理員群組（sys_admin）與個別指定（platform_admin）。
+# 失去其中一個、另一個仍在時，仍是平台管理員（權限沒有變小），不撤銷；兩個都沒有時撤銷（專案的 platform_admin 一律 false，
+# 與 v5.4 相同：移除系統管理員就撤銷）。
+
+
+def _lost(hist):
+    return hist.has_changes() and any(hist.deleted) and not any(hist.added)
 
 
 def _revoke_needed(st):
@@ -391,9 +398,10 @@ def _revoke_needed(st):
     role = a.role.history
     if role.has_changes() and any(old not in (None, "guest") for old in role.deleted):
         return True
-    adm = a.sys_admin.history
-    if adm.has_changes() and any(adm.deleted) and not any(adm.added):
-        return True
+    if _lost(a.sys_admin.history) or _lost(a.platform_admin.history):
+        obj = st.obj()
+        if not (obj.sys_admin or obj.platform_admin or (obj.role == "admin" and obj.password_hash)):
+            return True  # 本機緊急帳號取消殘留的個別指定時仍是平台管理員，不撤銷
     return a.password_hash.history.has_changes() or a.username.history.has_changes()
 
 

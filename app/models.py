@@ -57,6 +57,9 @@ class User(UserMixin, db.Model):
     kind = db.Column(db.String(8))  # 入口：ad / local（空白 = 依 password_hash 判斷）
     disabled_at = db.Column(db.DateTime)  # 入口：AD 帳號在入口被停用的時間
     synced_at = db.Column(db.DateTime)  # 專案：最後一次由入口名單或票更新的時間
+    # v5.5.0 平台入口：個別指定的平台管理員（AD 帳號）。由平台管理員在帳號管理或主機指令設定，
+    # AD 登入時的平台管理員群組判斷（sys_admin）永遠不會清除它；專案一律是 false
+    platform_admin = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)
 
     @property
     def name(self):
@@ -79,11 +82,13 @@ class User(UserMixin, db.Model):
     @property
     def is_admin(self):
         """系統管理員：本機緊急帳號，或被指派的檔案 / 二線管理員（一線使用者即使旗標殘留也無效）。
-        平台入口（DR_KIND=portal）：平台緊急帳號（role=admin）或平台管理員（sys_admin），而且沒有被停用。"""
+        平台入口（DR_KIND=portal）：平台緊急帳號（role=admin）、平台管理員群組成員（sys_admin）或個別指定的平台管理員
+        （platform_admin），而且沒有被停用（含改名為「原名#停用<id>」的資料列）。"""
         from .naming import is_portal
 
         if is_portal():
-            return (self.role == "admin" or bool(self.sys_admin)) and self.disabled_at is None
+            return ((self.role == "admin" or bool(self.sys_admin) or bool(self.platform_admin))
+                    and self.disabled_at is None and "#" not in (self.username or ""))
         return self.role == "admin" or bool(self.sys_admin and self.role in ADMIN_ELIGIBLE_ROLES)
 
     @property
@@ -104,6 +109,7 @@ def _apply_front_downgrade(user):
 
     set_committed_value(user, "role", "first_line")
     set_committed_value(user, "sys_admin", False)
+    set_committed_value(user, "platform_admin", False)
 
 
 @login_manager.user_loader

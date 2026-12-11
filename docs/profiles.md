@@ -163,7 +163,7 @@ seed/screenshot_sections.json 截圖章節 [[代碼, 標題], …]
 7. 新專案安裝：`sudo rallydrs --project <專案> install --profile <代號> --profile-dir <目錄>`。
    用客戶範本建立幾份日報、匯出 PDF，與客戶的範例 PDF 逐頁對照。
 
-### 導入 TotalEnergies（v5.5.0）前要確認的資料
+### 導入 TotalEnergies（v5.6.0）前要確認的資料
 
 v5.1.0 已支援並以 demo 設定檔測試：單一文件編號、不計 New / Known / False 與 W+F 規則、逐欄檢查記錄、沒有說明文字、
 值班列全部必填、沒有 Jira 欄、同義詞、兩張工作表與不同位置的 Alarm Summary、不做 OCR、主機設定檔、資料庫綁定（不會寫入 CFXD 的主檔）。
@@ -173,11 +173,11 @@ v5.1.0 已支援並以 demo 設定檔測試：單一文件編號、不計 New / 
 - 範本的工作表名稱、N / W / F / Note 欄、Alarm Summary 儲存格與第一列；表頭文字；是否有 Summary 工作表、是否有 Location 欄
 - 文件編號的基準日與序號、公司代碼
 - 封面與截圖的文字、PDF 檔名與 `/Title`、截圖章節與換頁
-- 檢查項目（由客戶 Excel 轉成 `seed/checklist.json` 的工具在 v5.5.0 製作）
+- 檢查項目（由客戶 Excel 轉成 `seed/checklist.json` 的工具在 v5.6.0 製作）
 - SharePoint / Mail 預設值、是否使用追蹤表
 - OCR 讀取時鐘的位置與日期格式（依匿名截圖樣本）
 
-v5.5.0 可能需要的程式擴充（新增選填鍵，預設值讓 CFXD 維持相同，由 golden 測試保護）：封面版面座標、跨日比對以 Item 編號對應。
+v5.6.0 可能需要的程式擴充（新增選填鍵，預設值讓 CFXD 維持相同，由 golden 測試保護）：封面版面座標、跨日比對以 Item 編號對應。
 
 ## 修改設定檔
 
