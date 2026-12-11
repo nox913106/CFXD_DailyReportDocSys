@@ -10,11 +10,12 @@
   {% for it in items %}
   <section class="card project-card state-{{ it.state }}">
     <h3>{{ it.p.name }} <small class="code">{{ it.p.code }}</small></h3>
-    <p class="host">{{ it.p.host }}</p>
+    <p class="host">{{ it.p.host }}{% if it.p.ip_url %}<br><span class="hint">IP 備援：{{ it.p.ip_url[8:] }}</span>{% endif %}</p>
     <p class="role">{{ it.role }}</p>
     {% if it.state == 'ldap' %}
       <p class="hint">此專案尚未改用入口登入</p>
-      <p><a class="button secondary" href="{{ it.p.url }}/">到原網址登入</a></p>
+      {% if it.p.url_here() %}<p><a class="button secondary" href="{{ it.p.url_here() }}/">到原網址登入</a></p>
+      {% else %}<p class="hint">此專案沒有 IP 備援網址：DNS 恢復後到 {{ it.p.host }} 登入。</p>{% endif %}
     {% elif it.state == 'incompatible' %}
       <p class="hint">此專案版本與入口不相容，請洽平台管理員。</p>
     {% else %}

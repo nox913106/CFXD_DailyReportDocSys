@@ -397,6 +397,57 @@ def _domain_items(out, g, cfg):
         _item(out, g, "網址與網域", "ok", f"網域 {dom}" + ("（與 host.conf 相同）" if hc else ""))
 
 
+IP_LOGIN_WINDOW = timedelta(hours=24)
+
+
+def ip_login_summary(now=None):
+    """過去 24 小時從 IP 備援入口登入的 (次數, [帳號…])（稽核 ip_login）。"""
+    from .models import AuditLog
+
+    now = now or datetime.now()
+    rows = (AuditLog.query.filter(AuditLog.action == "ip_login", AuditLog.created_at >= now - IP_LOGIN_WINDOW)
+            .order_by(AuditLog.id.desc()).limit(500).all())
+    users = list(dict.fromkeys(r.target or "?" for r in rows))
+    return len(rows), users
+
+
+def _ip_items(out, g, ldap_urls=None):
+    """IP 備援入口（DNS 無法使用時，主機 rallydrs ip-access）：網址、24 小時內的 IP 登入、AD 網址用主機名稱的提醒。"""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    url = naming.ip_url()
+    raw = (current_app.config.get("DR_IP_URL") or "").strip()
+    if raw and not url:
+        _item(out, g, "IP 備援入口", "warn", f"DR_IP_URL={raw[:80]} 格式不正確（應為 https://<IPv4>[:<連接埠>]），IP 備援入口沒有作用",
+              "以 root 執行 sudo rallydrs ip-access on（重新寫入 app.env）")
+        return
+    if not url:
+        return
+    _item(out, g, "IP 備援入口", "ok", f"{url}/（DNS 無法使用時使用；通知與 PDF 的連結仍是網域）")
+    n, users = ip_login_summary()
+    if n:
+        shown = "、".join(users[:8]) + ("…" if len(users) > 8 else "")
+        _item(out, g, "IP 備援入口登入", "warn", f"過去 24 小時 {n} 次；帳號：{shown}",
+              "到 稽核紀錄 篩選「IP 備援入口登入」查看來源 IP；DNS 正常時應使用網域，不明的登入請確認帳號本人並通報資安")
+    else:
+        _item(out, g, "IP 備援入口登入", "ok", "過去 24 小時沒有")
+    names = []
+    for u in ldap_urls or ():
+        host = (urlsplit(u).hostname or "").strip("[]")
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            if host:
+                names.append(host)
+    if names:
+        _item(out, g, "DNS 失效時的 AD 登入", "warn",
+              f"AD 網址使用主機名稱（{'、'.join(dict.fromkeys(names))}）：DNS 無法使用時查不到網域控制站，"
+              "AD 帳號無法從 IP 備援入口登入（緊急帳號仍可登入）",
+              "在 AD 驗證設定另外加入網域控制站的 IP 位址（例如 ldaps://<網域控制站 IP>；使用 ldaps 時網域控制站的憑證要包含這個 IP，"
+              "否則憑證檢查會失敗）；並保留至少一個緊急帳號供 DNS 無法使用時登入")
+
+
 def _cookie_proxy_items(out, g, cfg):
     if cfg.get("SESSION_COOKIE_SECURE"):
         _item(out, g, "Cookie", "ok", "只經 HTTPS 傳送")
@@ -555,6 +606,11 @@ def run_portal(system=False):
     except Exception as e:  # noqa: BLE001 - 登記資料讀取失敗另有項目
         _item(out, g, "網址與網域", "warn", f"無法檢查：{str(e)[:160]}")
     try:
+        _ip_items(out, g, lc["ldap_urls"] if sysconf.ldap_configured(lc) else ())
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        _item(out, g, "IP 備援入口", "warn", f"無法檢查：{str(e)[:160]}")
+    try:
         _db_items(out, "資料庫")
     except Exception as e:  # noqa: BLE001
         db.session.rollback()
@@ -618,6 +674,12 @@ def run(system=False):
         _item(out, g, "Cookie", "warn", "COOKIE_SECURE 未開啟（以 HTTP 部署時正常）",
               f"使用 HTTPS 時在 {naming.env_file()} 設定 COOKIE_SECURE=1")
     _domain_items(out, g, cfg)
+    try:
+        # 入口登入的專案：AD 在入口檢查；IP 登入仍要列（主機救援連結可以直接從專案的 IP 連接埠登入）
+        _ip_items(out, g, lc["ldap_urls"] if mode == "ldap" and sysconf.ldap_configured(lc) else ())
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        _item(out, g, "IP 備援入口", "warn", f"無法檢查：{str(e)[:160]}")
 
     if os.environ.get("BEHIND_PROXY") == "1":
         if (os.environ.get("DR_PROXY_TOKEN") or "").strip():

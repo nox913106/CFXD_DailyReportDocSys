@@ -905,7 +905,7 @@ def test_migrate_legacy_self_update_before_strict_options(root):
     assert out.strip() == "SELF-UPDATE R B --bogus x --repo R --branch B --domain D"
     stub = 'legacy_self_update() { :; }; need_root() { :; }; lock_host() { echo LOCKED; }; P=cfxd; '
     p = run(root, stub + "cmd_migrate_legacy --bogus", check=False)
-    assert p.returncode != 0 and "不認得的選項 --bogus（--domain、--repo、--branch、--skip-dns-check）" in p.stderr
+    assert p.returncode != 0 and "不認得的選項 --bogus（--domain、--repo、--branch、--skip-dns-check、--no-legacy-host、--ip、--no-ip-access）" in p.stderr
     p = run(root, stub + "cmd_migrate_legacy --domain Bad_Domain.example", check=False)
     assert p.returncode != 0 and "格式不正確" in p.stderr and "LOCKED" not in p.stdout
     p = run(root, stub + "cmd_migrate_legacy --domain", check=False)
@@ -968,3 +968,513 @@ def test_v4_migration_guidance_mentions_domain():
     assert not bad, bad
     text = (REPO / "scripts" / "dailyreport.sh").read_text(encoding="utf-8")
     assert "沒有指定時用 drs.rallytech.com.tw" in text and "不認得 --domain" in text
+
+
+# ---------------------------------------------------------------- 舊網址不保留（migrate-legacy --no-legacy-host）
+
+
+def test_legacy_pick_hosts_no_legacy_host(root):
+    body = ('set_project cfxd; NO_LEGACY_HOST=1; LEGACY_HOSTS="old-host.example.internal"; '
+            'legacy_pick_hosts "old-host.example.internal"; echo "R=$LEGACY_HOSTS"')
+    p = run(root, body)
+    assert p.stdout.strip().splitlines()[-1] == "R="
+    assert "舊網址 old-host.example.internal 不保留（--no-legacy-host）" in p.stdout
+    out = run(root, f"set_project cfxd; load_project_conf; PORT=8102; PROXY_TOKEN={'b' * 32}; NO_LEGACY_HOST=1; "
+                    "LEGACY_HOSTS=old-host.example.internal; legacy_pick_hosts old-host.example.internal >/dev/null; "
+                    "render_project_nginx").stdout
+    assert "old-host" not in out and "return 301 https://cfxd." not in out
+
+
+def test_legacy_pick_options_precedence(root):
+    """--no-legacy-host / --ip / --no-ip-access：這次的選項 > 快照 > 建立快照前記下的 > install.conf。"""
+    def pick(args="'' '' ''", snap=""):
+        return run(root, f'set_project cfxd; SNAP="{snap}"; legacy_pick_options {args}; '
+                         'echo "$MIG_NOLEG|$MIG_IPMODE|$MIG_IP"').stdout.strip().splitlines()[-1]
+
+    assert pick() == "||"
+    add_instance(root, "cfxd", 8102, NO_LEGACY_HOST=1, MIGRATED_FROM="/opt/dailyreport")
+    assert pick() == "1||"  # 退回舊版後再轉換：install.conf 保留（rollback-legacy 不刪 /etc/rallydrs/cfxd）
+    assert pick("0 '' ''") == "0||"  # --legacy-host
+    pend = root / "var" / "lib" / "rallydrs" / ".migrate-legacy-cfxd.domain"
+    pend.parent.mkdir(parents=True, exist_ok=True)
+    pend.write_text(f"DOMAIN={AD_DOM}\nNO_LEGACY_HOST=0\nIP_MODE=on\nIP=192.0.2.10\n")
+    assert pick() == "|on|192.0.2.10"  # 記下的 0 → 保留舊網址（不是 1）
+    snap = _snap(root, snapshot=1, NO_LEGACY_HOST=1, IP_MODE="off")
+    assert pick(snap=snap) == "1|off|"
+    assert pick("'' on 198.51.100.20", snap) == "1|on|198.51.100.20"
+
+
+def test_legacy_pending_save_keeps_options(root):
+    pend = root / "var" / "lib" / "rallydrs" / ".migrate-legacy-cfxd.domain"
+    run(root, f"set_project cfxd; DOMAIN={AD_DOM}; DOMAIN_FROM=--domain; MIG_NOLEG=1; MIG_IPMODE=on; "
+              "MIG_IP=192.0.2.10; legacy_pending_save")
+    assert pend.read_text() == f"DOMAIN={AD_DOM}\nNO_LEGACY_HOST=1\nIP_MODE=on\nIP=192.0.2.10\n"
+    # 這次沒有 --domain（沿用記下的）：網域仍保留；只給 --no-ip-access
+    run(root, f"set_project cfxd; DOMAIN={AD_DOM}; DOMAIN_FROM=沿用上次; MIG_NOLEG=; MIG_IPMODE=off; MIG_IP=; "
+              "legacy_pending_save")
+    assert pend.read_text() == f"DOMAIN={AD_DOM}\nIP_MODE=off\n"
+
+
+def test_migrate_legacy_rejects_conflicting_ip_options(root):
+    _legacy(root)
+    stub = 'legacy_self_update() { :; }; need_root() { :; }; lock_host() { echo LOCKED; }; P=cfxd; '
+    p = run(root, stub + "cmd_migrate_legacy --ip 192.0.2.10 --no-ip-access", check=False)
+    assert p.returncode != 0 and "不能同時使用" in p.stderr and "LOCKED" not in p.stdout
+    p = run(root, stub + "cmd_migrate_legacy --ip 127.0.0.1", check=False)
+    assert p.returncode != 0 and "不能當連線位址" in p.stderr
+
+
+def test_tls_legacy_names_prunes_unused_names(root):
+    """自簽憑證裡不再使用的舊網址（--no-legacy-host 之後）重新產生時拿掉；公司 CA 憑證不動。"""
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS="old-host.example.internal")
+    run(root, "make_self_signed >/dev/null")
+    cert = root / "etc" / "rallydrs" / "tls" / "cert.pem"
+    names = run(root, f"cert_san_names {cert}").stdout.split()
+    assert "old-host.example.internal" in names
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS="", NO_LEGACY_HOST=1)
+    p = run(root, "tls_legacy_names")
+    assert "自簽憑證拿掉不再使用的名稱 old-host.example.internal" in p.stdout
+    names = run(root, f"cert_san_names {cert}").stdout.split()
+    assert "old-host.example.internal" not in names and DOMAIN in names and f"*.{DOMAIN}" in names
+    # 沒有變更時不重新產生
+    assert "自簽憑證" not in run(root, "tls_legacy_names").stdout
+
+
+def test_acceptance_stale_san_hint_names_a_command_that_prunes(root):
+    """acceptance.sh 對憑證上多餘名稱的提醒：指出的指令（--project <p> install 走 tls_legacy_names）真的會拿掉；
+    host-setup（ensure_tls）在憑證涵蓋網域時沿用，不會拿掉，所以不能叫人重跑 host-setup。"""
+    text = (REPO / "scripts" / "acceptance.sh").read_text(encoding="utf-8")
+    line = next(ln for ln in text.splitlines() if "憑證還有其他名稱" in ln)
+    assert "host-setup" not in line and "sudo rallydrs --project $PROJECT install" in line
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS="old-host.example.internal")
+    run(root, "make_self_signed >/dev/null")
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS="")
+    cert = root / "etc" / "rallydrs" / "tls" / "cert.pem"
+    assert "沿用" in run(root, "ensure_tls").stdout  # host-setup 的路徑：不動
+    assert "old-host.example.internal" in run(root, f"cert_san_names {cert}").stdout.split()
+    run(root, "tls_legacy_names")  # install 的路徑
+    assert "old-host.example.internal" not in run(root, f"cert_san_names {cert}").stdout.split()
+
+
+def test_docs_match_ip_access_behaviour():
+    """docs 與實際行為一致：IP 備援入口預設開啟（IP 不再一律拒絕）；IP 上的 cookie 隔離擋不住網頁指令碼（不能宣稱擋得住）；
+    分配過的連接埠不再分給其他專案；從 IP 使用救援連結也記 IP 登入。"""
+    deploy = (REPO / "docs" / "deploy.md").read_text(encoding="utf-8")
+    portal = (REPO / "docs" / "portal.md").read_text(encoding="utf-8")
+    assert "用 IP 或其他網域的名稱連線會被拒絕" not in deploy
+    assert "沒有 SNI 或其他網域一律拒絕" not in deploy
+    assert "直接用 IP 連線是「IP 備援入口」" in deploy
+    for text in (deploy, portal):
+        assert "一個站台無法替其他站台設定 cookie" not in text and "一個站台不能替其他站台設定 cookie" not in text
+        assert "共用一個 cookie 空間" in text and "document.cookie" in text
+        assert "主機救援連結" in text
+    assert "/etc/rallydrs/ip-ports" in deploy
+    assert "公司 CA 憑證不會自動更新" in deploy
+
+
+def _short_cert(root, days, cn=DOMAIN):
+    tls = root / "etc" / "rallydrs" / "tls"
+    tls.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(days), "-subj", f"/CN={cn}",
+                    "-addext", f"subjectAltName=DNS:{DOMAIN},DNS:*.{DOMAIN}", "-keyout", str(tls / "key.pem"),
+                    "-out", str(tls / "cert.pem")], check=True, capture_output=True)
+    return tls / "cert.pem"
+
+
+def test_ensure_tls_renews_expiring_self_signed(root):
+    """host-setup（ensure_tls）：網域的自簽憑證剩 30 天以內時重新產生（docs/deploy.md 的說明）；公司 CA 憑證不動。"""
+    cert = _short_cert(root, 10)
+    out = run(root, "ensure_tls").stdout
+    assert "重新產生" in out
+    assert int(run(root, f"cert_days {cert}").stdout) > 800
+    # 還有很久：沿用
+    assert "沿用" in run(root, "ensure_tls").stdout
+    # 公司 CA：不動
+    cert = _short_cert(root, 10)
+    before = cert.read_bytes()
+    hc = root / "etc" / "rallydrs" / "host.conf"
+    hc.write_text(hc.read_text().replace("TLS=self-signed", "TLS=custom"), encoding="utf-8")
+    assert "沿用" in run(root, "ensure_tls").stdout and cert.read_bytes() == before
+
+
+@pytest.mark.parametrize("conf,status,text", [
+    ({"LEGACY_HOSTS": "old-host.example.internal", "NO_LEGACY_HOST": 1}, "失敗", "設定為不保留舊網址"),
+    ({"LEGACY_HOSTS": "old-host.example.internal"}, "ok", "old-host.example.internal 轉到"),
+    ({"LEGACY_HOSTS": "", "NO_LEGACY_HOST": 1}, "ok", "不保留（--no-legacy-host）"),
+    ({"LEGACY_HOSTS": ""}, None, ""),
+])
+def test_doctor_legacy_item(root, conf, status, text):
+    """doctor 的「舊網址」：設定 --no-legacy-host 卻還有 LEGACY_HOSTS 時列為失敗（與 acceptance.sh、docs 一致）。"""
+    add_instance(root, "cfxd", 8102, **conf)
+    out = run(root, 'set_project cfxd; load_project_conf; doctor_legacy_item 專案; echo "FAIL=$N_FAIL OK=$N_OK"').stdout
+    if status is None:
+        assert "舊網址" not in out and "FAIL=0 OK=0" in out
+    elif status == "ok":
+        assert text in out and "FAIL=0 OK=1" in out
+    else:
+        assert text in out and "FAIL=1" in out and "--legacy-host" in out
+
+
+def test_install_warns_no_legacy_host_conflict():
+    body = SCRIPT.read_text(encoding="utf-8").split("\ncmd_install() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'if [[ "${NO_LEGACY_HOST:-}" == 1 && -n "$LEGACY_HOSTS" ]]; then' in body
+
+
+def test_legacy_done_options_removes_old_host(root):
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS="old-host.example.internal", MIGRATED_FROM="/opt/dailyreport")
+    stub = 'write_project_nginx() { echo "NGINX $LEGACY_HOSTS"; }; tls_legacy_names() { echo TLS; }; '
+    out = run(root, stub + "set_project cfxd; legacy_done_options 1 '' ''").stdout
+    assert "NGINX \nTLS" in out or ("NGINX" in out and "TLS" in out)
+    assert "舊網址 old-host.example.internal 不再回應" in out
+    conf = (root / "etc" / "rallydrs" / "cfxd" / "install.conf").read_text()
+    assert "LEGACY_HOSTS=''" in conf or "LEGACY_HOSTS=\n" in conf or "LEGACY_HOSTS=\"\"" in conf
+    assert "NO_LEGACY_HOST=1" in conf
+
+
+def test_legacy_done_options_custom_ca_warns_old_name_in_cert(root):
+    """公司 CA 憑證：--no-legacy-host 不會變更憑證，舊網址仍在憑證上時提醒重新申請，不說「憑證已拿掉」。"""
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS="old-host.example.internal", MIGRATED_FROM="/opt/dailyreport")
+    run(root, "make_self_signed >/dev/null")  # 當成公司 CA 簽發、包含舊網址的憑證
+    hc = root / "etc" / "rallydrs" / "host.conf"
+    hc.write_text(hc.read_text().replace("TLS=self-signed", "TLS=custom"), encoding="utf-8")
+    cert = root / "etc" / "rallydrs" / "tls" / "cert.pem"
+    before = cert.read_bytes()
+    stub = 'write_project_nginx() { echo "NGINX $LEGACY_HOSTS"; }; '
+    p = run(root, stub + "set_project cfxd; legacy_done_options 1 '' ''")
+    assert "公司 CA 憑證仍包含不再使用的舊網址 old-host.example.internal" in p.stderr
+    assert "sudo rallydrs host-tls --cert" in p.stderr
+    assert "nginx 與自簽憑證都已拿掉" not in p.stdout and "公司 CA 憑證不會自動變更" in p.stdout
+    assert cert.read_bytes() == before  # 公司 CA 憑證不動
+    # 憑證本來就沒有舊名稱：不提醒
+    add_instance(root, "cfxd", 8102, LEGACY_HOSTS="other-old.example.internal", MIGRATED_FROM="/opt/dailyreport")
+    p = run(root, stub + "set_project cfxd; legacy_done_options 1 '' ''")
+    assert "仍包含不再使用的舊網址" not in p.stderr
+    # 首次轉換（legacy_pick_hosts）的說明也依憑證種類
+    p = run(root, "set_project cfxd; NO_LEGACY_HOST=1; LEGACY_HOSTS=; legacy_pick_hosts Old-Host.example.internal; "
+                  'echo "D=$LEGACY_DROPPED"')
+    assert "公司 CA 憑證不會自動變更" in p.stdout and "D=old-host.example.internal" in p.stdout
+
+
+# ---------------------------------------------------------------- IP 備援入口
+
+
+IPA = "192.0.2.10"
+
+
+def _ip_host(root, access="1", addr=IPA, how="manual"):
+    (root / "etc" / "rallydrs" / "host.conf").write_text(
+        f"DOMAIN={DOMAIN}\nTLS=self-signed\nIP_ACCESS={access}\nIP_ADDR={addr}\nIP_ADDR_SET={how}\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("addr,ok", [("192.0.2.10", True), ("198.51.100.1", True), ("127.0.0.1", False),
+                                     ("0.1.2.3", False), ("224.0.0.1", False), ("169.254.1.1", False),
+                                     ("192.0.2.010", False), ("192.0.2.256", False), ("192.0.2", False),
+                                     ("drs.example.internal", False)])
+def test_valid_ipv4(root, addr, ok):
+    p = run(root, f"valid_ipv4 '{addr}'; echo \"R=$REPLY\"", check=False)
+    assert (p.returncode == 0 and f"R={addr}" in p.stdout) == ok, (addr, p.stdout, p.stderr)
+
+
+def test_ip_decide(root):
+    det = "detect_ip() { echo 192.0.2.10; }; "
+    show = '; echo "$IP_ACCESS|$IP_ADDR|$IP_ADDR_SET"'
+    # host.conf 還沒有設定過：預設開啟、自動偵測
+    assert run(root, det + "ip_decide '' ''" + show).stdout.strip() == "1|192.0.2.10|auto"
+    assert run(root, det + "ip_decide off ''" + show).stdout.strip() == "0||"
+    assert run(root, det + "ip_decide '' 198.51.100.20" + show).stdout.strip() == "1|198.51.100.20|manual"
+    # 已關閉：沒有選項時維持關閉
+    _ip_host(root, access="0", addr="", how="")
+    assert run(root, det + "ip_decide '' ''" + show).stdout.strip() == "0||"
+    assert run(root, det + "ip_decide on ''" + show).stdout.strip() == "1|192.0.2.10|auto"
+    # 手動指定的 IP 不會被自動偵測蓋掉；自動偵測的 IP 變更時改用新的並提醒
+    _ip_host(root, addr="198.51.100.20", how="manual")
+    assert run(root, det + "ip_decide '' ''" + show).stdout.strip() == "1|198.51.100.20|manual"
+    # --ip auto：改回自動偵測（也會開啟）
+    assert run(root, det + "ip_decide '' auto" + show).stdout.strip().splitlines()[-1] == "1|192.0.2.10|auto"
+    _ip_host(root, access="0", addr="198.51.100.20", how="manual")
+    assert run(root, det + "ip_decide '' auto" + show).stdout.strip().splitlines()[-1] == "1|192.0.2.10|auto"
+    _ip_host(root, addr="198.51.100.20", how="auto")
+    p = run(root, det + "ip_decide '' ''" + show)
+    assert p.stdout.strip().splitlines()[-1] == "1|192.0.2.10|auto" and "從 198.51.100.20 變成 192.0.2.10" in p.stderr
+    # 偵測不到
+    p = run(root, "detect_ip() { :; }; IP_ACCESS=; IP_ADDR=; IP_ADDR_SET=; ip_decide '' ''" + show)
+    assert p.stdout.strip().splitlines()[-1] == "1||" and "偵測不到" in p.stderr
+
+
+def test_host_conf_saves_ip_settings(root):
+    run(root, "IP_ACCESS=1; IP_ADDR=192.0.2.10; IP_ADDR_SET=manual; save_host_conf")
+    out = run(root, 'echo "$IP_ACCESS|$IP_ADDR|$IP_ADDR_SET|$DOMAIN"').stdout.strip()
+    assert out == f"1|192.0.2.10|manual|{DOMAIN}"
+
+
+def test_alloc_ip_port(root):
+    _ip_host(root)
+    add_instance(root, "cfxd", 8102)
+    add_instance(root, "te", 8103)
+    add_portal(root)
+    ss = "ss() { :; }; "
+    alloc = ss + "set_project PROJ; load_project_conf; alloc_ip_port; [[ -z $IP_PORT ]] || grep -q ^IP_PORT= $P_CONF || echo IP_PORT=$IP_PORT >> $P_CONF; echo \"P=$IP_PORT\""
+    assert run(root, alloc.replace("PROJ", "cfxd")).stdout.strip().endswith("P=11443")
+    assert run(root, alloc.replace("PROJ", "te")).stdout.strip().endswith("P=12443")
+    assert run(root, alloc.replace("PROJ", "cfxd")).stdout.strip().endswith("P=11443")  # 已有就沿用
+    assert "IP_PORT" not in (root / "etc" / "rallydrs" / "portal" / "install.conf").read_text()
+    assert run(root, "ALLOW_PORTAL=1; " + alloc.replace("PROJ", "portal")).stdout.strip().endswith("P=")
+    # 連接埠被其他程式使用：跳過
+    add_instance(root, "ab", 8104)
+    busy = 'ss() { [[ "$*" == *":13443"* ]] && echo LISTEN; return 0; }; '
+    out = run(root, busy + "set_project ab; load_project_conf; alloc_ip_port; echo \"P=$IP_PORT\"").stdout
+    assert out.strip().endswith("P=14443")
+    # 重複（手動改錯）停止
+    add_instance(root, "cd", 8105, IP_PORT=11443)
+    p = run(root, ss + "set_project cd; load_project_conf; alloc_ip_port", check=False)
+    assert p.returncode != 0 and "已被其他專案使用" in p.stderr
+    # 關閉時不分配
+    _ip_host(root, access="0")
+    assert run(root, alloc.replace("PROJ", "ab")).stdout.strip().endswith("P=")
+
+
+def test_alloc_ip_port_never_reused_after_conf_removed(root):
+    """專案的 install.conf 刪掉後，它的連接埠（IP 上的瀏覽器來源）不會分給別的專案；同一個代號重新安裝時拿回原本的。"""
+    _ip_host(root)
+    add_instance(root, "aa", 8102)
+    ss = "ss() { :; }; "
+    alloc = ss + "set_project PROJ; load_project_conf; alloc_ip_port; [[ -z $IP_PORT ]] || grep -q ^IP_PORT= $P_CONF || echo IP_PORT=$IP_PORT >> $P_CONF; echo \"P=$IP_PORT\""
+    assert run(root, alloc.replace("PROJ", "aa")).stdout.strip().endswith("P=11443")
+    ledger = root / "etc" / "rallydrs" / "ip-ports"
+    assert ledger.read_text().splitlines() == ["11443 aa"]
+    shutil.rmtree(root / "etc" / "rallydrs" / "aa")
+    add_instance(root, "bb", 8103)
+    assert run(root, alloc.replace("PROJ", "bb")).stdout.strip().endswith("P=12443")
+    add_instance(root, "aa", 8104)
+    out = run(root, alloc.replace("PROJ", "aa")).stdout
+    assert out.strip().endswith("P=11443") and "沿用這個專案之前的連接埠" in out
+    assert ledger.read_text().splitlines() == ["11443 aa", "12443 bb"]
+    # 手動把另一個（已刪除的）專案的連接埠寫進 install.conf：停止
+    add_instance(root, "cc", 8105, IP_PORT=11443)
+    shutil.rmtree(root / "etc" / "rallydrs" / "aa")
+    p = run(root, ss + "set_project cc; load_project_conf; alloc_ip_port", check=False)
+    assert p.returncode != 0 and "已刪除的專案" in p.stderr
+    # 升級前就有的 IP_PORT（沒有分配紀錄）：補記
+    ledger.unlink()
+    add_instance(root, "dd", 8106, IP_PORT=13443)
+    run(root, ss + "set_project dd; load_project_conf; alloc_ip_port")
+    assert ledger.read_text().splitlines() == ["13443 dd"]
+
+
+HOST_SETUP_STUBS = ("need_root() { :; }; lock_host() { :; }; PKGS_DONE=1; setup_ntp() { :; }; update_host_src() { :; }; "
+                    "host_drift() { :; }; src_dir() { :; }; ensure_client_group() { :; }; install_host_units() { :; }; "
+                    "install_tmpfiles() { :; }; setup_postgresql() { :; }; ensure_tls() { :; }; ensure_ip_tls() { :; }; "
+                    "write_host_nginx() { :; }; ip_firewall_hint() { :; }; portal_installed() { return 1; }; ")
+
+
+def test_host_setup_keeps_host_conf_when_ip_apply_fails(root):
+    """host-setup --ip：nginx 不接受新的 IP 設定（ip_access_apply 停止）時，host.conf 仍是原本的 IP 設定（與 nginx、app.env 一致）。"""
+    _ip_host(root, addr="192.0.2.10")
+    add_instance(root, "cfxd", 8102, IP_PORT=11443)
+    hc = root / "etc" / "rallydrs" / "host.conf"
+    fail = 'ip_access_apply() { echo "APPLY $IP_ADDR"; die "nginx 不接受 IP 備援入口的設定"; }; '
+    p = run(root, HOST_SETUP_STUBS + fail + "cmd_host_setup --ip 192.0.2.20", check=False)
+    assert p.returncode != 0 and "APPLY 192.0.2.20" in p.stdout, p.stdout + p.stderr
+    conf = hc.read_text()
+    assert "IP_ADDR=192.0.2.10" in conf and "192.0.2.20" not in conf and "IP_ACCESS=1" in conf
+    assert f"DOMAIN={DOMAIN}" in conf
+    # 套用成功：寫入新的設定
+    ok = 'ip_access_apply() { echo "APPLY $IP_ADDR"; }; '
+    run(root, HOST_SETUP_STUBS + ok + "cmd_host_setup --ip 192.0.2.20")
+    conf = hc.read_text()
+    assert "IP_ADDR=192.0.2.20" in conf and "IP_ADDR_SET=manual" in conf
+
+
+def _ip_setup(root):
+    """IP 備援入口開啟、入口與兩個專案（cfxd 11443、te 12443），產生 IP 憑證與設定片段。"""
+    _ip_host(root)
+    add_portal(root)
+    add_instance(root, "cfxd", 8102, IP_PORT=11443)
+    add_instance(root, "te", 8103, IP_PORT=12443)
+    run(root, "ensure_ip_tls >/dev/null")
+
+
+def test_ip_cert_separate_from_domain_cert(root):
+    _ip_setup(root)
+    tls = root / "etc" / "rallydrs" / "tls"
+    assert not (tls / "cert.pem").exists()  # 網域的憑證不動（這裡沒有產生）
+    names = run(root, f"cert_san_names {tls / 'ip-cert.pem'}").stdout.split()
+    assert names == [IPA]
+    snip = (root / "etc" / "nginx" / "snippets" / "rallydrs-tls-ip.conf").read_text()
+    assert "ip-cert.pem" in snip and "Strict-Transport-Security" not in snip
+    # 沿用；IP 變更或剩 30 天以內時重新產生
+    assert "沿用" in run(root, "ensure_ip_tls").stdout
+    _ip_host(root, addr="198.51.100.20")
+    assert "已產生 IP 備援入口的自簽憑證（IP:198.51.100.20" in run(root, "ensure_ip_tls").stdout
+    assert "已產生" in run(root, "cert_days() { echo 10; }; ensure_ip_tls").stdout
+
+
+def test_render_project_ip_block(root):
+    _ip_setup(root)
+    conf = _render(root, "cfxd")
+    # 網域的 server 與 IP 關閉時相同（沒有 Cookie 覆寫、Host 是 $host）
+    dom = [b for b in _servers(conf) if f"server_name cfxd.{DOMAIN};" in b and "443 ssl" in b][0]
+    assert "proxy_set_header Cookie" not in dom and "proxy_set_header Host $host;" in dom
+    ipb = [b for b in _servers(conf) if f"server_name {IPA};" in b]
+    assert len(ipb) == 1
+    b = ipb[0]
+    assert "listen 11443 ssl;" in b and "default_server" not in b
+    assert "rallydrs-tls-ip.conf;" in b and "rallydrs-tls.conf" not in b
+    assert f'if ($host != "{IPA}") {{ return 444; }}' in b
+    assert f"error_page 497 =307 https://{IPA}:11443$request_uri;" in b
+    assert f'proxy_set_header Host "{IPA}:11443";' in b and f'proxy_set_header X-Forwarded-Host "{IPA}:11443";' in b
+    assert b.count('proxy_set_header Cookie "$rallydrs_cfxd_ipck0$rallydrs_cfxd_ipck1$rallydrs_cfxd_ipck2";') == \
+        b.count("proxy_pass http://127.0.0.1:8101;") >= 3
+    assert "proxy_cookie_flags ~(?i)^__host-(?!rallydrs_cfxd(?:_seen|_remember)?$) nosecure;" in b
+    assert "limit_req zone=rallydrs_cfxd_anon" in b and "location ~ ^/portal/(start|enter|rescue)(/|$)" in b
+    # http 層：只取出本站自己的 cookie
+    for i, n in enumerate(("__Host-rallydrs_cfxd", "__Host-rallydrs_cfxd_seen", "__Host-rallydrs_cfxd_remember")):
+        assert (f'map $http_cookie $rallydrs_cfxd_ipck{i} {{\n    "~(?:^|;)\\s*(?<rallydrs_cfxd_ipv{i}>{n}=[^;]*)" '
+                f'"$rallydrs_cfxd_ipv{i}; ";\n    default "";\n}}') in conf
+    # 沒有分配連接埠或 IP 關閉：沒有 IP 站台
+    add_instance(root, "te", 8103)
+    assert IPA not in _render(root, "te")
+    _ip_host(root, access="0")
+    assert IPA not in _render(root, "cfxd")
+
+
+def test_render_portal_ip_default_server(root):
+    _ip_setup(root)
+    conf = _render(root, "portal")
+    b = [b for b in _servers(conf) if f"server_name {IPA};" in b][0]
+    assert "listen 443 ssl default_server;" in b and f"    # rallydrs-ip-portal {IPA}" in b
+    assert "error_page 497 =307 https://192.0.2.10$request_uri;" in b
+    assert f'proxy_set_header Host "{IPA}";' in b and "location ^~ /go/ {" in b and "location @down {" in b
+    assert "proxy_cookie_flags ~(?i)^__host-(?!rallydrs_portal(?:_seen|_remember)?$) nosecure;" in b
+    assert '"$rallydrs_portal_ipck0$rallydrs_portal_ipck1$rallydrs_portal_ipck2"' in b
+
+
+def test_host_nginx_ip_default_server_variants(root):
+    _ip_setup(root)
+    ngx = root / "etc" / "nginx"
+    portal_file = ngx / "sites-available" / "01-rallydrs-portal.conf"
+    portal_file.parent.mkdir(parents=True, exist_ok=True)
+    (ngx / "sites-enabled").mkdir(parents=True, exist_ok=True)
+    # 入口沒有執行（或沒有入口設定）：主機層有靜態的 IP 預設站台，不拒絕交握
+    conf = _host_conf(root)
+    tls443 = [b for b in _servers(conf) if "listen 443 ssl default_server;" in b]
+    assert len(tls443) == 1 and f"server_name {IPA};" in tls443[0] and "ssl_reject_handshake" not in conf
+    assert f'if ($host != "{IPA}") {{ return 444; }}' in tls443[0] and "rallydrs-tls-ip.conf" in tls443[0]
+    http_ip = [b for b in _servers(conf) if f"server_name {IPA};" in b and "listen 80;" in b]
+    assert len(http_ip) == 1 and f"return 301 https://{IPA}$request_uri;" in http_ip[0]
+    # 入口設定有 IP 備援入口且已啟用：主機層沒有 443 的預設站台
+    portal_file.write_text(_render(root, "portal"))
+    (ngx / "sites-enabled" / portal_file.name).symlink_to(portal_file)
+    conf = _host_conf(root)
+    assert "default_server" not in "".join(b for b in _servers(conf) if "443" in b)
+    assert "IP 備援入口 https://192.0.2.10/：" in conf
+    # IP 關閉：恢復拒絕交握
+    _ip_host(root, access="0")
+    conf = _host_conf(root)
+    assert "ssl_reject_handshake on;" in conf and IPA not in conf
+
+
+@pytest.mark.skipif(shutil.which("nginx") is None, reason="沒有 nginx")
+@pytest.mark.parametrize("ip_on", [True, False])
+def test_rendered_config_passes_nginx_t(root, tmp_path, ip_on):
+    """入口、兩個專案與主機層一起產生後，真正的 nginx -t 接受（443 只有一個 default_server、map 與 cookie 規則語法正確）。"""
+    _ip_setup(root)
+    if not ip_on:
+        _ip_host(root, access="0")
+    tok = "a" * 32
+    body = (f"make_self_signed >/dev/null; write_tls_snippet; ensure_ip_tls >/dev/null; "
+            f"mkdir -p \"$NGINX_DIR/sites-available\" \"$NGINX_DIR/sites-enabled\"; "
+            f"for i in portal cfxd te; do ( ALLOW_PORTAL=1; set_project $i; load_project_conf; PROXY_TOKEN={tok}; "
+            f"render_project_nginx > \"$P_NGINX\"; ln -sfn \"$P_NGINX\" \"$P_NGINX_LINK\" ); done; swap_nginx 1 keep")
+    run(root, body)
+    enabled = root / "etc" / "nginx" / "sites-enabled"
+    main = tmp_path / "nginx.conf"
+    main.write_text(f"pid {tmp_path}/nginx.pid;\nerror_log {tmp_path}/error.log;\nevents {{}}\n"
+                    f"http {{\n  access_log off;\n  include {enabled}/*;\n}}\n")
+    p = subprocess.run(["nginx", "-t", "-p", str(tmp_path), "-c", str(main)], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    allconf = "".join(f.read_text() for f in enabled.iterdir())
+    assert allconf.count("default_server") == 2 + (0 if ip_on else 0)  # HTTP 與 HTTPS 各一個
+    assert (IPA in allconf) == ip_on
+
+
+def test_ip_env_sync_and_registry(root):
+    _ip_setup(root)
+    reg = root / "etc" / "rallydrs" / "portal" / "projects.d"
+    reg.mkdir(parents=True)
+    (reg / "cfxd.json").write_text(json.dumps({"code": "cfxd", "url": f"https://cfxd.{DOMAIN}"}))
+    out = run(root, "for i in portal cfxd; do ip_env_sync $i; done; registry_set_ip cfxd").stdout.split()
+    assert out == ["portal", "cfxd"]
+    env = (root / "etc" / "rallydrs" / "cfxd" / "app.env").read_text()
+    assert f"DR_IP_URL=https://{IPA}:11443\n" in env and f"DR_PORTAL_IP_URL=https://{IPA}\n" in env
+    assert f"DR_IP_URL=https://{IPA}\n" in (root / "etc" / "rallydrs" / "portal" / "app.env").read_text()
+    assert json.loads((reg / "cfxd.json").read_text())["ip_url"] == f"https://{IPA}:11443"
+    assert run(root, "ip_env_sync cfxd").stdout.strip() == ""  # 沒有變更
+    assert run(root, "instance_ip_problems cfxd; instance_ip_problems portal").stdout.strip() == ""
+    _ip_host(root, access="0")
+    probs = run(root, "instance_ip_problems cfxd").stdout
+    assert "DR_IP_URL=https://192.0.2.10:11443，應為 （空白）" in probs
+    run(root, "ip_env_sync cfxd; registry_set_ip cfxd")
+    assert "ip_url" not in json.loads((reg / "cfxd.json").read_text())
+    assert "DR_IP_URL=\n" in (root / "etc" / "rallydrs" / "cfxd" / "app.env").read_text()
+
+
+def test_registry_json_ip_url(root):
+    _ip_setup(root)
+    out = json.loads(run(root, "registry_json cfxd '' CFXD ''").stdout)
+    assert out["ip_url"] == f"https://{IPA}:11443" and out["url"] == f"https://cfxd.{DOMAIN}"
+    _ip_host(root, access="0")
+    assert "ip_url" not in json.loads(run(root, "registry_json cfxd '{\"ip_url\": \"x\"}' CFXD ''").stdout)
+
+
+def test_ip_status_and_summary(root):
+    _ip_setup(root)
+    out = run(root, "local_addrs() { echo 192.0.2.10; }; fw_check() { FW_KIND=; FW_CLOSED=; }; ip_status_text").stdout
+    assert "已開啟" in out and "IP 192.0.2.10（--ip 指定，這台主機的位址）" in out
+    assert "平台入口 https://192.0.2.10/" in out and "專案 cfxd https://192.0.2.10:11443/" in out
+    assert "專案 te https://192.0.2.10:12443/" in out and "剩 " in out
+    _ip_host(root, access="0")
+    assert "已關閉" in run(root, "ip_status_text").stdout
+    p = subprocess.run(["bash", str(SCRIPT), "ip-access", "bogus"], capture_output=True, text=True,
+                       env={"PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8", "RALLYDRS_ROOT": str(root)})
+    assert p.returncode != 0
+
+
+def test_fw_check_ufw(root):
+    _ip_setup(root)
+    ufw = ('ufw() { cat <<EOF\nStatus: active\n\nTo                         Action      From\n'
+           '--                         ------      ----\n22/tcp                     ALLOW       Anywhere\n'
+           'Nginx Full                 ALLOW       Anywhere\n11000:11999/tcp            ALLOW       Anywhere\n'
+           '12443/udp                  ALLOW       Anywhere\nEOF\n}; ')
+    out = run(root, ufw + 'fw_check; echo "$FW_KIND|$FW_CLOSED|$(fw_fix_cmd)"').stdout.strip()
+    assert out == "ufw|12443|sudo ufw allow 12443/tcp"
+    out = run(root, 'ufw() { echo "Status: inactive"; }; nft() { :; }; fw_check; echo "[$FW_KIND|$FW_CLOSED]"').stdout
+    assert out.strip() == "[|]"
+    nft = ("ufw() { return 1; }; nft() { printf 'table inet filter {\\n chain input {\\n "
+           "type filter hook input priority 0; policy drop;\\n tcp dport { 22, 443 } accept\\n }\\n}\\n'; }; ")
+    out = run(root, nft + 'fw_check; echo "$FW_KIND|$FW_CLOSED|$(fw_fix_cmd)"').stdout.strip()
+    assert out.startswith("nftables|11443 12443|sudo nft add rule inet filter input tcp dport 11443 accept；")
+
+
+def test_help_lists_ip_and_no_legacy_host(root):
+    p = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True,
+                       env={"PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8", "RALLYDRS_ROOT": str(root)})
+    for s in ("ip-access on", "--no-ip-access", "--ip <IPv4>", "--no-legacy-host"):
+        assert s in p.stdout, s
+
+
+def test_main_dispatches_ip_access(root):
+    stub = 'cmd_ip_access() { echo "IP ARGS=$*"; }; '
+    assert run(root, stub + "main ip-access on --ip 192.0.2.10").stdout.strip() == "IP ARGS=on --ip 192.0.2.10"
+    assert run(root, stub + "main --ip 192.0.2.10 ip-access on").stdout.strip() == "IP ARGS=--ip 192.0.2.10 on"
+
+
+@pytest.mark.parametrize("args", ["--ip 192.0.2.20", "status --ip 192.0.2.20", "off --ip 192.0.2.20",
+                                  "--ip auto"])
+def test_ip_access_ip_without_on_refused(root, args):
+    """ip-access --ip 沒有 on：停止並說明（不會只顯示狀態，讓人以為 IP 已經改了）；host.conf 不變。"""
+    _ip_host(root, addr="192.0.2.10")
+    before = (root / "etc" / "rallydrs" / "host.conf").read_text()
+    p = run(root, "need_root() { :; }; lock_host() { echo LOCKED; }; cmd_ip_access " + args, check=False)
+    assert p.returncode != 0 and "--ip 只能和 on 一起使用" in p.stderr and "LOCKED" not in p.stdout
+    assert (root / "etc" / "rallydrs" / "host.conf").read_text() == before

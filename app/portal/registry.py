@@ -35,6 +35,7 @@ class Project:
     code: str
     name: str = ""
     url: str = ""
+    ip_url: str = ""  # IP 備援入口（https://<IP>:<連接埠>，主機 rallydrs ip-access；沒有開啟時空白）
     kid: str = ""
     install_id: str = ""
     version: str = ""
@@ -57,6 +58,13 @@ class Project:
     @property
     def host(self):
         return urlsplit(self.url).hostname or ""
+
+    def url_here(self):
+        """依這次請求的網址種類（naming.via_ip）選專案網址：從入口的 IP 連線時是 ip_url（沒有時空字串），否則是網域的 url。
+        網域與 IP 不混用：IP 的入口工作階段只把人送到專案的 IP 網址，反之亦然。"""
+        from .. import naming
+
+        return self.ip_url if naming.via_ip() else self.url
 
     @property
     def portal_mode(self):
@@ -150,6 +158,14 @@ def parse(code, data):
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.path or parts.query or parts.fragment or parts.username:
         raise RegistryError("url 必須是 https://<主機>（不含路徑）")
+    ip_url = ""
+    if data.get("ip_url") not in (None, ""):
+        from ..naming import valid_ip_url
+
+        raw = _text(data.get("ip_url"), "ip_url", 64)
+        ip_url = valid_ip_url(raw)
+        if not ip_url or ip_url != raw.rstrip("/"):
+            raise RegistryError("ip_url 必須是 https://<IPv4>:<連接埠>（不含路徑）")
     kid = _text(data.get("kid"), "kid", 16)
     if kid and not KID_RE.match(kid):
         raise RegistryError("kid 格式不正確")
@@ -182,7 +198,7 @@ def parse(code, data):
     if not isinstance(notes, (list, tuple)) or len(notes) > 20:
         raise RegistryError("MATRIX_NOTES 格式不正確")
     return Project(
-        code=code, name=_text(data.get("name"), "name", 128) or code.upper(), url=url, kid=kid,
+        code=code, name=_text(data.get("name"), "name", 128) or code.upper(), url=url, ip_url=ip_url, kid=kid,
         install_id=_text(data.get("install_id"), "install_id", 64), version=_text(data.get("version"), "version", 32),
         protocols=tuple(protocols), features=tuple(dict.fromkeys(features)), auth_mode=auth_mode, role_labels=labels, assignable_roles=assignable,
         reviewer_roles=reviewer, admin_eligible_roles=eligible,

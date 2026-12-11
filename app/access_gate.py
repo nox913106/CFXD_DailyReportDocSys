@@ -61,6 +61,7 @@ END_TEXT = {
     "expired": "閒置逾時或超過最長時間",
     "mode": "登入方式已變更",
     "revoked": "入口已撤銷（登出、停用或權限變更）",
+    "host": "cookie 屬於另一種網址（網域／IP 備援入口），可能被複製",
 }
 
 # 稽核內容不放控制字元、格式字元（改變文字方向、零寬字元）與換行 / 分段字元（看起來像別的路徑或另一筆紀錄）
@@ -123,6 +124,8 @@ def classify_hit(sess, mark, ip=None):
         return SUSPICIOUS, "cookie 簽章錯誤"
     if mark == "bad":
         return SUSPICIOUS, "登入標記簽章錯誤"
+    if sess == "login" and g.get("session_end") == "host":
+        return SUSPICIOUS, END_TEXT["host"]
     if sess == "login":
         return EXPIRED, END_TEXT.get(g.get("session_end") or "missing", END_TEXT["missing"])
     if sess == "stale":
@@ -215,7 +218,7 @@ def gate():
         except Exception:  # noqa: BLE001  紀錄內容出錯也要記下來源，並照常轉走
             log.exception("直接訪問紀錄的內容無法產生")
             action, detail = SUSPICIOUS, f"{LABELS[SUSPICIOUS]}：（紀錄內容無法產生）；來源 {ip}"
-        record(action, ip, detail, what=_what())
+        record(action, ip, detail, what=_what(), force=g.get("session_end") == "host")
     return deny(bo=bo, changed=bool(g.get("portal_revoked")), nxt=nxt, nostate=unattended)
 
 
@@ -262,7 +265,7 @@ def deny(bo=False, changed=False, nxt=None, nostate=False):
     from .portal_entry import begin_entry
 
     g.gate_denied = True
-    portal = naming.portal_url()
+    portal = naming.portal_url_here()  # 從 IP 備援入口連線時轉到入口的 IP 網址（網域與 IP 不混用）
     page = f"{portal}/{'admin' if bo else 'login'}"
     get = request.method in ("GET", "HEAD")
     if is_background():
@@ -345,6 +348,8 @@ def request_detail(action, reason, host=None):
             f"來源 {security.client_ip()}；瀏覽器 {ua}；來自 {ref}")
     if host:
         text += f"；主機 {clean(host, 100)}"
+    if naming.via_ip():  # DNS 失效時的 IP 備援入口（https://<IP>:<連接埠>/）
+        text += f"；經 IP 備援入口 {naming.ip_url()}"
     return text[:500]
 
 
@@ -390,16 +395,26 @@ def _open_row(key, action, now):
             .order_by(GateHit.window_start.desc()).with_for_update().first())
 
 
-def record(action, ip, detail, now=None, what=None, count=1):
+def record(action, ip, detail, now=None, what=None, count=1, force=False):
     """寫一筆稽核（節流）：同一來源（source_key）、同一種紀錄 10 分鐘內只寫第一筆，其餘累計（含不同的路徑）；
     同一種紀錄所有來源合計每分鐘超過 GLOBAL_CAP 筆時只累計在 ip="*"（含來源與路徑的樣本）。
-    what：「方法 路徑」（或清單）；count：一次記幾次（未知子網域的記錄檔一輪合併讀入）。用自己的短交易，失敗不影響回應。回傳是否寫了稽核。"""
+    what：「方法 路徑」（或清單）；count：一次記幾次（未知子網域的記錄檔一輪合併讀入）。用自己的短交易，失敗不影響回應。回傳是否寫了稽核。
+    force：不節流、一定寫一筆（被複製的 cookie：每個有效的工作階段最多一次，因為第一次就刪除了工作階段）。"""
     from .models import AuditLog, GateHit
 
     now = now or datetime.now()
     ip = (ip or "?")[:64]
     key = source_key(ip)
     count = max(1, int(count))
+    if force:
+        try:
+            db.session.add(AuditLog(action=action, actor_id=None, target=ip, detail=(detail or "")[:500], created_at=now))
+            db.session.commit()
+            return True
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
+            log.exception("寫入直接訪問紀錄失敗（%s %s）", action, ip)
+            return False
     try:
         _lock(action, key)
         row = _open_row(key, action, now)

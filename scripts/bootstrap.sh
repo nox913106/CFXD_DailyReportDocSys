@@ -47,7 +47,7 @@ fi
 # 需要一個值的選項：與 scripts/rallydrs.sh 的 VALUE_OPTS 相同
 VALUE_OPTS=" --domain --repo --branch --ntp --name --profile --profile-dir --port --workers --admin-user --ldap-url --ad-domain
  --base-dn --required-group --template --platform-group --import-from --cert --key --days --user --minutes --base --candidate
- --cand --since --limit "
+ --cand --since --limit --ip "
 VALUE_OPTS="${VALUE_OPTS//$'\n'/ }"
 CMD="" PROJ="" prev=""
 for a in "$@"; do

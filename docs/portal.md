@@ -10,6 +10,9 @@ AD 與登入安全設定、入口的工作階段與稽核紀錄。部署與指�
 本文件的 `drs.rallytech.com.tw` 是預設網域；主機以 `--domain` 設定其他網域時（`/etc/rallydrs/host.conf`，例如
 `drs.ad.example.internal`），入口、專案、萬用名稱、cookie、進入票的發行者與 CSP 的 `form-action` 都改用那個網域。
 
+DNS 無法使用時另有 **IP 備援入口**（平常一直開著）：入口 `https://<IP>/`、各專案 `https://<IP>:<連接埠>/`（11443、12443…），
+規則與網域完全相同，網域與 IP 不混用。見下方「IP 備援入口」與 [deploy.md](deploy.md) 的「IP 備援入口」。
+
 ## 組成
 
 | 元件 | 說明 |
@@ -91,7 +94,7 @@ AD 與登入安全設定、入口的工作階段與稽核紀錄。部署與指�
 
 | 紀錄 | 什麼時候 |
 |---|---|
-| 疑似異常連線（`suspicious_access`） | 沒有任何本專案 cookie；cookie 簽章錯誤或格式錯誤；有 cookie 但從未完成登入；只有登入標記、但這個來源 30 天內沒有正常進入過（標記被複製到其他電腦）；入口登入票或通行證是偽造或格式錯誤（簽章、對象、`iss`、`iid`、`typ`、格式） |
+| 疑似異常連線（`suspicious_access`） | 沒有任何本專案 cookie；cookie 簽章錯誤或格式錯誤；有 cookie 但從未完成登入；只有登入標記、但這個來源 30 天內沒有正常進入過（標記被複製到其他電腦）；入口登入票或通行證是偽造或格式錯誤（簽章、對象、`iss`、`iid`、`typ`、格式）；登入 cookie 屬於另一種網址（網域上登入的 cookie 拿到 IP 備援入口使用，或反過來：工作階段刪除，一定記一筆） |
 | 工作階段過期（`session_expired`） | 有本專案簽發的登入 cookie，但已逾時（閒置或超過最長時間）、在其他裝置登出、被入口撤銷（登出、停用、權限變更）、登入方式已變更；或瀏覽器有「登入標記」且這個來源 30 天內曾正常進入過（登出或關閉瀏覽器後再開舊連結） |
 
 - 內容：原因、方法與路徑（不含查詢字串，只標示「含查詢字串」；控制字元、格式字元（改變文字方向、零寬字元）與換行 / 分段字元移除，最多 160 字；救援連結的
@@ -236,6 +239,33 @@ sudo rallydrs portal rescue-link [--user <帳號>] [--admin]                    
 - 平台緊急帳號忘記密碼：`sudo rallydrs portal flask create-admin --username <帳號>`。
 - 入口長時間無法使用：`sudo rallydrs --project <p> portal-disable` 退回專案自己的登入（見 deploy.md「退回」）。
 
+## IP 備援入口
+
+DNS 無法使用時，同一套入口與專案也能用主機的 IP 連線（主機指令 `sudo rallydrs ip-access on|off|status`，預設開啟）：
+
+| 網域 | IP 備援 |
+|---|---|
+| `https://drs.rallytech.com.tw/login`、`/admin` | `https://<IP>/login`、`/admin` |
+| `https://<專案>.drs.rallytech.com.tw/` | `https://<IP>:<連接埠>/`（入口登記資料的 `ip_url`；app.env 的 `DR_IP_URL`，專案另有 `DR_PORTAL_IP_URL`） |
+
+- **哪一種網址由連線決定**（`app/naming.py`：`via_ip()` 比對請求的 Host 與 `DR_IP_URL`；`portal_url_here()` 回傳這次連線的入口網址）：
+  轉到入口（`/go/<專案>`）、登出後的 `/login?m=bye`、背景請求 401 的 `login`、進入票與通行證的 `iss`、`POST /portal/enter` 要求的
+  `Origin`、CSP 的 `form-action`、入口卡片與交接表單的目標都跟著這次連線；通知、Teams、PDF 等以 `PUBLIC_URL` 產生的連結一律是網域。
+- **不混用**：專案在網域上只接受 `iss` / `Origin` = 網域入口，在 IP 上只接受 `https://<IP>`；IP 入口發出的票送到網域（或反過來）
+  一律拒絕。專案的工作階段記住建立時的種類（`_hv` = `dom` / `ip`），在另一種網址使用時刪除並記「疑似異常連線」。
+  入口自己的工作階段也一樣（網域登入的入口 cookie 不能在 IP 使用）。
+- 從 IP 登入入口（一般或後台）、或從 IP 使用主機救援連結（入口或專案）登入時，另記 `ip_login`「IP 備援入口登入」（帳號、網址、來源）；
+  入口與專案（包括入口登入的專案：救援連結是專案自己的登入）的健康檢查列出過去 24 小時的次數與帳號。
+- **cookie**：瀏覽器的 cookie 不分連接埠，同一個 IP 上入口與每個專案的 cookie 都會送到每個連接埠。nginx 在 IP 的每個站台只把
+  這個站台自己的 `__Host-rallydrs_<名稱>`、`_seen`、`_remember` 轉給網頁服務，其他 cookie 丟掉；網頁服務送出的其他 `__Host-` 名稱的
+  `Set-Cookie` 拿掉 `Secure`（瀏覽器因此拒收），所以一個站台的網頁服務不能替其他站台設定 cookie；`Host` 固定成 IP（與連接埠），其他名稱斷線。
+  這些只擋伺服器送出的內容：同一個 IP 上入口與所有專案共用一個 cookie 空間，任何一個專案或入口的網頁被注入指令碼（XSS）時，
+  指令碼可以用 `document.cookie` 設定其他專案的 cookie（工作階段固定攻擊），同一個 IP 上不是 rallydrs 的網站也不在保護範圍內
+  （見 deploy.md「剩下的風險」）。網域上每個專案是不同的子網域，沒有這個風險。
+- `SameSite=Lax`：`https://<IP>` 與 `https://<IP>:<連接埠>` 是同一個 site（site 不含連接埠），入口送到專案的 POST 會帶著專案的 cookie，
+  與網域上的行為相同。
+- AD：網域控制站用主機名稱時，DNS 失效時 AD 帳號無法登入；請在 AD 驗證設定另外加入網域控制站的 IP，並保留本機緊急帳號。
+
 ## 同一個網域
 
 入口與所有專案必須在同一個上層網域（`drs.rallytech.com.tw` 與 `<專案>.drs.rallytech.com.tw`）：專案的 cookie 是 `SameSite=Lax`，
@@ -261,7 +291,7 @@ sudo rallydrs portal rescue-link [--user <帳號>] [--admin]                    
 
 ## 稽核代碼
 
-- 入口：`project_enter`「進入專案」、`project_enter_denied`「拒絕進入專案」、`reauth_ok`「身分確認（專案）」、
+- 入口：`ip_login`「IP 備援入口登入」、`ip_access`「IP 備援入口設定」（主機指令開啟 / 關閉）、`project_enter`「進入專案」、`project_enter_denied`「拒絕進入專案」、`reauth_ok`「身分確認（專案）」、
   `reauth_fail`「身分確認失敗（專案）」、`grant_set`「專案權限」、`grant_copy`「複製權限」、`user_create`「建立帳號」、
   `user_disable`「停用帳號」、`user_enable`「啟用帳號」、`platform_group`「平台管理員群組」、`import_accounts`「匯入帳號」、
   `import_login_config`「匯入登入設定」、`key_enroll`「專案金鑰」、`key_rotate`「更換專案金鑰」、`tls_request`、`tls_apply`，

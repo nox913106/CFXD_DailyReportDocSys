@@ -54,6 +54,80 @@ def portal_url():
     return url.rstrip("/")
 
 
+# ---------------------------------------------------------------- IP 備援入口（DNS 無法使用時）
+#
+# https://<IP>/ 是平台入口，https://<IP>:<連接埠>/ 是各專案（主機的 rallydrs ip-access；app.env 的 DR_IP_URL 是這個
+# 執行個體自己的 IP 網址，專案另有 DR_PORTAL_IP_URL）。nginx 的 IP 站台把 Host 固定成「IP:連接埠」（入口只有 IP），
+# 所以 request.host 等於 ip_host() 就是從 IP 連線。只有「依這次請求」的轉址（入口的 /go、登入頁、進入票、登出）
+# 改用 IP 網址；通知、Teams、PDF 等用 PUBLIC_URL 的連結一律是網域。
+
+
+def valid_ip_url(url):
+    """https://<IPv4>[:<連接埠>]（沒有路徑、查詢、帳號）→ 正規化的網址（結尾沒有 /）；不合格時空字串。"""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.scheme != "https" or parts.path or parts.query or parts.fragment or parts.username or parts.password:
+        return ""
+    host = parts.hostname or ""
+    try:
+        ip = ipaddress.IPv4Address(host)
+    except ValueError:
+        return ""
+    if str(ip) != host or ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+        return ""
+    if port is not None and not (1 <= port <= 65535):
+        return ""
+    return f"https://{host}" + (f":{port}" if port and port != 443 else "")
+
+
+def ip_url():
+    """這個執行個體的 IP 備援網址（DR_IP_URL）；沒有開啟或格式不對時空字串。"""
+    return valid_ip_url(_config("DR_IP_URL"))
+
+
+def portal_ip_url():
+    """平台入口的 IP 備援網址：入口是 DR_IP_URL，專案是 DR_PORTAL_IP_URL；沒有時空字串。"""
+    return ip_url() if is_portal() else valid_ip_url(_config("DR_PORTAL_IP_URL"))
+
+
+def ip_host():
+    """IP 備援網址的「主機[:連接埠]」（request.host 的格式；443 不寫）；沒有開啟時空字串。"""
+    url = ip_url()
+    return url.split("://", 1)[1] if url else ""
+
+
+def via_ip():
+    """這次請求是從 IP 備援入口連線（request.host 是這個執行個體的 IP 網址）。"""
+    from flask import has_request_context, request
+
+    host = ip_host()
+    return bool(host) and has_request_context() and (request.host or "").lower() == host
+
+
+def host_variant():
+    """這次請求的網址種類："ip"（IP 備援入口）或 "dom"（網域）。工作階段綁定這個值，不能拿到另一種網址使用。"""
+    return "ip" if via_ip() else "dom"
+
+
+def portal_url_here():
+    """依這次請求的網址種類：從 IP 連線時是入口的 IP 網址（有設定時），否則是 portal_url()。
+    轉到入口、入口登入頁、進入票的 iss 與 Origin 都用這個（網域與 IP 不混用）。"""
+    if via_ip():
+        url = portal_ip_url()
+        if url:
+            return url
+    return portal_url()
+
+
 def domain():
     """這台主機的網域（小寫，例如 drs.example.com.tw）：入口網址的主機名稱（專案 DR_PORTAL_URL、入口 DR_PORTAL_DOMAIN）；
     都沒有時從 PUBLIC_URL（https://<專案>.<網域>）去掉第一段；仍然沒有時為空字串。"""

@@ -55,7 +55,7 @@ def install(app):
     def _portal_home():
         from .. import naming
 
-        return {"PORTAL_HOME": naming.portal_url()}
+        return {"PORTAL_HOME": naming.portal_url_here()}
     from .views import bp
 
     app.register_blueprint(bp)

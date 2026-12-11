@@ -491,7 +491,8 @@ def register_cli(app):
 # ---------------------------------------------------------------- 平台入口（v5.2.0）：專案端指令（主機以 root 經 flask_p 執行）
 
 HOST_AUDIT_ACTIONS = {"key_enroll": "專案金鑰", "key_rotate": "更換專案金鑰", "portal_enable": "改用入口登入",
-                      "portal_disable": "退回本機登入", "tls_apply": "套用憑證", "import_accounts": "匯入帳號"}
+                      "portal_disable": "退回本機登入", "tls_apply": "套用憑證", "import_accounts": "匯入帳號",
+                      "ip_access": "IP 備援入口設定"}
 
 
 def _portal_grant_admin(username, project):

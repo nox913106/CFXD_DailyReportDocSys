@@ -28,7 +28,9 @@ v5.2.0 起，所有專案共用**平台入口** `https://drs.rallytech.com.tw/`�
 | 登入（v5.2.0） | `app.env` 的 `AUTH_MODE`：`portal` = 從平台入口進入（`DR_PORTAL_URL`、`DR_PORTAL_PUBKEY_FILE=/etc/rallydrs/<p>/portal.pub`、`DR_PORTAL_SOCKET`）；`ldap` = 專案自己的登入（v5.1.0 的方式，切換前與退回時使用） |
 
 主機層（所有專案共用，只有主機管理員以 root 執行）：`/etc/rallydrs/host.conf`、憑證 `/etc/rallydrs/tls/`、
-預設站台 `/etc/nginx/sites-available/00-rallydrs-host.conf`（直接用 IP、沒有 SNI 或其他網域一律拒絕：HTTP 444、HTTPS 拒絕交握；
+預設站台 `/etc/nginx/sites-available/00-rallydrs-host.conf`（其他網域的名稱一律拒絕：HTTP 444；HTTPS 在 IP 備援入口關閉時拒絕交握，
+開啟時（預設）先以 IP 的自簽憑證完成交握再斷線（444）；直接用這台主機的 IP 連線時是「IP 備援入口」（見下方，平常開著；
+關閉時與其他名稱一樣拒絕：沒有 SNI 的 HTTPS 拒絕交握）；
 `*.drs.rallytech.com.tw` 中不是專案也不是入口的名稱（打錯的專案代號）完成 HTTPS 後轉到入口的 `/login`（`/admin` 開頭到 `/admin`）
 並記錄在 `/var/log/rallydrs/unknown-host.log`，見下方「未知子網域紀錄」；平台入口沒有安裝或已停止時，
 `drs.rallytech.com.tw` 顯示靜態頁）、主機層程式來源 `/opt/rallydrs/_src`、`/usr/local/sbin/rallydrs` 指令、
@@ -132,7 +134,8 @@ sudo rallydrs --project <p> backup | restore <備份> | restart | status | templ
 sudo rallydrs --project <p> flask <指令…>         # 以專案帳號執行 flask（例如 doctor-json；本機登入的專案：create-admin）
 sudo rallydrs --project <p> profile show         # 文件格式設定檔（代號、版本、sha256、資料庫綁定）
 sudo rallydrs --project <p> pdf-verify           # 升級前比對新舊程式產生的正式 PDF（見下方「升級前的 PDF 比對」）
-sudo rallydrs host-setup                        # 重新套用主機層設定（套件、PostgreSQL、nginx、群組、時間同步）
+sudo rallydrs host-setup                        # 重新套用主機層設定（套件、PostgreSQL、nginx、群組、時間同步、IP 備援入口）
+sudo rallydrs ip-access status | on [--ip <IPv4>|auto] | off   # IP 備援入口（DNS 無法使用時，見下方）
 sudo rallydrs audit-reconcile [--days 7]        # 比對每個專案接受的進入票都由入口發出（不一致時結束代碼 1）
 ```
 
@@ -347,6 +350,91 @@ HTTP 與 HTTPS）一律 303 到入口，並以 JSON 一行一筆（時間、來�
   來源 IP 與路徑。
 - 不需要以 root 執行任何 Python；檔案讀不到或落後超過 10 MB 時入口的系統狀態「未知子網域紀錄」列為注意（`sudo rallydrs host-setup`）。
 
+## IP 備援入口（DNS 無法使用時）
+
+DNS 失效時使用者查不到 `drs.rallytech.com.tw`，所有網址都連不上。IP 備援入口讓同一套系統也能直接用這台主機的 IP 連線，
+**平常一直開著**，不需要在出事時才設定：
+
+| 網址 | 內容 |
+|---|---|
+| `https://<IP>/` | 平台入口（`/login` 一般登入、`/admin` 後台、專案卡片），與網域上的入口相同的規則 |
+| `https://<IP>:<連接埠>/` | 各專案，每個專案一個連接埠：第一個專案 11443、下一個 12443、13443…（每次加 1000），記在 `/etc/rallydrs/<p>/install.conf` 的 `IP_PORT`，之後不變；分配過的連接埠另記在 `/etc/rallydrs/ip-ports`（只增不減），專案的設定刪掉後也不會分給其他專案（IP 上連接埠就是瀏覽器的來源，沿用會讓新專案看到舊專案留在瀏覽器的資料） |
+| `http://<IP>/` | 301 轉到 `https://<IP>/`（專案連接埠用 HTTP 連線時 307 轉到同一個連接埠的 HTTPS） |
+
+```bash
+sudo rallydrs ip-access status                 # 目前狀態、IP、每個專案的網址、憑證到期日
+sudo rallydrs ip-access on                     # 開啟（IP 自動偵測：預設路由的來源 IPv4）
+sudo rallydrs ip-access on --ip 192.0.2.10     # 指定 IP（例如有多張網卡；之後不會被自動偵測蓋掉）
+sudo rallydrs ip-access on --ip auto           # 改回自動偵測
+sudo rallydrs ip-access off                    # 關閉（連接埠保留，重新開啟時不變）
+```
+
+- **預設開啟**：`host-setup`、一行安裝（`install`、`portal install`）、`migrate-legacy` 在 `host.conf` 沒有設定過時都會開啟；
+  不要開啟時加 `--no-ip-access`，指定 IP 加 `--ip <IPv4>`。設定記在 `/etc/rallydrs/host.conf`：`IP_ACCESS`（1 / 0）、`IP_ADDR`、
+  `IP_ADDR_SET`（`auto` / `manual`）。已經在使用的主機升級後執行一次 `sudo rallydrs host-setup`（或 `ip-access on`）才會開啟，
+  在那之前 `rallydrs doctor` 列「IP 備援入口：尚未設定」。
+- 自動偵測的 IP 變了（例如 DHCP）：下一次 `host-setup` 或 `ip-access on` 改用新的 IP 並提醒「使用者的書籤要改」；
+  doctor 在 IP 不是這台主機的位址時提醒。建議主機使用固定 IP。
+- **憑證**：IP 用自己的自簽憑證 `/etc/rallydrs/tls/ip-cert.pem`（只有 `IP:<IP>` 一個名稱，825 天），與網域的憑證（自簽或公司 CA）完全分開，
+  不會變更網域的憑證。剩 30 天以內或 IP 變更時，`host-setup` / `ip-access on` 重新產生；doctor 顯示到期日。
+  瀏覽器第一次連線會顯示憑證警告（自簽），這是預期的；**IP 不送 HSTS**（網域照舊送），以免瀏覽器記住之後無法略過警告。
+- **防火牆**：nginx 要能從使用者的網路連到 443 與每個專案的連接埠。`rallydrs` 不會變更防火牆；ufw 或 nftables 啟用且這些連接埠沒有開放時，
+  `host-setup`、`ip-access on` 與 doctor 列出要執行的指令，例如 `sudo ufw allow 11443/tcp`。
+- **其他名稱**：連到這個 IP、但 Host 不是這個 IP 的請求（例如其他網域的名稱指到這台主機）一律斷線（444），不會當成專案或入口。
+- **登入規則與網域相同**：專案只能從入口登入。沒有有效登入的 `https://<IP>:<連接埠>/<任何路徑>` 303 到 `https://<IP>/go/<p>?…`，
+  最後停在 `https://<IP>/login`（`/admin` 開頭到 `https://<IP>/admin`），記「疑似異常連線」（含來源 IP，內容加註「經 IP 備援入口」）；
+  背景請求回 401。登入後回到原本的 `https://<IP>:<連接埠>/…` 頁面。
+- **紀錄**：從 IP 登入入口（一般或後台）、或從 IP 使用主機救援連結（入口或專案）登入時，另外記「IP 備援入口登入」（`ip_login`：帳號、網址、來源 IP）；從 IP 進入專案的
+  「進入專案」「從入口進入」也註明「IP 備援入口」。DNS 正常時不應該有人用 IP 登入：入口與專案的健康檢查列出過去 24 小時的
+  次數與帳號（有的話是「注意」），請確認是誰、為什麼。`rallydrs ip-access on|off` 記在入口的稽核紀錄「IP 備援入口設定」。
+- **只有網址列跟著 IP**：通知信、Teams、PDF、`PUBLIC_URL` 產生的連結一律是網域（DNS 恢復後才能使用）；只有轉址、登出、
+  卡片與進入票的網址依目前連線的是網域還是 IP 決定。
+- **AD 登入**：AD 驗證設定的網域控制站若用主機名稱（`ldaps://dc01.corp.example.internal`），DNS 失效時也查不到，AD 帳號無法從
+  IP 登入；健康檢查列「DNS 失效時的 AD 登入」（注意）。修正：在 AD 驗證設定另外加入網域控制站的 IP（`ldaps://192.0.2.20`；
+  使用 ldaps 時網域控制站的憑證要包含這個 IP），並保留至少一個本機緊急帳號（不經過 AD，DNS 失效時仍可登入）。
+
+**網域與 IP 不混用**（程式：`app/naming.py` 的 `via_ip` / `portal_url_here`）
+
+- 入口的網址由連線決定：從 `https://<IP>/` 登入時，卡片連到 `https://<IP>:<連接埠>/`（入口登記資料的 `ip_url`），進入票的發行者
+  （`iss`）是 `https://<IP>`，以 `Origin: https://<IP>` POST 到 `https://<IP>:<連接埠>/portal/enter`；從網域登入時全部是網域的網址。
+- 專案依自己被連線的網址檢查：在網域上只接受網域入口發出的票與 `Origin`，在 IP 上只接受 IP 入口的。IP 發出的票送到網域（或反過來）
+  一律拒絕，不會退而求其次。專案沒有 IP 連接埠（登記資料沒有 `ip_url`）時，從 IP 入口進入這個專案只顯示說明，不會改用網域發票。
+- 專案的工作階段記住建立時的網址種類（網域 / IP）：同一個 cookie 拿到另一種網址使用，視為被複製的 cookie，刪除這個工作階段
+  （原本網址上的登入也一併結束）、轉到入口，並一定記一筆「疑似異常連線：cookie 屬於另一種網址」（不受同一來源 10 分鐘合併的限制）。
+
+**cookie 隔離**
+
+瀏覽器的 cookie 只分主機名稱、不分連接埠：在 `https://<IP>/` 與 `https://<IP>:11443/`、`https://<IP>:12443/` 上設定的 cookie
+（`__Host-rallydrs_portal`、`__Host-rallydrs_cfxd`、`__Host-rallydrs_te`…）會被送到同一個 IP 的**每一個**連接埠。
+為了讓專案之間沒有關聯，nginx 在每個 IP 站台（`/etc/nginx/sites-available/rallydrs-<p>.conf` 與入口的設定，600 root）：
+
+1. 只把這個站台自己的 cookie 轉給網頁服務：`Cookie` 標頭以 `map` 取出 `__Host-rallydrs_<p>`、`__Host-rallydrs_<p>_seen`、
+   `__Host-rallydrs_<p>_remember` 三個名稱（大小寫完全相符），其他全部丟掉後才送出（`proxy_set_header Cookie`）。
+   入口收不到任何專案的 cookie，專案收不到入口或其他專案的 cookie。
+2. 網頁服務送出的 `Set-Cookie` 若不是這個站台自己的 `__Host-` 名稱，拿掉 `Secure`（`proxy_cookie_flags`）：瀏覽器會拒絕
+   沒有 `Secure` 的 `__Host-` cookie，所以一個站台的**網頁服務**無法替其他站台設定 cookie。這只擋伺服器送出的 `Set-Cookie`，
+   擋不住網頁上的指令碼（見下方「剩下的風險」）。
+3. `Host` 固定成 `<IP>:<連接埠>`（入口是 `<IP>`）送給網頁服務，其他名稱在 nginx 就斷線。
+
+`sudo rallydrs doctor` 與 `acceptance.sh` 實際送出其他專案與入口的 cookie，確認網頁服務只收到自己的（`/healthz` 只對本機、
+帶 `X-Rallydrs-Doctor: 1` 時回報收到的 cookie 名稱，不含內容）；轉送了其他 cookie 時列為「危險」。
+
+**剩下的風險（請知道）**
+
+- 同一個 IP 上**不是 rallydrs 的其他網站**（其他連接埠上的服務）不經過上面的 nginx 過濾，能讀到所有送到這個 IP 的 cookie，也能設定
+  `__Host-rallydrs_<p>` 名稱的 cookie（cookie 注入）。注入的 cookie 只能是某個真的工作階段的值才有用；網域上建立的工作階段拿到 IP 使用
+  會被上面的「網址種類」檢查擋下。請不要在這台主機的同一個 IP 上放其他網站。
+- **同一個 IP 上的入口與所有專案共用一個 cookie 空間**（`__Host-` cookie 只分主機、不分連接埠；網域上每個專案是不同的子網域，
+  彼此無法碰到對方的 `__Host-` cookie，IP 上做不到）：任何一個專案或入口的網頁若被注入指令碼（XSS），指令碼可以用
+  `document.cookie` 設定其他專案的 `__Host-rallydrs_<p>`（瀏覽器還沒有那個 cookie、或它已過期時）。nginx 與「網址種類」檢查都擋不住：
+  若設定的是攻擊者自己在那個專案、從 IP 登入取得的工作階段，使用者會在不知情下以攻擊者的帳號使用該專案（輸入的資料進到攻擊者的帳號），
+  也不會記成「疑似異常連線」。這是 IP 備援入口獨有的風險：只在 DNS 無法使用時用 IP，用完關閉瀏覽器；不需要時可以 `sudo rallydrs ip-access off`。
+- 登入標記 `__Host-rallydrs_<p>_seen` 不分網址種類（只有簽章、沒有身分資料，只用來分辨「疑似異常連線」與「工作階段過期」）。
+- IP 的憑證是自簽：使用者要自己確認網址列的 IP 正確再略過警告；請把 IP 備援網址事先公告給使用者（不要在 DNS 失效時才用電話告知）。
+- 沒有 SNI 的連線（直接用 IP）先拿到 IP 的憑證再被拒絕：其他名稱在 TLS 交握後才斷線，而不是交握時。
+- 自簽憑證不會在背景自動更新：`host-setup` 檢查網域的自簽憑證與 IP 憑證、`ip-access on` 檢查 IP 憑證，剩 30 天以內重新產生
+  （使用者會再看到一次憑證警告）；公司 CA 憑證不會自動更新。doctor 提前提醒。
+
 ## 舊版（v4，/opt/dailyreport）轉換
 
 舊版主機不會自動轉換。v4 的網頁升級或 `dailyreport.sh upgrade` 抓到 v5 時，相容腳本會把程式退回 v4.52.0、
@@ -359,6 +447,24 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
 # 預設網域：
 sudo rallydrs migrate-legacy --project cfxd
 ```
+
+**舊網址（`--no-legacy-host`）**：轉換會把舊版 install.conf 的 `HOST` 當成「舊網址」保留（301 轉到新網址、放進自簽憑證）。
+舊版安裝時 `HOST` 預設是主機名稱（`hostname -f`），所以這個「舊網址」可能是沒有人用過的主機名稱，而不是使用者的書籤。
+舊網址已經不使用時加 `--no-legacy-host`：`LEGACY_HOSTS` 保持空白，舊名稱不在 nginx、也不在自簽憑證裡（連線時與其他名稱一樣被拒絕）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/main/scripts/bootstrap.sh \
+  | sudo bash -s -- migrate-legacy --project cfxd --domain drs.ad.example.internal --no-legacy-host
+# 已經轉換完成的主機：拿掉舊網址（nginx 與自簽憑證；公司 CA 憑證只提醒），之後重跑也維持
+sudo rallydrs migrate-legacy --project cfxd --no-legacy-host
+```
+
+這個選擇與 `--domain` 一樣記下來（檢查 DNS 之前記在 `.migrate-legacy-cfxd.domain`，建立快照後記在快照的 `state`，完成後記在
+`/etc/rallydrs/cfxd/install.conf` 的 `NO_LEGACY_HOST=1`）：中途重跑、退回舊版後再轉換都沿用，不必再加；要改回保留舊網址加
+`--legacy-host`。`acceptance.sh` 與 doctor 在這個設定下把「沒有舊網址」列為正常（設定了卻還有 `LEGACY_HOSTS` 時列為失敗）。
+
+**IP 備援入口**：轉換時與 `host-setup` 相同，`host.conf` 沒有設定過就開啟（`--ip <IPv4>` 指定 IP、`--no-ip-access` 不開啟；
+同樣記下來，重跑沿用）；新專案分到第一個 IP 連接埠（11443）。轉換完成的清單列出 IP 備援網址，見上方「IP 備援入口」。
 
 **網域（`--domain`）**：新網址是 `https://cfxd.<網域>/`，之後的平台入口是 `https://<網域>/`。沒有指定時依序沿用
 上次執行的 `--domain`（見下）、`/etc/rallydrs/host.conf`（之前轉換後又退回舊版時留下的），再沒有時用預設的 `drs.rallytech.com.tw`；
@@ -403,7 +509,7 @@ v5.0.0 時放到舊版主機上的 `rallydrs` 指令還不會自動更新（沒�
    從這一步起任何一步失敗，最後都會提醒「舊版服務已停止」，以及重跑或退回的指令。
 2. 主機層設定（拿掉舊的 default_server 站台；以 `--domain` 的網域寫入 `host.conf`，完成後確認 `host.conf` 的網域相同）；
    舊的自訂憑證（公司 CA、未過期）涵蓋新網址 `cfxd.<網域>` 時沿用（不包含 `<網域>` 或 `*.<網域>` 時提醒，安裝平台入口前要換一張涵蓋兩者的憑證；`doctor` 也會列出），否則改用自簽。舊網址（舊版 install.conf 的 `HOST`，
-   不是 IP 時；在新網域之下也保留，只排除新的專案網址、`<網域>` 與其他專案的網址）記在新專案的 `LEGACY_HOSTS`；自簽憑證重新產生並加入舊網址，使用者從舊網址連線時不會先出現名稱不符，
+   不是 IP 時；在新網域之下也保留，只排除新的專案網址、`<網域>` 與其他專案的網址；`--no-legacy-host` 時不保留）記在新專案的 `LEGACY_HOSTS`；自簽憑證重新產生並加入舊網址，使用者從舊網址連線時不會先出現名稱不符，
    直接轉到新網址（301）。使用公司 CA 憑證而不包含舊網址時只提醒（舊網址會先出現憑證警告）。
 3. 建立 `rallydrs_cfxd` 帳號、全新下載程式到 `/opt/rallydrs/cfxd`、建立 venv（OCR 模型可從舊 venv 複製）。
    `/opt/dailyreport/scripts/dailyreport.sh` 換成新版的相容腳本（轉換中途執行時停止並說明，轉換後轉給 `rallydrs`），
@@ -416,7 +522,8 @@ v5.0.0 時放到舊版主機上的 `rallydrs` 指令還不會自動更新（沒�
 7. `flask db upgrade` + `flask seed` → nginx（舊網址轉到新網址）→ 新服務 → healthz 與 doctor。
    最後列出要確認的事項：DNS、憑證、通知使用者新網址、舊網址會自動轉到新網址。
    只有舊版 install.conf 的 `HOST` 會轉址：舊版接受任何名稱與 IP，v5 只接受專案網址與 `LEGACY_HOSTS`，
-   用 IP 或其他網域的名稱連線會被拒絕（HTTP 444、HTTPS 拒絕交握），不會轉址；
+   其他網域的名稱連線會被拒絕（HTTP 444；HTTPS 在 IP 備援入口開啟時先完成交握再斷線，關閉時拒絕交握），不會轉址；
+   直接用 IP 連線是「IP 備援入口」（`migrate-legacy` 預設開啟，`--no-ip-access` 不開啟；見「IP 備援入口」），不會轉到新網址；
    `*.<網域>` 中其他的名稱轉到入口的登入頁並記錄（見「未知子網域紀錄」）。
    其他舊名稱可加到 `/etc/rallydrs/cfxd/install.conf` 的 `LEGACY_HOSTS`（逗號分隔）後執行 `sudo rallydrs --project cfxd install`
    （nginx 轉址與自簽憑證一併更新）。
@@ -456,13 +563,18 @@ v5.2.0：轉換的結果與 v5.0.1 相同（本機登入，`AUTH_MODE=ldap`，v4
 平台入口安裝後 `rollback-legacy` 拒絕執行：先 `sudo rallydrs --project cfxd portal-disable` 與 `sudo rallydrs portal remove`。
 
 **驗收（`scripts/acceptance.sh`，只讀）**：`portal-enable` 之後在主機上執行，檢查 DNS（含萬用名稱）、沒有登入的請求一律 303 到入口
-`/login`（`/admin` 開頭到 `/admin`）且不快取、XHR 401、HTTP 轉 HTTPS、未知子網域、入口頁、舊網址 301、憑證涵蓋範圍與期限、
-`rallydrs doctor` 摘要，最後列出專案與入口最近的「疑似異常連線」（含來源 IP）。它自己送出的沒有 cookie 的請求也會被記成
-「疑似異常連線」（瀏覽器欄位 `rallydrs-acceptance`），這是預期的。
+`/go/<p>`、入口再轉到 `/login`（`/admin` 開頭到 `/admin`）且不快取、XHR 401、HTTP 轉 HTTPS、未知子網域、入口頁、舊網址 301
+（`--no-legacy-host` 時確認沒有舊網址；再加 `--old-host <舊網址>` 確認舊名稱已經不轉址、也不在自簽憑證上）、
+憑證涵蓋範圍與期限（列出不在使用中的名稱）、IP 備援入口（`https://<IP>/login` 200、不送 HSTS、專案連接埠沒有登入時 303 到
+`https://<IP>/go/<p>?…`、入口再轉到 `https://<IP>/login` 或 `/admin`、XHR 401、HTTP 轉 HTTPS、cookie 只轉送本專案的、其他名稱斷線、
+IP 憑證涵蓋 IP 與期限；`host.conf` 沒有開啟時列為提醒）、`rallydrs doctor` 摘要，最後列出專案與入口最近的「疑似異常連線」（含來源 IP）
+與 24 小時內的「IP 備援入口登入」。它自己送出的沒有 cookie 的請求也會被記成
+「疑似異常連線」（瀏覽器欄位 `rallydrs-acceptance`），這是預期的。入口登入頁有限速（同一個來源每分鐘 10 次），驗收一次只讀網域與
+IP 的 `/login`、`/admin` 各一次；剛登入多次或連續執行而出現 HTTP 429 時，結果會說明是限速，等 2 分鐘後再執行。
 
 ```bash
 sudo bash /opt/rallydrs/_src/scripts/acceptance.sh            # 網域讀 host.conf，專案預設 cfxd
-sudo bash /opt/rallydrs/_src/scripts/acceptance.sh --help     # 選項：--domain --project --old-host --resolve --no-doctor --rows
+sudo bash /opt/rallydrs/_src/scripts/acceptance.sh --help     # 選項：--domain --project --old-host --resolve --ip --ip-port --no-ip --no-doctor --rows
 ```
 
 ## 相容指令

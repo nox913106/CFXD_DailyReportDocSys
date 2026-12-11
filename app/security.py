@@ -16,6 +16,7 @@ from flask import request, session
 from . import db, sysconf
 
 SID = "sid"
+HOST_VARIANT = "_hv"  # 工作階段建立時的網址種類（naming.host_variant：dom / ip）
 MAX_USERNAME = 64
 MAX_PASSWORD = 1024
 TOUCH_SECONDS = 60  # 最後活動時間每分鐘最多寫一次
@@ -192,6 +193,10 @@ def start_session(user, via="local", psid=None, backoffice=False, gver=None, idl
                                grace_s=grace_s, portal_ok_at=now if via == "portal" else None))
     _expire_old(now)
     session[SID] = sid
+    # 網址種類（網域或 IP 備援入口）：cookie 被複製到另一種網址時無效（session_valid）
+    from .naming import host_variant
+
+    session[HOST_VARIANT] = host_variant()
     return sid
 
 
@@ -237,6 +242,8 @@ def session_valid(user_id):
     from .models import UserSession
     from .naming import portal_auth
 
+    from .naming import host_variant
+
     sid = session.get(SID)
     if not sid:
         g.session_end = "missing"
@@ -245,6 +252,22 @@ def session_valid(user_id):
     now = datetime.now()
     if row is None or row.user_id != user_id:
         g.session_end = "missing"
+        return False
+    if (session.get(HOST_VARIANT) or "dom") != host_variant():
+        # 網域登入的 cookie 拿到 IP 備援入口（或反過來）：不是瀏覽器正常會做的事（兩種網址的 cookie 分開保存），
+        # 視為被複製的 cookie：刪除這個工作階段（原本網址上的登入也一併結束），閘門記「疑似異常連線」
+        g.session_end = "host"
+        db.session.delete(row)
+        db.session.commit()
+        session.pop(SID, None)
+        if not portal_auth() and not g.get("host_variant_logged"):
+            # 入口與本機登入的專案沒有閘門：在這裡記「疑似異常連線」（入口登入的專案由閘門記錄）
+            g.host_variant_logged = True
+            from . import access_gate
+
+            access_gate.record(access_gate.SUSPICIOUS, client_ip(),
+                               access_gate.request_detail(access_gate.SUSPICIOUS, access_gate.END_TEXT["host"]),
+                               what=access_gate._what(), force=True)
         return False
     via = row.via or "local"
     portal_mode = portal_auth()
@@ -448,10 +471,11 @@ PORTAL_ENTER_ENDPOINT = "portal_entry.enter"
 
 
 def portal_enter_origin(origin):
-    """Origin 是平台入口（DR_PORTAL_URL，比對 scheme://host）時回傳 None，否則回傳原因（access_gate 的允許清單也用）。"""
-    from .naming import portal_auth, portal_url
+    """Origin 是平台入口（DR_PORTAL_URL，比對 scheme://host）時回傳 None，否則回傳原因（access_gate 的允許清單也用）。
+    從 IP 備援入口連線（https://<IP>:<連接埠>）時只接受入口的 IP 網址（DR_PORTAL_IP_URL），網域只接受網域的入口。"""
+    from .naming import portal_auth, portal_url_here
 
-    want = portal_url()
+    want = portal_url_here()
     if not portal_auth() or not want:
         return "沒有使用平台入口登入"
     if origin is None:

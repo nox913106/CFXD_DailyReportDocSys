@@ -8,9 +8,13 @@
 # 安裝順序：host-setup → portal install → 專案 install（一行安裝會依序自動完成）。
 #
 # 主機層（影響所有專案，只能由主機管理員以 root 執行）：
-#   rallydrs host-setup [--ntp <伺服器,…>|none] [--domain <網域>]   系統套件、PostgreSQL、nginx 入口頁、時間同步
+#   rallydrs host-setup [--ntp <伺服器,…>|none] [--domain <網域>] [--ip <IPv4>|auto] [--no-ip-access]
+#                                                                   系統套件、PostgreSQL、nginx 入口頁、時間同步、IP 備援入口
 #   rallydrs host-tls --cert <檔案> --key <檔案>                    套用公司 CA 簽發的憑證（<網域> 與 *.<網域>）
 #   rallydrs host-tls --self-signed                                 改回自簽憑證
+#   rallydrs ip-access on [--ip <IPv4>|auto] | off | status        IP 備援入口（DNS 無法使用時用 IP 連線，平常一直開著）：
+#                                                                   https://<IP>/ 平台入口、https://<IP>:<連接埠>/ 各專案
+#                                                                   （第一個專案 11443、下一個 12443…）；IP 預設是預設路由的來源位址
 #   rallydrs list                                                   列出這台主機上的平台入口與專案
 #   rallydrs doctor                                                 檢查主機、平台入口與所有專案
 #   rallydrs audit-reconcile [--days 7] [--project <p>]             比對專案接受的進入票都由入口發出
@@ -54,11 +58,13 @@
 #                                             升級前：用新舊兩版程式重新產生已結案日報的正式 PDF 並比對（只讀）
 #
 # 舊版（v4，/opt/dailyreport 單一系統、SQLite）轉換：
-#   rallydrs migrate-legacy --project cfxd [--domain <網域>]
+#   rallydrs migrate-legacy --project cfxd [--domain <網域>] [--no-legacy-host] [--ip <IPv4>] [--no-ip-access]
 #                                             最後一次備份 → 停舊服務 → 建立專案 → 搬移資料 → SQLite 轉 PostgreSQL
 #                                             → 新服務與 nginx → 健檢；中途失敗修正後可直接重跑（網域沿用第一次的）
 #                                             --domain 沒有指定時沿用 host.conf，再沒有時用 drs.rallytech.com.tw
 #                                             新網址 <專案>.<網域> 查不到 DNS 時不會開始（--skip-dns-check 可略過）
+#                                             --no-legacy-host：舊版的主機名稱（舊版 install.conf 的 HOST）不保留、不轉址，
+#                                             也不放進憑證（記在 install.conf，重跑、退回後再轉換都沿用；--legacy-host 取消）
 #                                             主機上較早放上來的 rallydrs 不認得 --domain 時，改用 bootstrap.sh 那一行執行
 #   rallydrs rollback-legacy [--yes]          退回轉換前的舊版（轉換後在新系統的變更不會帶回）
 #
@@ -75,7 +81,8 @@
 #   --skip-ocr-model         不預先下載 OCR 模型（離線安裝時用，之後再跑 install 補上）
 #   --no-prompt              不詢問緊急帳號與密碼（自動化安裝用）
 #   --skip-dns-check         <專案>.<網域> 還查不到 DNS 也繼續安裝（預設停止，避免裝好後使用者連不到）
-#   --host-setup [--ntp …] [--domain …]  先執行主機層設定（一行安裝用；主機尚未設定時會自動執行）
+#   --host-setup [--ntp …] [--domain …] [--ip …] [--no-ip-access]
+#                            先執行主機層設定（一行安裝用；主機尚未設定時會自動執行）
 # 記憶體 / CPU 上限（MEM_WEB、MEM_OCR、MEM_AI、MEM_MAINT、CPU_*）在 /etc/rallydrs/<專案>/install.conf 修改後重跑 install。
 set -euo pipefail
 umask 022
@@ -98,6 +105,17 @@ TLS_DIR="$ETC_BASE/tls"
 TLS_CERT="$TLS_DIR/cert.pem"
 TLS_KEY="$TLS_DIR/key.pem"
 TLS_SNIPPET="$NGINX_DIR/snippets/rallydrs-tls.conf"
+# IP 備援入口（DNS 無法使用時用 IP 連線）：自己的自簽憑證（只有 IP，與網域的憑證、公司 CA 憑證完全分開）與 nginx 片段（沒有 HSTS）
+TLS_IP_CERT="$TLS_DIR/ip-cert.pem"
+TLS_IP_KEY="$TLS_DIR/ip-key.pem"
+TLS_IP_SNIPPET="$NGINX_DIR/snippets/rallydrs-tls-ip.conf"
+IP_PORT_FIRST=11443   # 第一個專案 https://<IP>:11443/，下一個 12443、13443…（每次加 1000）
+IP_PORT_STEP=1000
+IP_PORT_LAST=65443
+# 分配過的 IP 備援連接埠（一行「連接埠 專案代號」，只增不減）：專案的 install.conf 被刪掉後，連接埠也不會分給別的專案
+# （IP 上連接埠就是瀏覽器的來源，沿用會讓新專案看到舊專案留在瀏覽器的草稿等資料）；同一個代號重新安裝時拿回原本的連接埠
+IP_PORTS_FILE="$ETC_BASE/ip-ports"
+IP_CERT_RENEW_DAYS=30   # 自簽憑證（IP 與網域）剩這麼多天以內時，host-setup（網域與 IP）/ ip-access on（IP）重新產生
 WILDCARD_PROBE="zz-probe"   # 檢查憑證是否涵蓋 *.$DOMAIN 用的名稱（與 app/tls.py 的 PROBE_PREFIX 相同）
 HOST_NGINX="$NGINX_DIR/sites-available/00-rallydrs-host.conf"
 LOG_DIR="$ROOT/var/log/rallydrs"
@@ -164,6 +182,8 @@ lock_project() {
 
 load_host_conf() {
   DOMAIN="$DEFAULT_DOMAIN" TLS="" NTP="$DEFAULT_NTP" HOST_REPO="$DEFAULT_REPO" HOST_BRANCH="main"
+  # IP 備援入口：IP_ACCESS=1 開啟、0 關閉、空白 = 還沒有設定過（host-setup 時開啟）；IP_ADDR_SET=manual（--ip 指定）或 auto
+  IP_ACCESS="" IP_ADDR="" IP_ADDR_SET=""
   # shellcheck disable=SC1090
   [[ -f "$HOST_CONF" ]] && source "$HOST_CONF"
   return 0
@@ -174,6 +194,8 @@ save_host_conf() {
   {
     echo "# 由 rallydrs host-setup / host-tls 產生（主機層設定，所有專案共用）。"
     printf 'DOMAIN=%q\nTLS=%q\nNTP=%q\nHOST_REPO=%q\nHOST_BRANCH=%q\n' "$DOMAIN" "$TLS" "$NTP" "$HOST_REPO" "$HOST_BRANCH"
+    echo "# IP 備援入口（sudo rallydrs ip-access on|off|status）：https://<IP>/ 入口、https://<IP>:<連接埠>/ 專案"
+    printf 'IP_ACCESS=%q\nIP_ADDR=%q\nIP_ADDR_SET=%q\n' "$IP_ACCESS" "$IP_ADDR" "$IP_ADDR_SET"
   } > "$HOST_CONF.tmp"
   chmod 644 "$HOST_CONF.tmp"
   mv -f "$HOST_CONF.tmp" "$HOST_CONF"
@@ -247,7 +269,7 @@ load_project_conf() {
   # 以間接參照（${!k}）讀取
   # shellcheck disable=SC2034
   MEM_WEB="1G" MEM_OCR="1536M" MEM_AI="512M" MEM_MAINT="2G" CPU_WEB="" CPU_OCR="" CPU_AI="" CPU_MAINT=""
-  LEGACY_HOSTS="" MIGRATED_FROM="" PROFILE="" PROFILE_DIR="" KIND="" PORTAL_STOPPED=""
+  LEGACY_HOSTS="" MIGRATED_FROM="" PROFILE="" PROFILE_DIR="" KIND="" PORTAL_STOPPED="" IP_PORT="" NO_LEGACY_HOST=""
   # shellcheck disable=SC1090
   [[ -f "$P_CONF" ]] && source "$P_CONF"
   return 0
@@ -261,7 +283,7 @@ save_project_conf() {
     local k
     is_portal_p && KIND=portal
     for k in NAME PORT WORKERS ADMIN_USER REPO BRANCH PROFILE PROFILE_DIR MEM_WEB MEM_OCR MEM_AI MEM_MAINT CPU_WEB CPU_OCR CPU_AI CPU_MAINT \
-             LEGACY_HOSTS MIGRATED_FROM KIND PORTAL_STOPPED; do
+             LEGACY_HOSTS MIGRATED_FROM KIND PORTAL_STOPPED IP_PORT NO_LEGACY_HOST; do
       printf '%s=%q\n' "$k" "${!k}"
     done
   } > "$P_CONF.tmp"
@@ -300,8 +322,9 @@ auth_mode_of() {  # auth_mode_of <專案>：app.env 的 AUTH_MODE（沒有時 ld
 
 conf_value() {  # conf_value 檔案 鍵：讀另一個 install.conf 的一個值（在子程序讀取，不影響目前專案的變數）
   [[ -f "$1" ]] || return 0
+  # 先清掉目前程序的同名變數（例如目前專案的 IP_PORT、LEGACY_HOSTS）：檔案裡沒有這個鍵時是空白，不是目前專案的值
   # shellcheck disable=SC1090
-  ( source "$1" >/dev/null 2>&1; printf '%s' "${!2:-}" )
+  ( unset "$2" 2>/dev/null; source "$1" >/dev/null 2>&1; printf '%s' "${!2:-}" )
 }
 
 # app.env 與 systemd EnvironmentFile 相同的解析方式（CLI 以服務帳號執行 flask 時用，和服務看到的值一致）
@@ -655,6 +678,11 @@ ensure_tls() {
     info "自簽憑證不包含 $DOMAIN 與 *.$DOMAIN，重新產生"
     TLS=self-signed
     make_self_signed
+  elif [[ -f "$TLS_CERT" && -f "$TLS_KEY" && "$TLS" != custom ]] && (( $(cert_days "$TLS_CERT") <= IP_CERT_RENEW_DAYS )); then
+    # 自簽憑證快到期（剩 IP_CERT_RENEW_DAYS 天以內，與 IP 憑證相同）：重新產生；公司 CA 憑證一律不動（doctor 提醒）
+    info "自簽憑證剩 $(cert_days "$TLS_CERT") 天到期，重新產生（使用者會再看到一次憑證警告）"
+    TLS=self-signed
+    make_self_signed
   elif [[ -f "$TLS_CERT" && -f "$TLS_KEY" ]]; then
     info "沿用 $TLS_CERT（$( [[ "$TLS" == custom ]] && echo 公司 CA || echo 自簽)）"
     if [[ "$TLS" == custom ]] && ! cert_covers_domain "$TLS_CERT"; then
@@ -674,16 +702,33 @@ cert_covers_domain() { cert_covers "$1" "$DOMAIN" && cert_covers "$1" "$WILDCARD
 
 # 專案的舊網址（LEGACY_HOSTS）加入或變更後（install / migrate-legacy，在主機鎖內）：自簽憑證不包含時重新產生；
 # 公司 CA 憑證不會變更，只提醒舊網址會先出現憑證警告
+# 自簽憑證裡不再需要的名稱（舊網址拿掉後，例如 migrate-legacy --no-legacy-host）也會重新產生，舊名稱不留在憑證上
 tls_legacy_names() {
   [[ -f "$TLS_CERT" ]] || return 0
-  local h f missing=()
-  while read -r h; do [[ -n "$h" ]] && ! cert_covers_name "$TLS_CERT" "$h" && missing+=("$h"); done < <(legacy_names)
-  ((${#missing[@]})) || return 0
+  local h f missing=() stale=() left=() want
+  want="$(legacy_names)"
+  while read -r h; do [[ -n "$h" ]] && ! cert_covers_name "$TLS_CERT" "$h" && missing+=("$h"); done <<<"$want"
+  if [[ "$TLS" != custom ]]; then
+    while read -r h; do
+      [[ -z "$h" || "$h" == "$DOMAIN" || "$h" == "*.$DOMAIN" || "$h" == localhost || "$h" == 127.0.0.1 ]] && continue
+      grep -qxF "$h" <<<"${want,,}" || stale+=("$h")
+    done < <(cert_san_names "$TLS_CERT")
+  else
+    # 公司 CA 憑證不會變更：--no-legacy-host 拿掉的舊網址（legacy_pick_hosts 的 LEGACY_DROPPED）若仍在憑證上，提醒重新申請
+    for h in ${LEGACY_DROPPED:-}; do
+      grep -qxF "$h" <<<"${want,,}" && continue
+      [[ " ${left[*]} " == *" $h "* ]] && continue
+      cert_covers_name "$TLS_CERT" "$h" && left+=("$h")
+    done
+  fi
+  ((${#missing[@]} + ${#stale[@]} + ${#left[@]})) || return 0
   if [[ "$TLS" == custom ]]; then
-    warn "公司 CA 憑證不包含舊網址 ${missing[*]}：使用者用舊網址連線時，瀏覽器會先出現憑證警告，略過後才會轉到新網址。需要的話，請 CA 簽發也包含這些名稱的憑證，再執行 sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+    ((${#missing[@]})) && warn "公司 CA 憑證不包含舊網址 ${missing[*]}：使用者用舊網址連線時，瀏覽器會先出現憑證警告，略過後才會轉到新網址。需要的話，請 CA 簽發也包含這些名稱的憑證，再執行 sudo rallydrs host-tls --cert <檔案> --key <檔案>"
+    ((${#left[@]})) && warn "公司 CA 憑證仍包含不再使用的舊網址 ${left[*]}（這個指令不會變更公司 CA 憑證）：nginx 已不回應這些名稱；要讓它們從憑證上消失，請 CA 重新簽發只涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證，再執行 sudo rallydrs host-tls --cert <檔案> --key <檔案>"
     return 0
   fi
-  step "自簽憑證加入舊網址 ${missing[*]}"
+  ((${#missing[@]})) && step "自簽憑證加入舊網址 ${missing[*]}"
+  ((${#stale[@]})) && step "自簽憑證拿掉不再使用的名稱 ${stale[*]}"
   for f in cert key; do cp -p "$TLS_DIR/$f.pem" "$TLS_DIR/$f.pem.previous"; done
   make_self_signed
   if nginx_apply; then
@@ -693,6 +738,406 @@ tls_legacy_names() {
     nginx_apply || true
     warn "nginx 不接受新的自簽憑證，已還原成原本的憑證：舊網址會先出現憑證名稱不符的警告"
   fi
+}
+
+cert_san_names() {  # cert_san_names <憑證>：subjectAltName 的名稱與 IP（小寫），一行一個
+  openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' \
+    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^DNS://; s/^IP Address://' | tr '[:upper:]' '[:lower:]' | sed '/^$/d'
+}
+
+cert_days() {  # cert_days <憑證>：剩幾天到期（讀不到時 -1）
+  local end
+  end="$(openssl x509 -enddate -noout -in "$1" 2>/dev/null | cut -d= -f2)"
+  [[ -n "$end" ]] || { echo -1; return 0; }
+  echo $(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 ))
+}
+
+# ---------------------------------------------------------------- 主機層：IP 備援入口（DNS 無法使用時，平常一直開著）
+#
+# https://<IP>/ 是平台入口（登入、專案卡片、入口後台），https://<IP>:<連接埠>/ 是各專案（第一個專案 11443、下一個 12443…，
+# 記在專案 install.conf 的 IP_PORT，不會變動）。規則與網域相同：沒有入口簽發的工作階段一律轉到 https://<IP>/go/<專案>，
+# 最後停在 https://<IP>/login 或 /admin，並記「疑似異常連線」；從 IP 登入入口另記「IP 備援入口登入」。
+# 瀏覽器的 cookie 不分連接埠：同一個 IP 上入口與每個專案的 cookie 都會送到每一個連接埠。所以每個 IP 站台：
+#   - nginx 只轉送本站自己的 cookie 名稱（其他專案與入口的 cookie 不會到達這個應用程式）；
+#   - 應用程式送出的其他 __Host- cookie 去掉 Secure（瀏覽器拒收），不能覆寫其他站台的 cookie；
+#   - 應用程式的工作階段綁定網址種類（網域或 IP），cookie 拿到另一種網址或另一個專案一律無效並記「疑似異常連線」。
+# 網域的設定（公司 CA 憑證、HSTS、PUBLIC_URL 的通知連結）都不變；IP 用自己的自簽憑證（只有 IP），不送 HSTS。
+
+ip_on() { [[ "${IP_ACCESS:-}" == 1 && -n "${IP_ADDR:-}" ]]; }
+
+valid_ipv4() {  # valid_ipv4 <位址> → REPLY（不合格時停止）
+  local a="$1" o oct=()
+  REPLY=""
+  [[ "$a" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || die "--ip '$a' 不是 IPv4 位址（例如 192.0.2.10）"
+  oct=("${BASH_REMATCH[@]:1}")
+  for o in "${oct[@]}"; do
+    [[ "$o" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( o <= 255 )) || die "--ip '$a' 不是 IPv4 位址（每一段 0～255，不可補 0）"
+  done
+  (( oct[0] != 0 && oct[0] != 127 && oct[0] < 224 )) || die "--ip '$a' 不能當連線位址（0.x、127.x、群播或保留位址）"
+  [[ "${oct[0]}.${oct[1]}" != 169.254 ]] || die "--ip '$a' 是自動分配的本機連結位址（169.254.x），請用這台主機在網路上的位址"
+  REPLY="$a"
+}
+
+detect_ip() {  # 預設路由的來源 IPv4（ip route get 只查路由表，不送出封包）；查不到時空白
+  ip -4 route get 198.51.100.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1
+}
+
+# host-setup / ip-access 的選項 → IP_ACCESS、IP_ADDR、IP_ADDR_SET（還沒有寫入 host.conf）
+#   ip_decide <on|off|空白> <--ip 或空白>：空白 = 沿用 host.conf；host.conf 還沒有設定過時開啟（預設開啟）
+ip_decide() {
+  local mode="$1" want="$2" found
+  if [[ "$want" == auto ]]; then  # --ip auto：改回自動偵測（預設路由的來源位址）
+    want="" IP_ADDR_SET=auto
+    [[ "$mode" == off ]] || mode=on
+  fi
+  if [[ -n "$want" ]]; then valid_ipv4 "$want"; want="$REPLY"; fi
+  if [[ "$mode" == off ]]; then IP_ACCESS=0; return 0; fi
+  if [[ "$mode" == on || -n "$want" || -z "${IP_ACCESS:-}" ]]; then IP_ACCESS=1; fi
+  [[ "$IP_ACCESS" == 1 ]] || return 0
+  if [[ -n "$want" ]]; then
+    IP_ADDR="$want" IP_ADDR_SET=manual
+  elif [[ "${IP_ADDR_SET:-}" != manual || -z "${IP_ADDR:-}" ]]; then
+    found="$(detect_ip)"
+    if [[ -n "$found" ]] && (valid_ipv4 "$found") >/dev/null 2>&1; then
+      [[ -n "${IP_ADDR:-}" && "$IP_ADDR" != "$found" ]] && warn "這台主機的 IP 從 $IP_ADDR 變成 $found：IP 備援入口改用 $found（使用者的書籤要改）"
+      IP_ADDR="$found" IP_ADDR_SET=auto
+    elif [[ -z "${IP_ADDR:-}" ]]; then
+      warn "偵測不到這台主機的 IPv4（預設路由的來源位址），IP 備援入口暫時沒有開啟：sudo rallydrs ip-access on --ip <這台主機的 IPv4>"
+    fi
+  fi
+  return 0
+}
+
+ip_url_of() {  # ip_url_of <執行個體>：IP 備援網址（入口 https://<IP>，專案 https://<IP>:<連接埠>）；沒有開啟或沒有連接埠時空白
+  ip_on || return 0
+  if [[ "$1" == "$PORTAL_CODE" ]]; then echo "https://$IP_ADDR"; return 0; fi
+  local port
+  if [[ "$1" == "${P:-}" && -n "${IP_PORT:-}" ]]; then port="$IP_PORT"
+  else port="$(conf_value "$ETC_BASE/$1/install.conf" IP_PORT)"; fi
+  [[ "$port" =~ ^[0-9]+$ ]] && echo "https://$IP_ADDR:$port"
+  return 0
+}
+
+alloc_ip_port() {  # 專案的 IP 備援連接埠（主機鎖內、load_project_conf 之後）：已有就沿用；入口用 443；沒有開啟時不分配
+  is_portal_p && return 0
+  ip_on || return 0
+  local f q c p mine="" used=()
+  for f in "$ETC_BASE"/*/install.conf; do
+    [[ -f "$f" && "$f" != "$P_CONF" ]] || continue
+    q="$(conf_value "$f" IP_PORT)"
+    [[ -n "$q" ]] && used+=("$q")
+  done
+  if [[ -f "$IP_PORTS_FILE" ]]; then  # 分配過的連接埠（包括 install.conf 已經刪掉的專案）
+    while read -r q c _; do
+      [[ "$q" =~ ^[0-9]+$ ]] || continue
+      if [[ "$c" == "$P" ]]; then [[ -n "$mine" ]] || mine="$q"; else used+=("$q"); fi
+    done <"$IP_PORTS_FILE"
+  fi
+  if [[ "$IP_PORT" =~ ^[0-9]+$ ]]; then
+    [[ " ${used[*]} " != *" $IP_PORT "* ]] || die "IP 備援連接埠 $IP_PORT 已被其他專案使用（或分配給已刪除的專案，見 $IP_PORTS_FILE）：刪除 $P_CONF 的 IP_PORT 這一行後重跑，會重新分配。"
+    ip_port_record
+    return 0
+  fi
+  if [[ -n "$mine" && " ${used[*]} " != *" $mine "* && -z "$(ss -ltnH "sport = :$mine" 2>/dev/null)" ]]; then
+    IP_PORT=$mine
+    info "IP 備援連接埠 $IP_PORT（沿用這個專案之前的連接埠；https://$IP_ADDR:$IP_PORT/）"
+    ip_port_record
+    return 0
+  fi
+  for ((p = IP_PORT_FIRST; p <= IP_PORT_LAST; p += IP_PORT_STEP)); do
+    [[ " ${used[*]} " == *" $p "* || "$p" == "$mine" ]] && continue
+    [[ -n "$(ss -ltnH "sport = :$p" 2>/dev/null)" ]] && continue
+    IP_PORT=$p
+    info "IP 備援連接埠 $IP_PORT（https://$IP_ADDR:$IP_PORT/）"
+    ip_port_record
+    return 0
+  done
+  die "$IP_PORT_FIRST～$IP_PORT_LAST 沒有可用的 IP 備援連接埠。"
+}
+
+ip_port_record() {  # 把 $IP_PORT $P 記到分配紀錄（已有就不重複；只增不減）
+  grep -qxF "$IP_PORT $P" "$IP_PORTS_FILE" 2>/dev/null && return 0
+  install -d "$ETC_BASE"
+  echo "$IP_PORT $P" >>"$IP_PORTS_FILE"
+  chmod 644 "$IP_PORTS_FILE"
+}
+
+make_ip_self_signed() {
+  install -d -m 750 "$TLS_DIR"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$IP_ADDR" -addext "subjectAltName=IP:$IP_ADDR" \
+    -keyout "$TLS_IP_KEY.new" -out "$TLS_IP_CERT.new" >/dev/null 2>&1 || die "產生 IP 備援入口的自簽憑證失敗"
+  chmod 600 "$TLS_IP_KEY.new"; chmod 644 "$TLS_IP_CERT.new"
+  mv -f "$TLS_IP_KEY.new" "$TLS_IP_KEY"; mv -f "$TLS_IP_CERT.new" "$TLS_IP_CERT"
+  info "已產生 IP 備援入口的自簽憑證（IP:$IP_ADDR，825 天；與網域的憑證分開）"
+}
+
+write_ip_tls_snippet() {
+  install -d "$(dirname "$TLS_IP_SNIPPET")"
+  {
+    echo "# 由 rallydrs host-setup / ip-access 產生（IP 備援入口專用的自簽憑證），重跑會覆蓋。不送 HSTS。"
+    echo "ssl_certificate $TLS_IP_CERT;"
+    echo "ssl_certificate_key $TLS_IP_KEY;"
+    echo "ssl_protocols TLSv1.2 TLSv1.3;"
+    echo "ssl_session_cache shared:rallydrs:10m;"
+    echo "ssl_session_tickets off;"
+    echo "ssl_prefer_server_ciphers off;"
+    echo "ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;"
+  } > "$TLS_IP_SNIPPET.tmp"
+  mv -f "$TLS_IP_SNIPPET.tmp" "$TLS_IP_SNIPPET"
+}
+
+ensure_ip_tls() {  # IP 的自簽憑證：沒有、不是這個 IP、或剩 30 天以內時重新產生（網域的憑證一律不動）
+  ip_on || return 0
+  local days
+  days="$( [[ -f "$TLS_IP_CERT" ]] && cert_days "$TLS_IP_CERT" || echo -1)"
+  if [[ -f "$TLS_IP_CERT" && -f "$TLS_IP_KEY" ]] && cert_covers_name "$TLS_IP_CERT" "$IP_ADDR" && (( days > IP_CERT_RENEW_DAYS )); then
+    info "IP 備援入口沿用 $TLS_IP_CERT（自簽，剩 $days 天）"
+  else
+    make_ip_self_signed
+  fi
+  write_ip_tls_snippet
+}
+
+ip_cookie_names() {  # ip_cookie_names <執行個體>：這個站台自己的 cookie（__Host- 前綴：app.env 一律 COOKIE_SECURE=1）
+  echo "__Host-rallydrs_$1" "__Host-rallydrs_${1}_seen" "__Host-rallydrs_${1}_remember"
+}
+
+ip_cookie_maps() {  # http 層：從 Cookie 標頭取出本站自己的 cookie（每個名稱一個變數，沒有時空字串）
+  local i=0 n
+  for n in $(ip_cookie_names "$P"); do
+    echo "map \$http_cookie \$rallydrs_${P}_ipck$i {"
+    echo "    \"~(?:^|;)\\s*(?<rallydrs_${P}_ipv$i>$n=[^;]*)\" \"\$rallydrs_${P}_ipv$i; \";"
+    echo "    default \"\";"
+    echo "}"
+    i=$((i + 1))
+  done
+}
+
+ip_server_head() {  # IP 站台共同的部分（server 區塊內）
+  local port="$1" selfurl="https://$IP_ADDR${1:+:$1}"
+  echo "    server_name $IP_ADDR;"
+  echo "    include $TLS_IP_SNIPPET;"
+  security_headers
+  echo "    client_max_body_size ${UPLOAD_CEILING_MB}m;   # 實際上限在系統設定頁設定"
+  echo "    error_page 497 =307 $selfurl\$request_uri;   # 對 HTTPS 連接埠送 HTTP：轉到 https"
+  echo "    # 其他主機名稱（例如指到這個 IP 的其他名稱）不回應：只有 https://$IP_ADDR${port:+:$port}/"
+  echo "    if (\$host != \"$IP_ADDR\") { return 444; }"
+  echo "    # 其他站台的 __Host- cookie（同一個 IP 的其他連接埠）一律不讓這個站台設定：去掉 Secure，瀏覽器拒收"
+  echo "    proxy_cookie_flags ~(?i)^__host-(?!rallydrs_${P}(?:_seen|_remember)?\$) nosecure;"
+}
+
+ip_portal_in_file() {  # 入口的 nginx 設定裡有 IP 備援入口（https://<IP>/ 的 default_server）
+  [[ -f "$PORTAL_NGINX" ]] && grep -q '^    # rallydrs-ip-portal ' "$PORTAL_NGINX"
+}
+
+# 所有 nginx 設定一起重新產生（IP 備援入口開關或 IP 變更時：入口、主機層與每個專案的設定互相有關，
+# 例如 443 的 default_server 只能有一個）：全部寫入 → nginx -t 一次 → 失敗時全部還原
+rerender_all_nginx() {
+  local i f done_files=() rc=0
+  install -d "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"
+  for i in $(instances); do
+    if [[ "$i" == "$PORTAL_CODE" ]]; then f="$PORTAL_NGINX"; else f="$NGINX_DIR/sites-available/rallydrs-$i.conf"; fi
+    [[ -f "$f" && -f "$ETC_BASE/$i/app.env" ]] || continue
+    if ! ( ALLOW_PORTAL=1; set_project "$i"; load_project_conf
+           PROXY_TOKEN="$(env_get "$P_ENV" DR_PROXY_TOKEN)"
+           [[ "$PROXY_TOKEN" =~ ^[0-9a-f]{32,128}$ ]] || { warn "$P_ENV 的 DR_PROXY_TOKEN 不正確，略過 $i 的 nginx 設定（sudo rallydrs $( [[ "$i" == "$PORTAL_CODE" ]] && echo portal || echo "--project $i") install）"; exit 3; }
+           (umask 077; render_project_nginx > "$f.tmp") ); then
+      rm -f "$f.tmp"
+      continue
+    fi
+    cp -p "$f" "$f.previous"
+    mv -f "$f.tmp" "$f"
+    done_files+=("$f")
+  done
+  swap_nginx 1 keep || rc=1
+  for f in "${done_files[@]}"; do
+    if [[ $rc == 0 ]]; then rm -f "$f.previous"; else mv -f "$f.previous" "$f"; fi
+  done
+  if [[ $rc != 0 ]]; then nginx_apply || true; return 1; fi
+  return 0
+}
+
+ip_env_sync() {  # ip_env_sync <執行個體>：app.env 的 IP 備援網址與目前的設定一致；有變更時印出執行個體代號
+  local i="$1" env="$ETC_BASE/$1/app.env" changed=0 k v
+  [[ -f "$env" ]] || return 0
+  for k in DR_IP_URL DR_PORTAL_IP_URL; do
+    if [[ "$k" == DR_IP_URL ]]; then v="$(ip_url_of "$i")"
+    elif [[ "$i" == "$PORTAL_CODE" ]]; then continue
+    else v="$(ip_url_of "$PORTAL_CODE")"; fi
+    if [[ "$(env_get "$env" "$k")" != "$v" ]] || ! grep -q "^$k=" "$env"; then set_env "$env" "$k" "$v"; changed=1; fi
+  done
+  [[ $changed == 1 ]] && echo "$i"
+  return 0
+}
+
+registry_set_ip() {  # registry_set_ip <專案>：入口登記資料的 ip_url（只改這一項；tmp + mv）
+  local p="$1" f="$PORTAL_REG/$1.json"
+  [[ -f "$f" ]] || return 0
+  IPURL="$(ip_url_of "$p")" python3 - "$f" <<'PY' || { rm -f -- "$f.tmp"; warn "專案 $p 的登記資料無法更新 IP 備援網址：sudo rallydrs portal enroll --project $p"; }
+import json, os, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as fh:
+    data = json.load(fh)
+url = os.environ["IPURL"]
+if url:
+    data["ip_url"] = url
+else:
+    data.pop("ip_url", None)
+with open(path + ".tmp", "w", encoding="utf-8") as fh:
+    fh.write(json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1) + "\n")
+PY
+  [[ -f "$f.tmp" ]] || return 0
+  chmod 640 "$f.tmp"
+  own root:rallydrs_portal "$f.tmp"
+  mv -f "$f.tmp" "$f"
+}
+
+# IP 備援入口的設定（IP_ACCESS / IP_ADDR 已決定）套用到這台主機：憑證、各專案的連接埠、nginx（全部一起）、app.env、
+# 入口登記資料；app.env 有變更的執行個體重新啟動網頁與維護服務（工作階段在資料庫，不會登出）。在主機鎖內執行
+ip_access_apply() {
+  local i restart=()
+  ensure_ip_tls
+  if ip_on; then
+    for i in $(projects); do
+      ( set_project "$i"; lock_project; load_project_conf
+        if [[ -z "$IP_PORT" ]]; then alloc_ip_port; save_project_conf; fi )
+    done
+  fi
+  if [[ -f "$TLS_SNIPPET" ]]; then
+    rerender_all_nginx || die "nginx 不接受 IP 備援入口的設定（見上方訊息），已全部還原。"
+  fi
+  for i in $(instances); do
+    if [[ -n "$(ip_env_sync "$i")" ]]; then restart+=("$i"); fi
+    [[ "$i" != "$PORTAL_CODE" ]] && portal_installed && registry_set_ip "$i"
+  done
+  for i in "${restart[@]}"; do
+    systemctl try-restart "rallydrs-web@$i" "rallydrs-maint@$i" 2>/dev/null || warn "無法重新啟動 $i 的服務：sudo rallydrs $( [[ "$i" == "$PORTAL_CODE" ]] && echo portal || echo "--project $i") restart"
+  done
+  ((${#restart[@]})) && info "已重新啟動（套用 IP 備援網址）：${restart[*]}"
+  return 0
+}
+
+ip_summary_lines() {  # 各執行個體的 IP 備援網址，一行一個（沒有開啟時沒有輸出）
+  ip_on || return 0
+  local i u
+  for i in $(instances); do
+    u="$(ip_url_of "$i")"
+    if [[ "$i" == "$PORTAL_CODE" ]]; then echo "平台入口 $u/"
+    elif [[ -n "$u" ]]; then echo "專案 $i $u/"
+    else echo "專案 $i（尚未分配連接埠：sudo rallydrs ip-access on）"; fi
+  done
+}
+
+cmd_ip_access() {  # rallydrs ip-access on [--ip <IPv4>|auto] | off | status
+  need_root
+  local sub="" want="" line
+  while (($#)); do
+    case "$1" in
+      on|off|status) [[ -z "$sub" ]] || die "ip-access 只能有一個子指令（on、off 或 status）"; sub="$1"; shift ;;
+      --ip) [[ $# -ge 2 ]] || die "--ip 需要 IPv4 位址"; want="$2"; shift 2 ;;
+      *) die "ip-access 不認得的選項 $1（ip-access on [--ip <IPv4>|auto] | off | status）" ;;
+    esac
+  done
+  # --ip 只和 on 一起使用（沒有子指令時不當成 status，以免以為已經改了 IP）
+  [[ -n "$want" && "$sub" != on ]] && die "--ip 只能和 on 一起使用：sudo rallydrs ip-access on --ip $want"
+  sub="${sub:-status}"
+  case "$sub" in
+    status)
+      load_host_conf
+      ip_status_text
+      return 0 ;;
+    on|off) ;;
+    *) die "用法：sudo rallydrs ip-access on [--ip <IPv4>|auto] | off | status" ;;
+  esac
+  lock_host
+  load_host_conf
+  [[ -f "$HOST_CONF" ]] || die "主機尚未設定：先執行 sudo rallydrs host-setup"
+  local before="$IP_ACCESS|$IP_ADDR|$IP_ADDR_SET"
+  ip_decide "$sub" "$want"
+  if [[ "$sub" == on ]] && ! ip_on; then die "沒有 IP 可以使用：sudo rallydrs ip-access on --ip <這台主機的 IPv4>"; fi
+  step "IP 備援入口：$( [[ "$sub" == on ]] && echo "開啟（https://$IP_ADDR/）" || echo 關閉)"
+  ip_access_apply
+  save_host_conf
+  local after="$IP_ACCESS|$IP_ADDR|$IP_ADDR_SET"
+  if portal_installed && [[ "$before" != "$after" ]]; then
+    flask_portal audit-host --action ip_access --detail "IP 備援入口$( [[ "$sub" == on ]] && echo "開啟：https://$IP_ADDR/" || echo 關閉)" >/dev/null 2>&1 || true
+  fi
+  if [[ "$sub" == on ]]; then
+    echo "${G}${B}IP 備援入口已開啟${N}（DNS 無法使用時使用；平常請用 https://$DOMAIN/）："
+    while IFS= read -r line; do echo "  $line"; done < <(ip_summary_lines)
+    echo "  憑證：自簽（只有 IP:$IP_ADDR），瀏覽器第一次會警告；從 IP 登入入口會記「IP 備援入口登入」"
+    ip_firewall_hint
+  else
+    echo "${G}${B}IP 備援入口已關閉${N}：https://$IP_ADDR/ 與各專案的 IP 連接埠不再回應（連接埠保留，重新開啟時不變）"
+  fi
+}
+
+ip_status_text() {
+  local line local_ok=""
+  if [[ "$IP_ACCESS" == 0 ]]; then echo "IP 備援入口：${B}已關閉${N}（開啟：sudo rallydrs ip-access on）"; return 0; fi
+  if [[ -z "$IP_ACCESS" ]]; then echo "IP 備援入口：尚未設定（sudo rallydrs host-setup 或 sudo rallydrs ip-access on 會開啟）"; return 0; fi
+  if [[ -z "$IP_ADDR" ]]; then echo "IP 備援入口：已開啟，但沒有 IP（sudo rallydrs ip-access on --ip <這台主機的 IPv4>）"; return 0; fi
+  grep -qxF "$IP_ADDR" <<<"$(local_addrs)" && local_ok="這台主機的位址" || local_ok="${Y}不是這台主機的位址（經過 NAT 時可以忽略）${N}"
+  echo "IP 備援入口：${B}已開啟${N}  IP $IP_ADDR（$( [[ "$IP_ADDR_SET" == manual ]] && echo "--ip 指定" || echo "自動偵測")，$local_ok）"
+  while IFS= read -r line; do echo "  $line"; done < <(ip_summary_lines)
+  if [[ -f "$TLS_IP_CERT" ]]; then echo "  憑證：$TLS_IP_CERT（自簽，剩 $(cert_days "$TLS_IP_CERT") 天）"
+  else echo "  憑證：${Y}沒有${N}（sudo rallydrs ip-access on 會產生）"; fi
+  ip_firewall_hint
+  return 0
+}
+
+ip_ports() {  # 對外的 IP 備援連接埠（443 與各專案），以空白分隔
+  local i u out=(443)
+  for i in $(projects); do u="$(ip_url_of "$i")"; [[ "$u" =~ :([0-9]+)$ ]] && out+=("${BASH_REMATCH[1]}"); done
+  echo "${out[*]}"
+}
+
+# 防火牆（ufw 或 nftables）啟用時沒有開放的連接埠 → FW_KIND、FW_CLOSED（以空白分隔）。只檢查、不變更防火牆
+fw_check() {
+  local p st rs line first a parts=() open=() closed=()
+  FW_KIND="" FW_CLOSED=""
+  if command -v ufw >/dev/null 2>&1 && st="$(ufw status 2>/dev/null)" && grep -q '^Status: active' <<<"$st"; then
+    FW_KIND=ufw
+    while IFS= read -r line; do
+      [[ "$line" == *ALLOW* ]] || continue
+      first="${line%%[[:space:]][[:space:]]*}"
+      case "$first" in
+        "Nginx Full"*|"Nginx HTTPS"*) open+=(443) ;;
+      esac
+      first="${first%/tcp}"
+      [[ "$first" == */udp ]] && continue
+      IFS=, read -r -a parts <<<"$first"
+      for a in "${parts[@]}"; do
+        if [[ "$a" =~ ^([0-9]+):([0-9]+)$ ]]; then
+          for p in $(ip_ports); do (( p >= BASH_REMATCH[1] && p <= BASH_REMATCH[2] )) && open+=("$p"); done
+        elif [[ "$a" =~ ^[0-9]+$ ]]; then open+=("$a"); fi
+      done
+    done <<<"$st"
+  elif command -v nft >/dev/null 2>&1 && rs="$(nft list ruleset 2>/dev/null)" && grep -qE 'hook input .*policy drop' <<<"$rs"; then
+    FW_KIND=nftables
+    for p in $(ip_ports); do grep -qE "dport [^;]*\b$p\b" <<<"$rs" && open+=("$p"); done
+  else
+    return 0
+  fi
+  for p in $(ip_ports); do [[ " ${open[*]} " == *" $p "* ]] || closed+=("$p"); done
+  FW_CLOSED="${closed[*]}"
+  return 0
+}
+
+fw_fix_cmd() {  # 開放 FW_CLOSED 的指令（不會自動執行），以「；」分隔
+  local p cmds=""
+  for p in $FW_CLOSED; do
+    if [[ "$FW_KIND" == ufw ]]; then cmds+="${cmds:+；}sudo ufw allow $p/tcp"
+    else cmds+="${cmds:+；}sudo nft add rule inet filter input tcp dport $p accept"; fi
+  done
+  echo "$cmds"
+}
+
+ip_firewall_hint() {
+  ip_on || return 0
+  fw_check
+  [[ -n "$FW_CLOSED" ]] || return 0
+  warn "防火牆（$FW_KIND）可能沒有開放 IP 備援入口的連接埠 $FW_CLOSED（rallydrs 不會自動變更防火牆）：$(fw_fix_cmd)$( [[ "$FW_KIND" == nftables ]] && echo "（表與鏈的名稱依實際設定調整）")"
 }
 
 # ---------------------------------------------------------------- DNS：專案網址要指到這台主機
@@ -943,7 +1388,7 @@ render_host_nginx() {  # 主機層 nginx 設定（stdout）；平台入口執行
   echo "# 由 rallydrs host-setup 產生（主機層），重跑會覆蓋。"
   echo "# 依主機名稱分流（不依路徑）：$DOMAIN = 平台入口（入口停止或沒有安裝時是靜態頁），<專案>.$DOMAIN = 各專案"
   echo "# （rallydrs-<專案>.conf）；*.$DOMAIN 中其他的名稱（打錯的專案代號）完成 HTTPS 後轉到入口並記錄；"
-  echo "# 其他主機名稱或直接用 IP 連線一律拒絕。"
+  echo "# 其他主機名稱一律拒絕；直接用 IP 連線只有開啟 IP 備援入口（rallydrs ip-access）時回應。"
   echo
   echo "# 未知子網域的連線紀錄（JSON 一行一筆；平台入口的維護服務讀入稽核紀錄「疑似異常連線」）"
   echo "log_format rallydrs_unknown escape=json '{\"t\":\"\$time_iso8601\",\"ip\":\"\$remote_addr\",\"host\":\"\$host\",\"sni\":\"\$ssl_server_name\",\"m\":\"\$request_method\",\"uri\":\"\$request_uri\",\"ua\":\"\$http_user_agent\",\"st\":\$status,\"probe\":\"\$http_x_rallydrs_doctor\"}';"
@@ -973,14 +1418,49 @@ render_host_nginx() {  # 主機層 nginx 設定（stdout）；平台入口執行
   unknown_host_locations
   echo "}"
   echo
-  echo "# HTTPS：TLS 交握時的主機名稱（SNI）不是本系統的一律拒絕，不送出憑證（直接用 IP、沒有 SNI、其他網域）"
-  echo "server {"
-  listen_lines "443 ssl default_server"
-  echo "    server_name _;"
-  echo "    ssl_reject_handshake on;"
-  echo "    server_tokens off;"
-  echo "    return 444;"
-  echo "}"
+  if ip_on && [[ -f "$TLS_IP_SNIPPET" ]]; then
+    echo
+    echo "# IP 備援入口的 HTTP：轉到 https://$IP_ADDR/"
+    echo "server {"
+    listen_lines 80
+    echo "    server_name $IP_ADDR;"
+    echo "    server_tokens off;"
+    echo "    return 301 https://$IP_ADDR\$request_uri;"
+    echo "}"
+  fi
+  echo
+  local plinked="${NGX_PORTAL_LINK:-}"
+  if [[ -z "$plinked" ]]; then
+    plinked=0
+    [[ -L "$NGINX_DIR/sites-enabled/$(basename "$PORTAL_NGINX")" && -f "$PORTAL_NGINX" ]] && plinked=1
+  fi
+  if ip_on && [[ -f "$TLS_IP_SNIPPET" ]] && [[ "$plinked" == 1 ]] && ip_portal_in_file; then
+    echo "# HTTPS 的預設站台（用 IP 連線、沒有 SNI）是平台入口設定裡的 IP 備援入口 https://$IP_ADDR/：$PORTAL_NGINX"
+    echo "# 其他主機名稱完成交握後一律斷線（入口設定裡檢查 Host）"
+  elif ip_on && [[ -f "$TLS_IP_SNIPPET" ]]; then
+    echo "# HTTPS 的預設站台：IP 備援入口 https://$IP_ADDR/（平台入口沒有執行：靜態、中性內容）；其他主機名稱一律斷線"
+    echo "server {"
+    listen_lines "443 ssl default_server"
+    echo "    server_name $IP_ADDR;"
+    echo "    include $TLS_IP_SNIPPET;"
+    security_headers
+    echo "    add_header Content-Security-Policy \"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\" always;"
+    echo "    if (\$host != \"$IP_ADDR\") { return 444; }"
+    echo "    root $PORTAL_DIR;"
+    echo "    location = / { try_files /index.html =404; }"
+    echo "    location ~ ^/(login|admin)\$ { try_files /index.html =404; }"
+    echo "    location / { return 404; }"
+    echo "}"
+  else
+    echo "# HTTPS：TLS 交握時的主機名稱（SNI）不是本系統的一律拒絕，不送出憑證（直接用 IP、沒有 SNI、其他網域）"
+    echo "server {"
+    listen_lines "443 ssl default_server"
+    echo "    server_name _;"
+    echo "    ssl_reject_handshake on;"
+    echo "    server_tokens off;"
+    echo "    return 444;"
+    echo "}"
+  fi
   echo
   echo "# HTTPS 的未知子網域（萬用 DNS 指到這台主機）：憑證涵蓋 *.$DOMAIN，完成交握後轉到入口並記錄。"
   echo "# 專案、入口與舊網址是完全相符的 server_name，一律優先；a.b.$DOMAIN 也會到這裡，但萬用憑證只涵蓋一層，瀏覽器會先警告"
@@ -1018,6 +1498,12 @@ swap_nginx() {
   local host="$1" portal="${2:-keep}" had_h="" had_l="" plink
   install -d "$NGINX_DIR/sites-available" "$NGINX_DIR/sites-enabled"
   plink="$NGINX_DIR/sites-enabled/$(basename "$PORTAL_NGINX")"
+  # 主機層設定依入口設定是否啟用決定 443 的預設站台（IP 備援入口在入口設定或主機層設定，只能有一個）
+  case "$portal" in
+    link) NGX_PORTAL_LINK=0; [[ -f "$PORTAL_NGINX" ]] && NGX_PORTAL_LINK=1 ;;
+    unlink) NGX_PORTAL_LINK=0 ;;
+    *) NGX_PORTAL_LINK=0; [[ -L "$plink" && -f "$PORTAL_NGINX" ]] && NGX_PORTAL_LINK=1 ;;
+  esac
   if [[ "$host" == 1 ]]; then
     write_portal
     ensure_unknown_log   # 主機層設定的 access_log：nginx -t 會開檔，資料夾要先存在
@@ -1034,6 +1520,7 @@ swap_nginx() {
   esac
   # 系統預設站台也是 default_server，會衝突
   if [[ -L "$NGINX_DIR/sites-enabled/default" ]]; then rm -f "$NGINX_DIR/sites-enabled/default"; info "停用 nginx 預設站台"; fi
+  NGX_PORTAL_LINK=""
   if nginx_apply; then
     rm -f "$HOST_NGINX.previous"
     return 0
@@ -1062,60 +1549,28 @@ write_host_nginx() {
 proxy_lines() {
   # X-Rallydrs-Proxy：這個專案的代理權杖（app.env 的 DR_PROXY_TOKEN）。網頁服務只接受帶有正確權杖的請求，
   # 主機上的其他帳號（其他專案的服務帳號）不能直接連到 127.0.0.1 的連接埠繞過 nginx、偽造來源 IP
+  # IP 備援站台：Host 固定是這個站台的「IP:連接埠」（PX_HOST），Cookie 只轉送本站自己的（PX_COOKIE）
+  local host="${PX_HOST:-\$host}"
   cat <<EOF
         proxy_pass http://127.0.0.1:$PORT;
         proxy_set_header X-Rallydrs-Proxy "$PROXY_TOKEN";
-        proxy_set_header Host \$host;
+        proxy_set_header Host $host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
-        proxy_set_header X-Forwarded-Host \$host;
+        proxy_set_header X-Forwarded-Host $host;
         proxy_read_timeout 180s;   # PDF 第一次產生約 20 秒
         # 應用程式自己也送這三個標頭，隱藏掉避免與 server 層的 add_header 重複
         proxy_hide_header X-Content-Type-Options;
         proxy_hide_header X-Frame-Options;
         proxy_hide_header Referrer-Policy;
 EOF
+  if [[ -n "${PX_COOKIE:-}" ]]; then echo "        proxy_set_header Cookie \"$PX_COOKIE\";"; fi
+  return 0
 }
 
-render_project_nginx() {
-  local zone="rallydrs_${P}_login" h legacy=()
-  if is_portal_p; then echo "# 由 rallydrs portal install / upgrade 產生（平台入口 https://$P_HOSTNAME/），重跑會覆蓋。"
-  else echo "# 由 rallydrs --project $P install / upgrade 產生（只屬於專案 $P），重跑會覆蓋。"; fi
-  # 登入頁限速（每個來源每分鐘 10 次，可突發 20 次）：擋大量猜密碼，也避免把請求灌到 AD。每個專案自己的計數區。
-  echo "limit_req_zone \$binary_remote_addr zone=$zone:10m rate=10r/m;"
-  if is_portal_p; then echo "limit_req_zone \$binary_remote_addr zone=rallydrs_portal_go:10m rate=60r/m;"
-  else
-    echo "limit_req_zone \$binary_remote_addr zone=rallydrs_${P}_entry:10m rate=60r/m;"
-    # 防洪（網頁服務的閘門一律轉到入口並記錄）：沒有帶本專案 cookie（session 或登入標記）的請求每個來源每分鐘
-    # 120 次、可突發 60 次；帶 cookie 的請求（cookie 名稱任何人都能送，不能因此不限速）每個來源每分鐘 1800 次、
-    # 可突發 600 次（公司出口共用一個 IP 的大量使用者也夠用）。兩個鍵值互斥：空字串的那一個不計
-    echo "map \$http_cookie \$rallydrs_${P}_anon {"
-    echo "    default \$binary_remote_addr;"
-    echo "    \"~(?:^|;)\\s*(?:__Host-)?rallydrs_${P}(?:_seen)?=\" \"\";"
-    echo "}"
-    echo "map \$rallydrs_${P}_anon \$rallydrs_${P}_ck {"
-    echo "    \"\" \$binary_remote_addr;"
-    echo "    default \"\";"
-    echo "}"
-    echo "limit_req_zone \$rallydrs_${P}_anon zone=rallydrs_${P}_anon:1m rate=120r/m;"
-    echo "limit_req_zone \$rallydrs_${P}_ck zone=rallydrs_${P}_ck:10m rate=1800r/m;"
-    echo
-    echo "# HTTP 轉到 HTTPS（主機層的 *.$DOMAIN 把未知子網域直接轉到入口；專案自己的名稱在這裡）"
-    echo "server {"
-    listen_lines 80
-    echo "    server_name $P_HOSTNAME;"
-    echo "    server_tokens off;"
-    echo "    return 301 https://\$host\$request_uri;"
-    echo "}"
-  fi
-  echo
-  echo "server {"
-  listen_lines "443 ssl"
-  echo "    server_name $P_HOSTNAME;"
-  echo "    include $TLS_SNIPPET;"
-  security_headers
-  echo "    client_max_body_size ${UPLOAD_CEILING_MB}m;   # 實際上限在系統設定頁設定"
+instance_locations() {  # 入口或專案的 server 區塊內的 location（網域與 IP 備援站台相同；proxy_lines 依 PX_HOST / PX_COOKIE）
+  local zone="rallydrs_${P}_login"
   if is_portal_p; then
     echo "    error_page 502 503 504 = @down;"
   fi
@@ -1178,7 +1633,76 @@ render_project_nginx() {
   fi
   proxy_lines
   echo "    }"
+}
+
+ip_block_wanted() {  # 這個執行個體的 nginx 設定要有 IP 備援站台（入口：443；專案：已分配 IP_PORT）
+  ip_on && [[ -f "$TLS_IP_SNIPPET" ]] && { is_portal_p || [[ "${IP_PORT:-}" =~ ^[0-9]+$ ]]; }
+}
+
+render_project_nginx() {
+  local zone="rallydrs_${P}_login" h legacy=() ipb=0
+  ip_block_wanted && ipb=1
+  if is_portal_p; then echo "# 由 rallydrs portal install / upgrade 產生（平台入口 https://$P_HOSTNAME/），重跑會覆蓋。"
+  else echo "# 由 rallydrs --project $P install / upgrade 產生（只屬於專案 $P），重跑會覆蓋。"; fi
+  # 登入頁限速（每個來源每分鐘 10 次，可突發 20 次）：擋大量猜密碼，也避免把請求灌到 AD。每個專案自己的計數區。
+  echo "limit_req_zone \$binary_remote_addr zone=$zone:10m rate=10r/m;"
+  if is_portal_p; then echo "limit_req_zone \$binary_remote_addr zone=rallydrs_portal_go:10m rate=60r/m;"
+  else
+    echo "limit_req_zone \$binary_remote_addr zone=rallydrs_${P}_entry:10m rate=60r/m;"
+    # 防洪（網頁服務的閘門一律轉到入口並記錄）：沒有帶本專案 cookie（session 或登入標記）的請求每個來源每分鐘
+    # 120 次、可突發 60 次；帶 cookie 的請求（cookie 名稱任何人都能送，不能因此不限速）每個來源每分鐘 1800 次、
+    # 可突發 600 次（公司出口共用一個 IP 的大量使用者也夠用）。兩個鍵值互斥：空字串的那一個不計
+    echo "map \$http_cookie \$rallydrs_${P}_anon {"
+    echo "    default \$binary_remote_addr;"
+    echo "    \"~(?:^|;)\\s*(?:__Host-)?rallydrs_${P}(?:_seen)?=\" \"\";"
+    echo "}"
+    echo "map \$rallydrs_${P}_anon \$rallydrs_${P}_ck {"
+    echo "    \"\" \$binary_remote_addr;"
+    echo "    default \"\";"
+    echo "}"
+    echo "limit_req_zone \$rallydrs_${P}_anon zone=rallydrs_${P}_anon:1m rate=120r/m;"
+    echo "limit_req_zone \$rallydrs_${P}_ck zone=rallydrs_${P}_ck:10m rate=1800r/m;"
+  fi
+  if [[ $ipb == 1 ]]; then
+    echo "# IP 備援入口：瀏覽器把同一個 IP 所有連接埠的 cookie 都送來，只轉送本站自己的 cookie"
+    ip_cookie_maps
+  fi
+  if ! is_portal_p; then
+    echo
+    echo "# HTTP 轉到 HTTPS（主機層的 *.$DOMAIN 把未知子網域直接轉到入口；專案自己的名稱在這裡）"
+    echo "server {"
+    listen_lines 80
+    echo "    server_name $P_HOSTNAME;"
+    echo "    server_tokens off;"
+    echo "    return 301 https://\$host\$request_uri;"
+    echo "}"
+  fi
+  echo
+  echo "server {"
+  listen_lines "443 ssl"
+  echo "    server_name $P_HOSTNAME;"
+  echo "    include $TLS_SNIPPET;"
+  security_headers
+  echo "    client_max_body_size ${UPLOAD_CEILING_MB}m;   # 實際上限在系統設定頁設定"
+  instance_locations
   echo "}"
+  if [[ $ipb == 1 ]]; then
+    echo
+    echo "server {"
+    if is_portal_p; then
+      echo "    # rallydrs-ip-portal $IP_ADDR"
+      echo "    # IP 備援入口（DNS 無法使用時）：https://$IP_ADDR/ 是平台入口；用 IP 連線的瀏覽器不送 SNI，所以是 443 的預設站台"
+      listen_lines "443 ssl default_server"
+      ip_server_head ""
+      PX_HOST="\"$IP_ADDR\"" PX_COOKIE="\$rallydrs_${P}_ipck0\$rallydrs_${P}_ipck1\$rallydrs_${P}_ipck2" instance_locations
+    else
+      echo "    # IP 備援入口（DNS 無法使用時）：https://$IP_ADDR:$IP_PORT/ 是專案 $P；沒有入口簽發的工作階段一律轉到 https://$IP_ADDR/"
+      listen_lines "$IP_PORT ssl"
+      ip_server_head "$IP_PORT"
+      PX_HOST="\"$IP_ADDR:$IP_PORT\"" PX_COOKIE="\$rallydrs_${P}_ipck0\$rallydrs_${P}_ipck1\$rallydrs_${P}_ipck2" instance_locations
+    fi
+    echo "}"
+  fi
   # 舊版網址（轉換前的主機名稱）轉到新網址
   for h in ${LEGACY_HOSTS//,/ }; do [[ -n "$h" ]] && legacy+=("$h"); done
   if ((${#legacy[@]})); then
@@ -1245,7 +1769,7 @@ domain_blockers() {  # 不能變更網域的原因：已安裝的平台入口與
 
 cmd_host_setup() {
   need_root
-  local o_ntp="" o_domain="" o_repo="" o_branch=""
+  local o_ntp="" o_domain="" o_repo="" o_branch="" o_ip="" o_ipmode=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --ntp) o_ntp="$2"; shift 2 ;;
@@ -1253,9 +1777,13 @@ cmd_host_setup() {
       --repo) o_repo="$2"; shift 2 ;;
       --branch) o_branch="$2"; shift 2 ;;
       --offline) OPT_OFFLINE=1; shift ;;
-      *) die "host-setup 不認得的選項 $1（--ntp、--domain、--repo、--branch、--offline）" ;;
+      --ip) [[ $# -ge 2 ]] || die "--ip 需要 IPv4 位址"; o_ip="$2"; o_ipmode=on; shift 2 ;;
+      --ip-access) o_ipmode=on; shift ;;
+      --no-ip-access) o_ipmode=off; shift ;;
+      *) die "host-setup 不認得的選項 $1（--ntp、--domain、--repo、--branch、--offline、--ip、--no-ip-access）" ;;
     esac
   done
+  [[ "$o_ipmode" == off && -n "$o_ip" ]] && die "--ip 與 --no-ip-access 不能同時使用"
   lock_host
   load_host_conf
   [[ -n "$o_ntp" ]] && NTP="$o_ntp"
@@ -1274,6 +1802,9 @@ cmd_host_setup() {
   if [[ -e "$NGINX_DIR/sites-enabled/dailyreport" && "${RALLYDRS_FROM_MIGRATE:-}" != 1 ]]; then
     die "這台主機有舊版日報系統（$LEGACY_DIR）。請改執行 sudo rallydrs migrate-legacy --project cfxd --domain ${o_domain:-<網域>}（會一併完成主機設定；--domain 沒有指定時用 $DEFAULT_DOMAIN）。"
   fi
+  # IP 備援入口：沒有設定過時預設開啟（IP 自動偵測）；--ip 指定、--no-ip-access 關閉；之後用 rallydrs ip-access 切換
+  local ip_before="${IP_ACCESS:-}|${IP_ADDR:-}" ip_old=("${IP_ACCESS:-}" "${IP_ADDR:-}" "${IP_ADDR_SET:-}")
+  ip_decide "$o_ipmode" "$o_ip"
   local t0=$SECONDS
   if [[ "${PKGS_DONE:-}" != 1 ]]; then preflight; install_packages; fi
   setup_ntp
@@ -1287,9 +1818,32 @@ cmd_host_setup() {
   install -d -m 755 "$ETC_BASE" "$OPT_BASE" "$LIB_BASE" "$BAK_BASE"
   setup_postgresql
   ensure_tls
-  save_host_conf
-  write_host_nginx
+  if [[ -n "$(instances)" ]]; then
+    # 已有入口或專案：IP 備援入口的憑證、連接埠、所有 nginx 設定與 app.env 一起套用。host.conf 先只更新網域與憑證、
+    # IP 設定沿用原本的，套用成功後才寫入新的 IP 設定：nginx 不接受而停止時，host.conf 仍與 nginx、app.env 一致
+    ( IP_ACCESS="${ip_old[0]}" IP_ADDR="${ip_old[1]}" IP_ADDR_SET="${ip_old[2]}"; save_host_conf )
+    step "IP 備援入口：$(ip_on && echo "開啟（https://$IP_ADDR/）" || echo 關閉)"
+    ip_access_apply
+    save_host_conf
+    write_host_nginx
+  else
+    save_host_conf
+    ensure_ip_tls
+    write_host_nginx
+  fi
+  if portal_installed && [[ "$ip_before" != "${IP_ACCESS:-}|${IP_ADDR:-}" ]]; then
+    flask_portal audit-host --action ip_access --detail "IP 備援入口$(ip_on && echo "開啟：https://$IP_ADDR/" || echo 關閉)（host-setup）" >/dev/null 2>&1 || true
+  fi
   echo "${G}${B}主機設定完成${N}（$(( SECONDS - t0 )) 秒）：$(portal_installed && echo 平台入口 || echo 入口頁) https://$DOMAIN/"
+  if ip_on; then
+    local line
+    info "IP 備援入口（DNS 無法使用時；關閉：sudo rallydrs ip-access off）："
+    while IFS= read -r line; do info "  $line"; done < <(ip_summary_lines)
+    [[ -z "$(instances)" ]] && info "  平台入口 https://$IP_ADDR/（專案安裝後各自分配連接埠，從 $IP_PORT_FIRST 開始）"
+    ip_firewall_hint
+  elif [[ "${IP_ACCESS:-}" == 0 ]]; then
+    info "IP 備援入口：已關閉（開啟：sudo rallydrs ip-access on）"
+  fi
   if [[ "$drift_before" == *.service* && -n "$(projects)" ]]; then
     info "服務範本已更新：已在執行的專案重新啟動後才會套用（例如 sudo rallydrs --project <代號> restart）"
   fi
@@ -1457,6 +2011,9 @@ EOF
   set_env "$P_ENV" UPGRADE_STATE_DIR "$P_STATE"
   set_env "$P_ENV" DATABASE_URL "postgresql+psycopg:///$P_DB?host=/var/run/postgresql"
   set_env "$P_ENV" PUBLIC_URL "https://$P_HOSTNAME"
+  # IP 備援入口（host.conf 的 IP_ACCESS / IP_ADDR 與 install.conf 的 IP_PORT；關閉時空白）
+  set_env "$P_ENV" DR_IP_URL "$(ip_url_of "$P")"
+  is_portal_p || set_env "$P_ENV" DR_PORTAL_IP_URL "$(ip_url_of "$PORTAL_CODE")"
   set_env "$P_ENV" BEHIND_PROXY 1
   set_env "$P_ENV" COOKIE_SECURE 1
   set_env "$P_ENV" DR_NO_DOTENV 1
@@ -2120,6 +2677,8 @@ cmd_install() {
       --ntp) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
       --domain) valid_domain "$2"; o_domain="$REPLY"; host_opts+=(--domain "$o_domain"); do_host=1; shift 2 ;;
       --offline) host_opts+=("$1"); OPT_OFFLINE=1; shift ;;
+      --ip) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
+      --no-ip-access) host_opts+=("$1"); do_host=1; shift ;;
       --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
       --hostname|--tls|--cert|--key)
         die "$1 已改為主機層設定：網址固定為 https://$P.<網域>/，憑證用 sudo rallydrs host-tls 設定。" ;;
@@ -2165,7 +2724,11 @@ cmd_install() {
   PORT="${O_PORT:-$PORT}" WORKERS="${O_WORKERS:-$WORKERS}" ADMIN_USER="${O_ADMIN:-$ADMIN_USER}"
   REPO="${O_REPO:-${REPO:-$HOST_REPO}}" BRANCH="${O_BRANCH:-${BRANCH:-$HOST_BRANCH}}"
   validate_project_conf
+  if [[ "${NO_LEGACY_HOST:-}" == 1 && -n "$LEGACY_HOSTS" ]]; then
+    warn "$P_CONF 設定為不保留舊網址（NO_LEGACY_HOST=1），但 LEGACY_HOSTS=$LEGACY_HOSTS：這次照 LEGACY_HOSTS 轉址並放進自簽憑證（doctor 列為失敗）。不再使用：sudo rallydrs migrate-legacy --project $P --no-legacy-host；要保留：sudo rallydrs migrate-legacy --project $P --legacy-host"
+  fi
   alloc_port
+  alloc_ip_port
   local t0=$SECONDS
   create_project_user
   fetch_code
@@ -2201,6 +2764,7 @@ cmd_install() {
   echo
   echo "${G}${B}專案 $P 安裝完成${N}（$(( SECONDS - t0 )) 秒）"
   echo "  網址：${B}https://$P_HOSTNAME/${N}$([[ "$TLS" == self-signed ]] && echo "（自簽憑證，瀏覽器第一次會警告）")"
+  [[ -n "$(ip_url_of "$P")" ]] && echo "  IP 備援入口（DNS 無法使用時）：$(ip_url_of "$P")/（從 https://$IP_ADDR/ 登入後進入）"
   echo "  文件格式設定檔：$PROFILE（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）"
   if [[ "$(auth_mode_of "$P")" == portal ]]; then
     echo "  登入：平台入口 ${B}https://$DOMAIN/${N}（專案沒有自己的登入頁）"
@@ -2366,8 +2930,28 @@ instance_domain_problems() {
   return 0
 }
 
+# instance_ip_problems <執行個體>：IP 備援網址（app.env 的 DR_IP_URL / DR_PORTAL_IP_URL、入口登記資料的 ip_url）
+# 與主機設定（host.conf、install.conf 的 IP_PORT）不一致的項目，一行一個（doctor 用）
+instance_ip_problems() {
+  local i="$1" env="$ETC_BASE/$1/app.env" v want f
+  [[ -f "$env" ]] || return 0
+  want="$(ip_url_of "$i")"
+  v="$(env_get "$env" DR_IP_URL)"
+  [[ "$v" == "$want" ]] || echo "$env 的 DR_IP_URL=${v:-（空白）}，應為 ${want:-（空白）}"
+  [[ "$i" == "$PORTAL_CODE" ]] && return 0
+  if ip_on && [[ -z "$want" ]]; then echo "專案 $i 還沒有 IP 備援連接埠"; fi
+  v="$(env_get "$env" DR_PORTAL_IP_URL)"
+  [[ "$v" == "$(ip_url_of "$PORTAL_CODE")" ]] || echo "$env 的 DR_PORTAL_IP_URL=${v:-（空白）}，應為 $(ip_url_of "$PORTAL_CODE" | sed 's/^$/（空白）/')"
+  f="$PORTAL_REG/$i.json"
+  if [[ -f "$f" ]]; then
+    v="$(python3 -c 'import json, sys; print(str(json.load(open(sys.argv[1], encoding="utf-8")).get("ip_url") or ""))' "$f" 2>/dev/null || echo "?")"
+    [[ "$v" == "$want" ]] || echo "入口登記資料 $f 的 ip_url=${v:-（空白）}，應為 ${want:-（空白）}"
+  fi
+  return 0
+}
+
 registry_json() {  # registry_json <專案> <portal-info 輸出或空白> <名稱> <kid>：stdout 為 JSON
-  CODE="$1" INFO="$2" NAME_="$3" URL="https://$1.$DOMAIN" KID="$4" python3 - <<'PY'
+  CODE="$1" INFO="$2" NAME_="$3" URL="https://$1.$DOMAIN" KID="$4" IPURL="$(ip_url_of "$1")" python3 - <<'PY'
 import json, os
 info = os.environ["INFO"].strip()
 try:
@@ -2377,6 +2961,9 @@ except ValueError:
 if not isinstance(data, dict) or data.get("code") != os.environ["CODE"] or not isinstance(data.get("protocols"), list):
     data = {"protocols": [], "auth_mode": "ldap"}   # v5.2.0 以前的專案（沒有 portal-info）
 data.update(code=os.environ["CODE"], url=os.environ["URL"], kid=os.environ["KID"])
+data.pop("ip_url", None)
+if os.environ["IPURL"]:
+    data["ip_url"] = os.environ["IPURL"]   # IP 備援入口（https://<IP>:<連接埠>）
 if os.environ["NAME_"]:
     data["name"] = os.environ["NAME_"]
 out = json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1)
@@ -2748,6 +3335,8 @@ cmd_portal_install() {  # rallydrs portal install [選項]：平台入口（帳�
       --ntp) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
       --domain) valid_domain "$2"; o_domain="$REPLY"; host_opts+=(--domain "$o_domain"); do_host=1; shift 2 ;;
       --offline) host_opts+=("$1"); OPT_OFFLINE=1; shift ;;
+      --ip) host_opts+=("$1" "$2"); do_host=1; shift 2 ;;
+      --no-ip-access) host_opts+=("$1"); do_host=1; shift ;;
       --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "portal install 不認得的選項 $1（rallydrs --help 查看說明）" ;;
@@ -2825,6 +3414,7 @@ cmd_portal_install() {  # rallydrs portal install [選項]：平台入口（帳�
   echo "${G}${B}平台入口安裝完成${N}（$(( SECONDS - t0 )) 秒）"
   echo "  網址：${B}https://$DOMAIN/${N}$([[ "$TLS" == self-signed ]] && echo "（自簽憑證，瀏覽器第一次會警告）")"
   echo "  後台：${B}https://$DOMAIN/admin${N}（平台管理員：平台管理員 AD 群組成員或平台緊急帳號）"
+  ip_on && echo "  IP 備援入口（DNS 無法使用時）：https://$IP_ADDR/ 與 https://$IP_ADDR/admin（自簽憑證；登入會記「IP 備援入口登入」）"
   if [[ -n "${ADMIN_PW:-}" ]]; then
     echo "  平台緊急帳號：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}"
     echo "  ${D}（只顯示這一次；也存在 $P_ETC/.admin-initial-password，記下後可刪除）${N}"
@@ -3014,6 +3604,7 @@ cmd_status() {
     echo "  文件格式設定檔：${PROFILE:-$(default_profile)}（$([[ -n "$PROFILE_DIR" ]] && echo "$PROFILE_DIR" || echo 內建)）"
     echo "  登入方式：$(auth_mode_of "$P" | sed 's/^portal$/平台入口（portal）/; s/^ldap$/本機登入（ldap）/')"
   fi
+  [[ -n "$(ip_url_of "$P")" ]] && echo "  IP 備援入口：$(ip_url_of "$P")/"
   for s in "$P_TARGET" "${P_UNITS[@]}" "${extra[@]}" "rallydrs-upgrade@$P.path" nginx postgresql; do
     printf '  %-28s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || true)"
   done
@@ -3043,6 +3634,11 @@ cmd_list() {
     printf '  %-10s %-16s https://%-36s 127.0.0.1:%-6s 網頁 %-9s healthz %-8s 登入 %s\n' "$p" "$name" "$p.$DOMAIN/" "$port" "${st:-?}" "$hz" "$(auth_mode_of "$p")"
   done < <(projects)
   (( n )) || echo "  （沒有專案）安裝：sudo rallydrs --project <代號> install"
+  if ip_on; then
+    local line
+    echo "${B}IP 備援入口${N}（DNS 無法使用時；sudo rallydrs ip-access status）"
+    while IFS= read -r line; do echo "  $line"; done < <(ip_summary_lines)
+  fi
   return 0
 }
 
@@ -3365,8 +3961,50 @@ for x in json.load(sys.stdin):
     if grep -qi '^strict-transport-security' <<<"$hdr"; then item ok "$g" "HSTS" "已送出（公司 CA 憑證）"
     else item warn "$g" "HSTS" "使用公司 CA 憑證但沒有送出 HSTS" "sudo rallydrs host-setup"; fi
   fi
+  is_portal_p || doctor_legacy_item "$g"
+  doctor_instance_ip
 
   summary_doctor
+}
+
+doctor_legacy_item() {  # doctor_legacy_item <分組>：專案的舊網址（LEGACY_HOSTS 301）與 --no-legacy-host 是否一致
+  if [[ "${NO_LEGACY_HOST:-}" == 1 && -n "$LEGACY_HOSTS" ]]; then
+    item fail "$1" "舊網址" "設定為不保留舊網址（NO_LEGACY_HOST=1），但 $P_CONF 仍有 LEGACY_HOSTS=$LEGACY_HOSTS：這些名稱仍轉到 https://$P_HOSTNAME/，也在自簽憑證上" \
+      "不再使用：sudo rallydrs migrate-legacy --project $P --no-legacy-host；要保留：sudo rallydrs migrate-legacy --project $P --legacy-host"
+  elif [[ -n "$LEGACY_HOSTS" ]]; then
+    item ok "$1" "舊網址" "${LEGACY_HOSTS//,/、} 轉到 https://$P_HOSTNAME/（301）" "不再使用時：sudo rallydrs migrate-legacy --project $P --no-legacy-host"
+  elif [[ "${NO_LEGACY_HOST:-}" == 1 ]]; then
+    item ok "$1" "舊網址" "不保留（--no-legacy-host）"
+  fi
+}
+
+doctor_instance_ip() {  # 執行個體的 IP 備援站台：cookie 只轉送本站自己的、直接訪問轉到 IP 的入口
+  local g="IP 備援入口" u port body names loc code
+  ip_on || return 0
+  u="$(ip_url_of "$P")"
+  if [[ -z "$u" ]]; then item fail "$g" "網址" "沒有 IP 備援連接埠" "sudo rallydrs ip-access on"; return 0; fi
+  port="${u##*:}"; [[ "$port" =~ ^[0-9]+$ ]] || port=443
+  local via=(--connect-to "$IP_ADDR:$port:127.0.0.1:$port" -H "X-Rallydrs-Doctor: 1")
+  # 其他專案與入口的 cookie（同一個 IP 的其他連接埠）不能送到這個應用程式
+  body="$(curl --noproxy "*" -sk -m 10 "${via[@]}" -b "__Host-rallydrs_zzdoctor=1; __Host-rallydrs_${P}x=1; __Host-rallydrs_${P}_seen=1; rallydrs_${P}=1" "$u/healthz" 2>/dev/null || true)"
+  if [[ -n "$body" ]] && healthz_ok "$body"; then
+    names="$(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print(" ".join(d.get("cookies") or []) if "cookies" in d else "?")' "$body" 2>/dev/null || echo "?")"
+    if [[ "$names" == "?" ]]; then item ok "$g" "網址" "$u/（healthz 正常）"
+    elif [[ "$names" == "__Host-rallydrs_${P}_seen" ]]; then item ok "$g" "cookie 隔離" "$u/ 只轉送本站自己的 cookie（其他專案、入口與非 __Host- 的同名 cookie 都不轉送）"
+    else item danger "$g" "cookie 隔離" "$u/ 轉送了 ${names:-（沒有）}（應只有 __Host-rallydrs_${P}_seen）" "sudo rallydrs ip-access on（重新產生 nginx 設定）"; fi
+  else item fail "$g" "網址" "$u/healthz 沒有正常回應" "sudo rallydrs ip-access on；sudo nginx -t"; fi
+  if is_portal_p; then
+    code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "$u/admin" 2>/dev/null || echo 000)"
+    if [[ "$code" == 200 ]]; then item ok "$g" "後台登入頁" "$u/admin（HTTP 200）"
+    else item fail "$g" "後台登入頁" "$u/admin 回應 HTTP $code" "sudo rallydrs portal restart"; fi
+  elif [[ "$(auth_mode_of "$P")" == portal ]]; then
+    loc="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "$u/reports" 2>/dev/null || echo 000)"
+    if [[ "$loc" == "303 https://$IP_ADDR/go/$P?n="* ]]; then item ok "$g" "直接訪問" "$u/reports 轉到 https://$IP_ADDR/go/$P（HTTP 303）"
+    else item fail "$g" "直接訪問" "$u/reports 應 303 轉到 https://$IP_ADDR/go/$P?n=…，實際 ${loc}" "sudo rallydrs ip-access on；sudo rallydrs --project $P restart"; fi
+  fi
+  code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" -H "Host: zz-doctor.invalid" "$u/login" 2>/dev/null || true)"
+  if [[ "$code" == 000 || -z "$code" ]]; then item ok "$g" "其他主機名稱" "不回應"
+  else item fail "$g" "其他主機名稱" "Host: zz-doctor.invalid 回應 HTTP $code（應直接斷線）" "sudo rallydrs ip-access on"; fi
 }
 
 doctor_unknown_hosts() {  # 未知子網域：轉到入口（HTTPS 與 HTTP）、連線紀錄的權限
@@ -3395,6 +4033,65 @@ doctor_unknown_hosts() {  # 未知子網域：轉到入口（HTTPS 與 HTTP）�
   elif ! command -v logrotate >/dev/null 2>&1; then
     item warn "$g" "輪替" "沒有安裝 logrotate（$LOGROTATE_FILE 不會執行，紀錄檔會一直變大）" "sudo apt-get install -y logrotate"
   else item ok "$g" "輪替" "$LOGROTATE_FILE"; fi
+}
+
+doctor_ip() {  # IP 備援入口（DNS 無法使用時）：設定、憑證、連線、防火牆
+  local g="主機：IP 備援入口" loc code now probs p port
+  if [[ "${IP_ACCESS:-}" == 0 ]]; then
+    item event "$g" "狀態" "已關閉（DNS 無法使用時只能用網域連線）" "sudo rallydrs ip-access on"
+    return 0
+  fi
+  if [[ -z "${IP_ACCESS:-}" ]]; then
+    item warn "$g" "狀態" "尚未設定：DNS 無法使用時沒有備援入口" "sudo rallydrs ip-access on（或 sudo rallydrs host-setup；指定 IP：--ip <這台主機的 IPv4>）"
+    return 0
+  fi
+  if [[ -z "${IP_ADDR:-}" ]]; then
+    item fail "$g" "狀態" "已開啟但沒有 IP（偵測不到預設路由的來源位址）" "sudo rallydrs ip-access on --ip <這台主機的 IPv4>"
+    return 0
+  fi
+  item ok "$g" "狀態" "開啟：入口 https://$IP_ADDR/（$( [[ "$IP_ADDR_SET" == manual ]] && echo "--ip 指定" || echo 自動偵測)；$HOST_CONF）"
+  if grep -qxF "$IP_ADDR" <<<"$(local_addrs)"; then item ok "$g" "位址" "$IP_ADDR 是這台主機的位址"
+  else item warn "$g" "位址" "$IP_ADDR 不是這台主機的位址（經過 NAT 時可以忽略）" "IP 變更後：sudo rallydrs ip-access on --ip auto（自動偵測）或 sudo rallydrs ip-access on --ip <IPv4>"; fi
+  if [[ "$IP_ADDR_SET" != manual ]]; then
+    now="$(detect_ip)"
+    [[ -z "$now" || "$now" == "$IP_ADDR" ]] || item warn "$g" "位址變更" "這台主機目前的 IP 是 $now，IP 備援入口還是 $IP_ADDR" "sudo rallydrs ip-access on（改用 $now；使用者的書籤要改）"
+  fi
+  for p in $(projects); do
+    port="$(conf_value "$ETC_BASE/$p/install.conf" IP_PORT)"
+    if [[ "$port" =~ ^[0-9]+$ ]]; then item ok "$g" "專案 $p" "https://$IP_ADDR:$port/"
+    else item fail "$g" "專案 $p" "沒有 IP 備援連接埠" "sudo rallydrs ip-access on"; fi
+  done
+  for p in $(instances); do
+    probs="$(instance_ip_problems "$p")"
+    [[ -z "$probs" ]] || item fail "$g" "網址一致：$p" "${probs//$'\n'/；}" "sudo rallydrs ip-access on（重新寫入 app.env 與入口登記資料）"
+  done
+  if [[ -f "$TLS_IP_CERT" ]]; then
+    local days
+    days="$(cert_days "$TLS_IP_CERT")"
+    if ! cert_covers_name "$TLS_IP_CERT" "$IP_ADDR"; then
+      item fail "$g" "憑證" "$TLS_IP_CERT 不包含 IP $IP_ADDR" "sudo rallydrs ip-access on（重新產生）"
+    elif (( days > IP_CERT_RENEW_DAYS )); then
+      item ok "$g" "憑證" "自簽（IP:$IP_ADDR），剩 $days 天到期；與網域的憑證分開（$TLS_IP_CERT）"
+    else
+      item "$( ((days > 0)) && echo warn || echo fail)" "$g" "憑證" "自簽（IP:$IP_ADDR），剩 $days 天到期" "sudo rallydrs ip-access on（剩 $IP_CERT_RENEW_DAYS 天以內時重新產生；瀏覽器會再警告一次）"
+    fi
+  else item fail "$g" "憑證" "沒有 IP 備援入口的憑證" "sudo rallydrs ip-access on"; fi
+  local via=(--connect-to "$IP_ADDR:443:127.0.0.1:443" --connect-to "$IP_ADDR:80:127.0.0.1:80" -H "X-Rallydrs-Doctor: 1")
+  code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$IP_ADDR/login" 2>/dev/null || true)"
+  if [[ "$code" == 200 ]]; then item ok "$g" "入口" "https://$IP_ADDR/login（HTTP 200）"
+  else item fail "$g" "入口" "https://$IP_ADDR/login 回應 HTTP ${code:-000}" "sudo rallydrs ip-access on；sudo nginx -t"; fi
+  loc="$(curl --noproxy "*" -s -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "http://$IP_ADDR/login" 2>/dev/null || true)"
+  if [[ "$loc" == "301 https://$IP_ADDR/login" ]]; then item ok "$g" "HTTP 轉 HTTPS" "http://$IP_ADDR/ → https://$IP_ADDR/"
+  else item warn "$g" "HTTP 轉 HTTPS" "http://$IP_ADDR/login 回應 ${loc:-000}" "sudo rallydrs ip-access on"; fi
+  # 其他名稱指到這個 IP：不回應（nginx 444 直接斷線，curl 讀不到回應）
+  code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" -H "Host: zz-doctor.invalid" "https://$IP_ADDR/login" 2>/dev/null || true)"
+  if [[ "$code" == 000 || -z "$code" ]]; then item ok "$g" "其他主機名稱" "不回應（只接受 https://$IP_ADDR/）"
+  else item fail "$g" "其他主機名稱" "Host: zz-doctor.invalid 回應 HTTP $code（應直接斷線）" "sudo rallydrs ip-access on"; fi
+  fw_check
+  if [[ -n "$FW_CLOSED" ]]; then
+    item warn "$g" "防火牆" "$FW_KIND 啟用中，可能沒有開放 $FW_CLOSED（rallydrs 不會變更防火牆）" "$(fw_fix_cmd)"
+  elif [[ -n "$FW_KIND" ]]; then item ok "$g" "防火牆" "$FW_KIND 已開放 $(ip_ports)"
+  else item ok "$g" "防火牆" "沒有啟用 ufw 或 nftables 的預設拒絕規則"; fi
 }
 
 doctor_host() {  # 主機層與平台入口（rallydrs doctor 不指定專案時，最先檢查）
@@ -3442,6 +4139,7 @@ doctor_host() {  # 主機層與平台入口（rallydrs doctor 不指定專案時
     fi
   done
   doctor_unknown_hosts
+  doctor_ip
   if ! portal_installed; then
     item event "平台入口" "安裝" "尚未安裝（各專案使用自己的登入）" "sudo rallydrs portal install --platform-group \"<平台管理員 AD 群組 DN>\""
     summary_doctor
@@ -3831,7 +4529,7 @@ legacy_app_env() {
   [[ "$(env_get "$P_ENV" SECRET_KEY)" == "$(env_get "$SNAP/legacy.env" SECRET_KEY)" ]] || die "SECRET_KEY 沿用失敗（解析結果不同）"
   info "SECRET_KEY 已沿用（sha256 $(env_get "$P_ENV" SECRET_KEY | sha256sum | cut -c1-12)… 與舊版相同）"
   # 其他舊版設定（例如 LDAP_CA_CERT）原樣帶到這個專案的 app.env，舊路徑改成新路徑
-  local managed=" SECRET_KEY DATABASE_URL PUBLIC_URL BEHIND_PROXY COOKIE_SECURE DR_PROJECT DR_PROJECT_NAME DR_PROFILE DR_PROFILE_DIR DR_INSTANCE_DIR DR_DIR DR_BACKUP_DIR UPGRADE_STATE_DIR DR_NO_DOTENV DR_PORT DR_WEB_WORKERS DR_PROXY_TOKEN FLASK_DEBUG DR_PORTAL_URL DR_PORTAL_PUBKEY_FILE DR_PORTAL_SOCKET DR_KIND DR_PORTAL_DOMAIN DR_PORTAL_KEYS_DIR DR_PORTAL_REGISTRY_DIR "
+  local managed=" SECRET_KEY DATABASE_URL PUBLIC_URL BEHIND_PROXY COOKIE_SECURE DR_PROJECT DR_PROJECT_NAME DR_PROFILE DR_PROFILE_DIR DR_INSTANCE_DIR DR_DIR DR_BACKUP_DIR UPGRADE_STATE_DIR DR_NO_DOTENV DR_PORT DR_WEB_WORKERS DR_PROXY_TOKEN FLASK_DEBUG DR_PORTAL_URL DR_PORTAL_PUBKEY_FILE DR_PORTAL_SOCKET DR_KIND DR_PORTAL_DOMAIN DR_PORTAL_KEYS_DIR DR_PORTAL_REGISTRY_DIR DR_IP_URL DR_PORTAL_IP_URL "
   read_envfile "$SNAP/legacy.env"
   for kv in "${ENVV[@]}"; do
     k="${kv%%=*}"
@@ -3965,9 +4663,42 @@ legacy_default_domain_guard() {
 # 這次轉換選定的網域，在建立快照前就記下（DNS、主機檢查或套件安裝失敗時還沒有快照）：重跑不加 --domain 時沿用，
 # 快照記錄網域後刪除。不符合 _legacy-* 也不是專案資料夾（以點開頭）
 legacy_pending_file() { echo "$LIB_BASE/.migrate-legacy-$P.domain"; }
-legacy_pending_save() {
+legacy_pending_save() {  # 建立快照前記下明確給的選項（--domain、--no-legacy-host、--ip / --no-ip-access），重跑時沿用
   install -d -m 755 "$LIB_BASE"
-  printf 'DOMAIN=%s\n' "$DOMAIN" > "$(legacy_pending_file).tmp" && mv -f "$(legacy_pending_file).tmp" "$(legacy_pending_file)"
+  local d
+  d="$(legacy_pending_get DOMAIN)"
+  [[ "${DOMAIN_FROM:---domain}" == "--domain" ]] && d="$DOMAIN"
+  {
+    [[ -z "$d" ]] || printf 'DOMAIN=%s\n' "$d"
+    [[ -z "${MIG_NOLEG:-}" ]] || printf 'NO_LEGACY_HOST=%s\n' "$MIG_NOLEG"
+    [[ -z "${MIG_IPMODE:-}" ]] || printf 'IP_MODE=%s\n' "$MIG_IPMODE"
+    [[ -z "${MIG_IP:-}" ]] || printf 'IP=%s\n' "$MIG_IP"
+  } > "$(legacy_pending_file).tmp" && mv -f "$(legacy_pending_file).tmp" "$(legacy_pending_file)"
+}
+legacy_pending_get() { [[ -f "$(legacy_pending_file)" ]] && sed -n "s/^$1=//p" "$(legacy_pending_file)" | tail -n1 || true; }
+
+# 轉換的選項（--no-legacy-host、--ip、--no-ip-access）：這次的選項 > 快照（中途重跑）> 建立快照前記下的 > install.conf
+# （退回舊版後再轉換時，install.conf 保留）。決定後記在快照與 install.conf
+legacy_pick_options() {  # legacy_pick_options <--no-legacy-host 1 / --legacy-host 0 / 空白> <on|off|空白> <--ip 或空白>
+  local v
+  MIG_NOLEG="$1" MIG_IPMODE="$2" MIG_IP="$3"
+  if [[ -z "$MIG_NOLEG" ]]; then
+    v="$( [[ -n "$SNAP" ]] && st_get NO_LEGACY_HOST || true)"
+    [[ -n "$v" ]] || v="$(legacy_pending_get NO_LEGACY_HOST)"
+    [[ -n "$v" ]] || v="$(conf_value "$P_CONF" NO_LEGACY_HOST)"
+    [[ "$v" == 1 ]] && MIG_NOLEG=1
+  fi
+  if [[ -z "$MIG_IPMODE" ]]; then
+    v="$( [[ -n "$SNAP" ]] && st_get IP_MODE || true)"
+    [[ -n "$v" ]] || v="$(legacy_pending_get IP_MODE)"
+    if [[ "$v" == on || "$v" == off ]]; then
+      MIG_IPMODE="$v"
+      v="$( [[ -n "$SNAP" ]] && st_get IP || true)"
+      [[ -n "$v" ]] || v="$(legacy_pending_get IP)"
+      [[ "$MIG_IPMODE" == on && -n "$v" && -z "$MIG_IP" ]] && MIG_IP="$v"
+    fi
+  fi
+  return 0
 }
 
 legacy_ad_names() {  # 舊版的 AD 網域與登入頁帳號後綴（.env 的 AD_DOMAIN、系統設定的 ad_domain 與 login_suffix），小寫，一行一個
@@ -4031,9 +4762,46 @@ legacy_host_ok() {  # legacy_host_ok <舊網址>：可以當 LEGACY_HOSTS（轉�
 #   變成新的專案網址、入口（$DOMAIN）或其他專案網址的名稱拿掉（否則 nginx 的 server_name 重複，轉址無效）。
 #   沒有舊網址時用舊版的 HOST（主機名稱，不是 IP）。舊網址也可能在新網域之下（例如 report.<網域>）：
 #   只排除上面那些名稱，其他名稱一律保留，否則會被當成未知子網域轉到入口
+# 已經轉換完成後重跑時給的選項：--no-legacy-host 拿掉舊網址（nginx 與自簽憑證），--ip / --no-ip-access 同 rallydrs ip-access
+legacy_done_options() {  # legacy_done_options <o_noleg> <o_ipmode> <o_ip>（主機鎖與專案鎖內）
+  if [[ -n "$1" ]]; then
+    load_project_conf
+    local before="$LEGACY_HOSTS"
+    NO_LEGACY_HOST="$1"
+    [[ "$1" == 1 ]] && legacy_pick_hosts ""
+    save_project_conf
+    if [[ -n "$before" && -z "$LEGACY_HOSTS" ]]; then
+      step "拿掉舊網址 $before"
+      write_project_nginx
+      tls_legacy_names
+      if [[ "$TLS" == custom ]]; then
+        info "舊網址 $before 不再回應（nginx 已拿掉；公司 CA 憑證不會自動變更）；它的 DNS 紀錄可以刪除"
+      else
+        info "舊網址 $before 不再回應（nginx 與自簽憑證都已拿掉）；它的 DNS 紀錄可以刪除"
+      fi
+    elif [[ "$1" == 1 ]]; then
+      info "沒有舊網址（--no-legacy-host 已記在 $P_CONF）"
+    else
+      info "--legacy-host：已記在 $P_CONF；要加回舊網址請在 LEGACY_HOSTS 填入名稱後執行 sudo rallydrs --project $P install"
+    fi
+  fi
+  case "$2" in
+    on) cmd_ip_access on ${3:+--ip "$3"} ;;
+    off) cmd_ip_access off ;;
+  esac
+  return 0
+}
+
 legacy_pick_hosts() {  # legacy_pick_hosts <舊版 .env 的 HOST>
   local lh="${1,,}" h keep=()
   lh="${lh%.}"
+  if [[ "${NO_LEGACY_HOST:-}" == 1 ]]; then
+    # --no-legacy-host：舊網址不再使用，不轉址、不放進憑證（舊版 install.conf 的 HOST 預設是主機的完整名稱）
+    [[ -n "$LEGACY_HOSTS$lh" ]] && info "舊網址 ${LEGACY_HOSTS:-$lh} 不保留（--no-legacy-host）：不轉到新網址、$( [[ "$TLS" == custom ]] && echo "公司 CA 憑證不會自動變更" || echo "不放進自簽憑證")"
+    LEGACY_DROPPED="$(tr ', ' '\n\n' <<<"${LEGACY_HOSTS,,} $lh" | sed '/^$/d' | sort -u | tr '\n' ' ')"
+    LEGACY_HOSTS=""
+    return 0
+  fi
   for h in ${LEGACY_HOSTS//,/ }; do
     h="${h,,}"; h="${h%.}"
     [[ -n "$h" ]] || continue
@@ -4068,7 +4836,7 @@ find_snapshot() {  # find_snapshot <專案|空白> [all]：最近一次（未退
 cmd_migrate_legacy() {
   need_root
   [[ -n "${P:-}" ]] || die "用法：rallydrs migrate-legacy --project cfxd [--domain <網域>]"
-  local o_repo="" o_branch="" o_domain="" args=("$@") i
+  local o_repo="" o_branch="" o_domain="" o_noleg="" o_ipmode="" o_ip="" args=("$@") i
   # 先只找 --repo / --branch（不認得的選項先不管）：主機上的 rallydrs 可能是較早的版本，還不認得之後新增的選項
   # （例如 --domain）。先更新成最新版再交給它以完整的規則檢查選項，舊版本才不會在更新自己之前就停止
   for ((i = 0; i < ${#args[@]}; i++)); do
@@ -4084,9 +4852,15 @@ cmd_migrate_legacy() {
       --repo|--branch) [[ $# -ge 2 ]] || die "$1 需要一個值"; shift 2 ;;
       --domain) [[ $# -ge 2 ]] || die "--domain 需要網域，例如 --domain drs.example.com.tw"; valid_domain "$2"; o_domain="$REPLY"; shift 2 ;;
       --skip-dns-check) OPT_SKIP_DNS=1; shift ;;
-      *) die "migrate-legacy 不認得的選項 $1（--domain、--repo、--branch、--skip-dns-check）" ;;
+      --no-legacy-host) o_noleg=1; shift ;;
+      --legacy-host) o_noleg=0; shift ;;
+      --ip) [[ $# -ge 2 ]] || die "--ip 需要這台主機的 IPv4，例如 --ip 192.0.2.10"
+            if [[ "$2" == auto ]]; then o_ip=auto; else valid_ipv4 "$2"; o_ip="$REPLY"; fi; o_ipmode=on; shift 2 ;;
+      --no-ip-access) o_ipmode=off; shift ;;
+      *) die "migrate-legacy 不認得的選項 $1（--domain、--repo、--branch、--skip-dns-check、--no-legacy-host、--ip、--no-ip-access）" ;;
     esac
   done
+  [[ "$o_ipmode" == off && -n "$o_ip" ]] && die "--ip 與 --no-ip-access 不能同時使用"
   lock_host
   # 從程式目錄執行（curl 那一行或上面改用的最新版）：先換掉主機上較早放上來的 rallydrs 指令，
   # 中途中斷後重跑 sudo rallydrs migrate-legacy 時才會用到這一版（主機層設定在後面的步驟）
@@ -4100,8 +4874,10 @@ cmd_migrate_legacy() {
   SNAP="$(find_snapshot "$P")"
   legacy_pick_domain "$o_domain"
   set_project "$P"
+  legacy_pick_options "$o_noleg" "$o_ipmode" "$o_ip"
   if [[ -n "$SNAP" && "$(st_get STATUS)" == "done" ]]; then
     echo "${G}專案 $P 已經從舊版轉換完成${N}（$SNAP）：https://$P_HOSTNAME/"
+    legacy_done_options "$o_noleg" "$o_ipmode" "$o_ip"
     info "退回舊版：sudo rallydrs rollback-legacy"
     cmd_doctor || true
     return 0
@@ -4114,12 +4890,17 @@ cmd_migrate_legacy() {
   fi
   if [[ -z "$SNAP" ]]; then
     legacy_default_domain_guard
-    # 只記下明確給的 --domain（預設網域不必記；沿用上次的已經記著）
-    [[ "$DOMAIN_FROM" != "--domain" ]] || legacy_pending_save
+    # 只記下明確給的選項（預設網域不必記；沿用上次的已經記著）
+    [[ "$DOMAIN_FROM" != "--domain" && -z "$o_noleg$o_ipmode" ]] || legacy_pending_save
   fi
   local t0=$SECONDS
   echo "${B}舊版轉換：$LEGACY_DIR → 專案 $P（https://$P_HOSTNAME/）${N}"
   info "網域：$DOMAIN（$DOMAIN_FROM）；平台入口 https://$DOMAIN/"
+  [[ "$MIG_NOLEG" == 1 ]] && info "舊網址：不保留（--no-legacy-host；舊版的主機名稱不轉址、$( [[ "$TLS" == custom ]] && echo "公司 CA 憑證不會自動變更" || echo "不放進自簽憑證")）"
+  case "$MIG_IPMODE" in
+    off) info "IP 備援入口：關閉（--no-ip-access；之後可用 sudo rallydrs ip-access on 開啟）" ;;
+    on) info "IP 備援入口：開啟${MIG_IP:+（--ip $MIG_IP）}" ;;
+  esac
   # 停止任何東西之前：新網址查不到 DNS 就停止（中途重跑時舊服務已停止，只提醒）
   dns_preflight "$( [[ -z "$SNAP" ]] && echo die || echo warn)" 轉換 "舊版服務與資料都沒有變更，系統照常可以使用（網域 $DOMAIN 已記下，重跑時不加 --domain 也會沿用）。"
   dns_domain_hints
@@ -4138,6 +4919,11 @@ cmd_migrate_legacy() {
   fi
   # 這次轉換的網域記在快照（中途重跑時沿用；主機層設定完成後以 host.conf 為準）
   [[ "$(st_get DOMAIN)" == "$DOMAIN" ]] || st_set DOMAIN "$DOMAIN"
+  [[ "$(st_get NO_LEGACY_HOST)" == "${MIG_NOLEG:-0}" ]] || st_set NO_LEGACY_HOST "${MIG_NOLEG:-0}"
+  if [[ -n "$MIG_IPMODE" ]]; then
+    [[ "$(st_get IP_MODE)" == "$MIG_IPMODE" ]] || st_set IP_MODE "$MIG_IPMODE"
+    [[ -z "$MIG_IP" || "$(st_get IP)" == "$MIG_IP" ]] || st_set IP "$MIG_IP"
+  fi
   rm -f "$(legacy_pending_file)"
   # 1. 停舊服務 → 最後一次備份（停止後不會再有寫入）
   # 從這裡起舊版服務已停止：任何一步失敗都要讓管理員知道使用者目前連不上，以及怎麼繼續或退回
@@ -4155,6 +4941,10 @@ cmd_migrate_legacy() {
       hargs+=(--repo "${o_repo:-$(git -C "$LEGACY_DIR" remote get-url origin 2>/dev/null || echo "$DEFAULT_REPO")}")
       [[ -n "$o_branch" ]] && hargs+=(--branch "$o_branch")
     fi
+    case "$MIG_IPMODE" in
+      off) hargs+=(--no-ip-access) ;;
+      on) hargs+=(--ip-access); [[ -n "$MIG_IP" ]] && hargs+=(--ip "$MIG_IP") ;;
+    esac
     local want="$DOMAIN"
     RALLYDRS_FROM_MIGRATE=1 MIGRATE_PROJECT="$P" cmd_host_setup ${ntp:+--ntp "$ntp"} --domain "$want" "${hargs[@]}"
     load_host_conf
@@ -4175,9 +4965,11 @@ cmd_migrate_legacy() {
   local la; la="$(legacy_conf ADMIN_USER)"; [[ -n "$la" && "$ADMIN_USER" == sysadmin ]] && ADMIN_USER="$la"
   # shellcheck disable=SC2034  # save_project_conf 以間接參照寫入
   MIGRATED_FROM="$LEGACY_DIR"
+  NO_LEGACY_HOST="${MIG_NOLEG:-}"
   legacy_pick_hosts "$(legacy_conf HOST)"
   validate_project_conf
   alloc_port
+  alloc_ip_port
   create_project_user
   FORCE_LDAP=1         # 轉換結果一律是本機登入（AUTH_MODE=ldap），改用入口登入是之後的步驟
   stop_project_units   # 上次未完成的轉換可能已啟動新服務：root 操作資料夾前先停止
@@ -4214,7 +5006,8 @@ cmd_migrate_legacy() {
   trap - EXIT
   echo
   echo "${G}${B}轉換完成${N}（$(( SECONDS - t0 )) 秒）"
-  echo "  新網址：${B}https://$P_HOSTNAME/${N}$([[ -n "$LEGACY_HOSTS" ]] && echo "（舊網址 $LEGACY_HOSTS 自動轉過來）")"
+  echo "  新網址：${B}https://$P_HOSTNAME/${N}$([[ -n "$LEGACY_HOSTS" ]] && echo "（舊網址 $LEGACY_HOSTS 自動轉過來）")$([[ "$NO_LEGACY_HOST" == 1 ]] && echo "（舊網址不保留：--no-legacy-host）")"
+  [[ -n "$(ip_url_of "$P")" ]] && echo "  IP 備援入口（DNS 無法使用時）：$(ip_url_of "$P")/（平台入口安裝後從 https://$IP_ADDR/ 登入）"
   echo "  網域：$DOMAIN（$HOST_CONF；平台入口安裝後在 https://$DOMAIN/）"
   [[ -n "${ADMIN_PW:-}" ]] && echo "  舊版沒有本機緊急帳號，已建立：${B}$ADMIN_USER${N}  密碼：${B}$ADMIN_PW${N}（也存在 $P_ETC/.admin-initial-password）"
   echo "  轉換前快照：$SNAP（舊版設定、服務、資料庫副本）"
@@ -4233,10 +5026,18 @@ cmd_migrate_legacy() {
   echo "  [ ] 通知使用者新網址 https://$P_HOSTNAME/（書籤、捷徑與文件裡的連結都要改）"
   if [[ -n "$LEGACY_HOSTS" ]]; then
     local h
-    for h in ${LEGACY_HOSTS//,/ }; do echo "  [ ] 舊網址 https://$h/ 會自動轉到新網址（301），過渡期間保留舊網址的 DNS"; done
+    for h in ${LEGACY_HOSTS//,/ }; do echo "  [ ] 舊網址 https://$h/ 會自動轉到新網址（301），過渡期間保留舊網址的 DNS（來自舊版 install.conf 的 HOST；不再使用時重跑 sudo rallydrs migrate-legacy --project $P --no-legacy-host）"; done
   fi
-  echo "  [ ] 用 IP 或其他名稱（例如完整網域名稱）連線會被拒絕、不會轉址：請使用者一律改用 https://$P_HOSTNAME/"
-  echo "      （其他舊名稱可加到 $P_CONF 的 LEGACY_HOSTS，以逗號分隔，再執行 sudo rallydrs --project $P install）"
+  echo "  [ ] 其他名稱（例如主機的完整網域名稱）連線會被拒絕、不會轉址：請使用者一律改用 https://$P_HOSTNAME/"
+  if [[ "$NO_LEGACY_HOST" != 1 ]]; then
+    echo "      （其他舊名稱可加到 $P_CONF 的 LEGACY_HOSTS，以逗號分隔，再執行 sudo rallydrs --project $P install）"
+  fi
+  if ip_on; then
+    echo "  [ ] IP 備援入口（DNS 無法使用時）：$(ip_url_of "$P")/；平台入口安裝後 https://$IP_ADDR/ 是入口（自簽憑證，與網域的憑證分開）"
+    ip_firewall_hint
+  else
+    echo "  [ ] IP 備援入口：沒有開啟（開啟：sudo rallydrs ip-access on [--ip <這台主機的 IPv4>]）"
+  fi
   echo
   echo "${B}改用平台入口登入（v5.2.0，確認轉換結果正常後再做）${N}："
   echo "  1. sudo rallydrs host-setup"
@@ -4471,7 +5272,7 @@ run_instance_cmd() {  # run_instance_cmd <指令> 參數…：專案或平台入
 # 需要一個值的選項（與 scripts/bootstrap.sh 相同）：指令前面的選項連同它的值一起交給指令，值不會被當成指令
 VALUE_OPTS="--domain --repo --branch --ntp --name --profile --profile-dir --port --workers --admin-user --ldap-url --ad-domain
  --base-dn --required-group --template --platform-group --import-from --cert --key --days --user --minutes --base --candidate
- --cand --since --limit"
+ --cand --since --limit --ip"
 
 main() {
   local cmd="" args=() proj="" pre=()
@@ -4503,6 +5304,7 @@ main() {
     portal) PORTAL_TARGET="$proj"; main_portal "${args[@]}"; return ;;
     host-setup) cmd_host_setup "${args[@]}"; return ;;
     host-tls) cmd_host_tls "${args[@]}"; return ;;
+    ip-access) cmd_ip_access "${args[@]}"; return ;;
     list) cmd_list; return ;;
     audit-reconcile) PORTAL_TARGET="$proj"; cmd_audit_reconcile "${args[@]}"; return ;;
     rollback-legacy) [[ -n "$proj" ]] && P="$proj"; cmd_rollback_legacy; return ;;

@@ -168,6 +168,9 @@ def create_app(config=None):
         DR_PORTAL_DOMAIN=(os.environ.get("DR_PORTAL_DOMAIN") or "").strip(),
         DR_PORTAL_KEYS_DIR=(os.environ.get("DR_PORTAL_KEYS_DIR") or "").strip(),
         DR_PORTAL_REGISTRY_DIR=(os.environ.get("DR_PORTAL_REGISTRY_DIR") or "").strip(),
+        # IP 備援入口（主機的 rallydrs ip-access）：這個執行個體的 https://<IP>[:<連接埠>]，專案另有入口的 IP 網址
+        DR_IP_URL=(os.environ.get("DR_IP_URL") or "").strip(),
+        DR_PORTAL_IP_URL=(os.environ.get("DR_PORTAL_IP_URL") or "").strip(),
         # 入口：nginx 寫入的未知子網域紀錄（app/portal/unknown_hosts.py；空白 = /var/log/rallydrs/unknown-host.log）
         DR_UNKNOWN_HOST_LOG=(os.environ.get("DR_UNKNOWN_HOST_LOG") or "").strip(),
         # 主機的 host.conf（網域；健康檢查比對 app.env 的網址用。空白 = /etc/rallydrs/host.conf）
@@ -393,7 +396,7 @@ def create_app(config=None):
     def _names():
         return {"PROJECT_NAME": naming.project_name(), "SITE_TITLE": naming.site_title(),
                 "MAINT_UNIT": naming.unit("maint"), "PORTAL_AUTH": naming.portal_auth(), "IS_PORTAL": naming.is_portal(),
-                "PORTAL_URL": naming.portal_url() if naming.portal_auth() else ""}
+                "PORTAL_URL": naming.portal_url_here() if naming.portal_auth() else ""}
     from .approval import can_delete_official
 
     app.jinja_env.globals["can_delete_official"] = can_delete_official
@@ -516,6 +519,9 @@ def create_app(config=None):
             from .portal.client import PROTOCOLS
 
             extra = {"portal_protocols": list(PROTOCOLS), "auth_mode": app.config["AUTH_MODE"]}
+        if request.headers.get("X-Rallydrs-Doctor") == "1":
+            # 主機 doctor 檢查 IP 備援站台的 cookie 隔離：只回報收到的 cookie 名稱（不含內容）
+            extra["cookies"] = sorted(request.cookies.keys())[:20]
         try:
             db.session.execute(text("SELECT 1"))
             return {"status": "ok", "project": project, **extra}
@@ -583,16 +589,20 @@ def _csp(nonce):
     """HTML 頁面的 CSP。瀏覽器對表單送出後的每一次轉址也檢查 form-action，只允許 'self' 時 Chromium 擋下跨站的轉址，
     畫面停在原頁、看起來像沒有反應：
     - 專案（入口登入）另外允許入口的網址：登出（POST /logout → 303 入口 /login?m=bye）、工作階段過期後送出的表單（閘門 303 到入口）。
-    - 入口另外允許 https://*.<入口網域>（只有這個網域下的專案）：登入表單送出 → /go/<專案>（沒有 n）→ 303 專案的 /portal/enter?g=。"""
+    - 入口另外允許 https://*.<入口網域>（只有這個網域下的專案）：登入表單送出 → /go/<專案>（沒有 n）→ 303 專案的 /portal/enter?g=。
+    - IP 備援入口：入口從 IP 連線時允許 https://<IP>:*（各專案的 IP 連接埠）；專案從 IP 連線時允許入口的 IP 網址。"""
     from . import naming
 
     csp = CSP.format(nonce=nonce)
-    portal = naming.portal_url()
+    portal = naming.portal_url_here()
     if not portal:
         return csp
     if naming.is_portal():
         # 入口：登入表單送出後可能經 /go/<專案>（沒有 n：Teams 連結、卡片書籤）直接 303 到專案的 /portal/enter?g=
-        allow = "https://*." + portal.split("://", 1)[1]
+        if naming.via_ip():
+            allow = portal + ":*"
+        else:
+            allow = "https://*." + portal.split("://", 1)[1]
     elif naming.portal_auth():
         allow = portal
     else:

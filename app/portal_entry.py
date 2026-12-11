@@ -63,7 +63,7 @@ def begin_entry(bo, nxt="", why=""):
     state = tickets.new_state()
     session[STATE_KEY] = {"s": state, "next": nxt or "", "bo": bool(bo), "at": int(time.time()), "why": why or ""}
     query = urlencode({"n": tickets.nonce_for(state), "bo": "1" if bo else "0"})
-    return f"{naming.portal_url()}/go/{naming.project()}?{query}"
+    return f"{naming.portal_url_here()}/go/{naming.project()}?{query}"
 
 
 @bp.get("/start")
@@ -78,7 +78,7 @@ def start():
 
 def _fail_redirect(bo):
     """進入失敗：回入口的登入頁（入口把 m=fail 換成提示訊息與乾淨的網址）。"""
-    return redirect(f"{naming.portal_url()}/{'admin' if bo else 'login'}?m=fail", 303)
+    return redirect(f"{naming.portal_url_here()}/{'admin' if bo else 'login'}?m=fail", 303)
 
 
 def _reject(code, detail="", bo=False, forged=None):
@@ -118,7 +118,9 @@ def _verify(token, typ):
         raise err from None
     from .backup import install_id
 
-    return tickets.verify(token or "", keys, iss=naming.portal_url(), aud=cfg["DR_PROJECT"], iid=install_id(), typ=typ)
+    # iss：這次請求的網址種類的入口（從 IP 連線時只接受 IP 入口簽發的票，網域只接受網域入口的票）
+    return tickets.verify(token or "", keys, iss=naming.portal_url_here(), aud=cfg["DR_PROJECT"], iid=install_id(),
+                          typ=typ)
 
 
 @bp.post("/enter")
@@ -167,6 +169,7 @@ def enter():
         action="portal_enter", actor_id=user.id, target=user.username[:128],
         detail=(f"從入口進入：{members.role_label(claims['role'])}{'・系統管理員' if sa else ''}；"
                 f"{'後台' if bo else '一般'}；{'平台緊急帳號' if claims['amr'] == 'local' else 'AD'}；"
+                f"{'IP 備援入口 ' + naming.ip_url() + '；' if naming.via_ip() else ''}"
                 f"psid {claims['psid'][:8]}…；jti {_sha(claims['jti'])[:32]}；來源 {security.client_ip()}")[:500]))
     db.session.commit()
     login_user(user)
@@ -317,7 +320,12 @@ def rescue_use(token):
     user.last_login = now
     db.session.add(AuditLog(action="rescue_login", actor_id=user.id, target=user.username[:128],
                             detail=(f"救援登入：{'後台' if bo else '一般'}，{until:%H:%M} 自動登出；"
-                                    f"連結由 {row.issued_by or '?'} 產生；來源 {security.client_ip()}")[:500]))
+                                    f"連結由 {row.issued_by or '?'} 產生；"
+                                    f"{'經 IP 備援入口 ' + naming.ip_url() + '；' if naming.via_ip() else ''}"
+                                    f"來源 {security.client_ip()}")[:500]))
+    from .auth import record_ip_login
+
+    record_ip_login(user, f"主機救援連結（{'後台' if bo else '一般'}）")
     from . import sysconf, teams
 
     if sysconf.get("portal_alert_teams") and teams.webhook():

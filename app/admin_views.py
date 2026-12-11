@@ -956,7 +956,9 @@ AUDIT_LABELS = {"delete_report": "刪除日報", "set_role": "變更角色", "se
                 "platform_group": "平台管理員群組", "import_accounts": "匯入帳號", "import_login_config": "匯入登入設定",
                 "admin_auth_fail": "後台身分確認失敗", "tls_request": "要求更換憑證", "tls_apply": "套用憑證",
                 # 直接訪問一律轉到入口（app/access_gate.py）
-                "suspicious_access": "疑似異常連線", "session_expired": "工作階段過期"}
+                "suspicious_access": "疑似異常連線", "session_expired": "工作階段過期",
+                # IP 備援入口（DNS 無法使用時；主機 rallydrs ip-access）
+                "ip_login": "IP 備援入口登入", "ip_access": "IP 備援入口設定"}
 
 
 def recent_audit(limit=50):

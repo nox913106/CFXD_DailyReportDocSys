@@ -29,6 +29,7 @@ NO_ACCESS = "你沒有此專案的權限，請洽平台管理員。"
 NO_BO = "你在此專案沒有後台權限。"
 NOT_PORTAL = "此專案尚未改用入口登入"
 INCOMPATIBLE = "此專案版本與入口不相容，請洽平台管理員。"
+NO_IP_URL = "此專案還沒有 IP 備援網址，請改用網域的入口進入，或請主機管理員執行 sudo rallydrs ip-access on。"
 RETURN_KEY = "login_return"  # 登入後要回去的地方（{k: go|path, …}），見 auth._take_return
 RETURN_MAX_AGE = 540  # 秒：比專案 state 的 10 分鐘短，過期後登入落在卡片頁
 MAX_TO = 512
@@ -161,7 +162,7 @@ def mint(user, proj, role, sa, bo, gver, nonce, srow):
     idle = int(security.setting("session_idle_minutes")) * 60
     end = (srow.created_at or datetime.now()) + timedelta(hours=int(security.setting("session_max_hours")))
     claims = {
-        "typ": "enter", "iss": naming.portal_url(), "aud": proj.code, "iid": proj.install_id, "iat": now,
+        "typ": "enter", "iss": naming.portal_url_here(), "aud": proj.code, "iid": proj.install_id, "iat": now,
         "exp": now + ttl, "jti": tickets.new_jti(), "nonce": nonce, "sub": user.id, "usr": user.username,
         "name": user.display_name or "", "email": user.email or "",
         "amr": "local" if role == "admin" else "ad", "role": role, "sa": bool(sa), "bo": bool(bo),
@@ -178,7 +179,7 @@ def mint(user, proj, role, sa, bo, gver, nonce, srow):
 def mint_pass(proj, bo, to):
     """進入通行證（typ=start）：60 秒內有效、一次性，只帶身分種類與要去的頁面。"""
     kid, key = tickets.load_private(current_app.config.get("DR_PORTAL_KEYS_DIR"), proj.code)
-    claims = tickets.start_claims(naming.portal_url(), proj.code, proj.install_id, bo, to or "")
+    claims = tickets.start_claims(naming.portal_url_here(), proj.code, proj.install_id, bo, to or "")
     return tickets.sign(key, kid, claims)
 
 
@@ -197,8 +198,12 @@ def go(code):
     proj = registry.get(code)
     if proj is None:
         return _notice("無法進入專案", "找不到這個專案，請洽平台管理員。", home, 404)
+    # 專案網址依入口這次的網址種類（網域或 IP 備援入口），進入票的 iss 與 Origin 也是同一種（不混用）
+    purl = proj.url_here()
+    if not purl:
+        return _notice("無法進入專案", NO_IP_URL, home)
     if not proj.portal_mode:
-        return _notice("無法進入專案", f"{NOT_PORTAL}，請到原網址登入。", ("到原網址登入", proj.url + "/"))
+        return _notice("無法進入專案", f"{NOT_PORTAL}，請到原網址登入。", ("到原網址登入", purl + "/"))
     if not proj.compatible:
         return _notice("無法進入專案", INCOMPATIBLE, home)
     entry = grants.entry_for(current_user, proj)
@@ -216,11 +221,11 @@ def go(code):
     if srow is None or srow.user_id != current_user.id:
         return _go_login(bo, code, nonce, to)
     enter_detail = (f"{proj.name}：{proj.role_label(role)}{'・系統管理員' if sa else ''}；"
-                    f"{'後台' if bo else '一般'}；來源 {security.client_ip()}")[:500]
+                    f"{'後台' if bo else '一般'}{'；IP 備援入口' if naming.via_ip() else ''}；來源 {security.client_ip()}")[:500]
     if nonce is None and not proj.start_pass:
         # v5.2 的專案（入口先升級、專案還沒升級）：沒有進入通行證，用專案的 /portal/start 建立 state 再回到 /go?n=
         # （進入紀錄在簽發進入票那一步寫）
-        resp = redirect(f"{proj.url}/portal/start?{urlencode({'bo': '1' if bo else '0', **({'next': to} if to else {})})}",
+        resp = redirect(f"{purl}/portal/start?{urlencode({'bo': '1' if bo else '0', **({'next': to} if to else {})})}",
                         303)
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -235,7 +240,7 @@ def go(code):
         session[PASS_AUDIT_KEY] = passes
         db.session.add(AuditLog(action="project_enter", actor_id=current_user.id, target=proj.code, detail=enter_detail))
         db.session.commit()
-        resp = redirect(f"{proj.url}/portal/enter?{urlencode({'g': token})}", 303)
+        resp = redirect(f"{purl}/portal/enter?{urlencode({'g': token})}", 303)
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["Referrer-Policy"] = "no-referrer"
         return resp
@@ -252,9 +257,9 @@ def go(code):
     if PASS_AUDIT_KEY in session:
         session[PASS_AUDIT_KEY] = passes
     db.session.commit()
-    resp = make_response(render_template("handoff.html", proj=proj, action=f"{proj.url}/portal/enter", token=token))
+    resp = make_response(render_template("handoff.html", proj=proj, action=f"{purl}/portal/enter", token=token))
     g.csp_override = (f"default-src 'none'; script-src 'nonce-{current_app.jinja_env.globals['csp_nonce']()}'; "
-                      f"style-src 'self'; form-action {proj.url}; base-uri 'none'; frame-ancestors 'none'")
+                      f"style-src 'self'; form-action {purl}; base-uri 'none'; frame-ancestors 'none'")
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Referrer-Policy"] = "strict-origin"  # 見 handoff.html：Origin 必須是入口網址
     return resp

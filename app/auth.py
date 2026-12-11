@@ -390,12 +390,27 @@ def _finish(user, front=False):
         security.start_session(user, psid=new_psid(), backoffice=not front)
     else:
         security.start_session(user)  # 清掉登入前的 session 內容，換新的伺服器端工作階段
+    record_ip_login(user, "前台" if front else "後台")
     db.session.commit()
     login_user(user)
     session[FRONT_ONLY] = bool(front)
     if front and manager:  # 每一頁上方另有提醒（base.html）
         current_app.logger.info("管理員帳號 %s 從前台登入，權限限制為一線使用者", user.username)
 
+
+IP_LOGIN = "ip_login"  # 稽核：從 IP 備援入口登入
+
+
+def record_ip_login(user, kind):
+    """從 IP 備援入口（DNS 無法使用時）登入另記一筆「IP 備援入口登入」（不 commit）：平常不應該出現，
+    健康檢查列出 24 小時內的筆數與帳號。所有登入路徑（入口前台 / 後台、主機救援連結）都要呼叫。"""
+    if not naming.via_ip():
+        return
+    from .models import AuditLog
+
+    db.session.add(AuditLog(action=IP_LOGIN, actor_id=user.id, target=user.username[:128],
+                            detail=(f"IP 備援入口登入：{kind}；帳號 {user.username}；"
+                                    f"網址 {naming.ip_url()}；來源 {security.client_ip()}")[:500]))
 
 FAIL = "帳號或密碼錯誤，或您沒有使用此系統的權限。"
 DISABLED = "帳號已停用，請洽平台管理員。"
@@ -638,7 +653,7 @@ def logout():
             client.logout(g.get("session_psid") or "")
         logout_user()
         security.end_session()  # 登入標記（access_gate）保留：之後再開舊連結記為「工作階段過期」
-        return redirect(f"{naming.portal_url()}/{'admin' if bo else 'login'}?m=bye", 303)
+        return redirect(f"{naming.portal_url_here()}/{'admin' if bo else 'login'}?m=bye", 303)
     local = bool(current_user.password_hash)
     if naming.is_portal():  # 入口登出：所有專案在下一次向入口確認時一併登出
         from flask import session

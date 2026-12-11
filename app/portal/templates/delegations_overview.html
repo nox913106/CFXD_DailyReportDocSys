@@ -9,7 +9,7 @@
     <tr><th>專案</th><th>代理權限頁</th></tr>
     {% for p in projects %}
     <tr><td data-label="專案">{{ p.name }}（{{ p.code }}）</td>
-      <td data-label="代理權限頁">{% if p.portal_mode %}<a href="{{ url_for('portal.go', code=p.code, bo=1, to='/delegations') }}">到 {{ p.name }} 的代理權限</a>{% else %}<a href="{{ p.url }}/delegations">{{ p.host }}</a>{% endif %}</td></tr>
+      <td data-label="代理權限頁">{% if p.portal_mode %}<a href="{{ url_for('portal.go', code=p.code, bo=1, to='/delegations') }}">到 {{ p.name }} 的代理權限</a>{% elif p.url_here() %}<a href="{{ p.url_here() }}/delegations">{{ p.url_here()[8:] }}</a>{% else %}<span class="hint">{{ p.host }}（沒有 IP 備援網址：DNS 恢復後使用）</span>{% endif %}</td></tr>
     {% else %}
     <tr><td colspan="2" class="hint">還沒有登記任何專案。</td></tr>
     {% endfor %}
