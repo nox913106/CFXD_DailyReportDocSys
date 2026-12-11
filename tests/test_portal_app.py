@@ -1401,7 +1401,7 @@ def test_tls_self_signed_and_project_cannot_upload(portal_app, admin, tls_dirs, 
 # ---------------------------------------------------------------- 備份還原（金鑰不進備份；還原清除工作階段、名單版本 + 1）
 
 
-@pytest.mark.skipif(not __import__("os").path.isdir("/usr/lib/postgresql/16/bin"), reason="需要 PostgreSQL 16 用戶端工具")
+@pytest.mark.skipif(not __import__("os").path.isdir(__import__("conftest").PG_BIN), reason="需要與資料庫相同版本的 PostgreSQL 用戶端工具")
 def test_portal_backup_excludes_keys_and_restore_wipes_sessions(portal_app, admin):
     import os
 

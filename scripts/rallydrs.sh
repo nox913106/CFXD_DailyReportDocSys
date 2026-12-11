@@ -395,7 +395,7 @@ install_packages() {
   export DEBIAN_FRONTEND=noninteractive
   apt_get update -qq || die "apt-get update 失敗（見上方訊息；檢查網路或 https_proxy）。"
   apt_get install -y -qq --no-install-recommends \
-    python3 python3-venv python3-pip nginx postgresql postgresql-client git curl ca-certificates openssl rsync \
+    python3 python3-venv python3-pip nginx postgresql postgresql-client git curl ca-certificates openssl rsync iproute2 \
     sqlite3 fontconfig fonts-crosextra-carlito fonts-liberation fonts-dejavu-core fonts-wqy-zenhei \
     libgl1 libglib2.0-0 libgomp1 || die "安裝系統套件失敗（見上方訊息）。"
   local py
@@ -3808,7 +3808,7 @@ cmd_migrate_legacy() {
   echo "  4. 以平台帳號登入 https://$DOMAIN/admin，確認帳號管理"
   echo "  5. sudo rallydrs --project $P portal-enable"
   echo "  6. sudo rallydrs doctor"
-  echo "  （安裝平台入口後就不能再用 rollback-legacy 退回舊版）"
+  echo "  （安裝平台入口後，要先 portal-disable 與 portal remove 才能用 rollback-legacy 退回舊版）"
   echo
   cmd_doctor || true
 }

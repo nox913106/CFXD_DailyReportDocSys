@@ -12,14 +12,14 @@ import time
 import psycopg
 import pytest
 
-from conftest import PG_HOST
+from conftest import PG_BIN, PG_HOST, PG_MAJOR
 from test_flow import Browser, _admin_login, report_id_from
 
-REAL_BIN = "/usr/lib/postgresql/16/bin"
+REAL_BIN = PG_BIN
 PW = "a-very-long-pass"
 OK = {"auth_username": "sysadmin", "auth_password": PW}
 
-pytestmark = pytest.mark.skipif(not os.path.isdir(REAL_BIN), reason="需要 PostgreSQL 16 用戶端工具")
+pytestmark = pytest.mark.skipif(not os.path.isdir(REAL_BIN), reason=f"需要 PostgreSQL {PG_MAJOR} 用戶端工具")
 
 
 def _admin_browser(app):
@@ -173,7 +173,7 @@ def test_pg_tool_version_checks(app, tmp_path):
         n_before = len(os.listdir(sysconf.backup_dir()))
         old_dump = 'case "$1" in --version) echo "pg_dump (PostgreSQL) 15.8";; *) exit 9;; esac\n'
         app.config["DR_PG_BINDIR"] = _fake_bin(tmp_path, {"pg_dump": old_dump})
-        with pytest.raises(backup.BackupError, match=r"pg_dump 是 15 版，比資料庫（PostgreSQL 16）舊.*postgresql-client-16"):
+        with pytest.raises(backup.BackupError, match=rf"pg_dump 是 15 版，比資料庫（PostgreSQL {PG_MAJOR}）舊.*postgresql-client-{PG_MAJOR}"):
             backup.create("manual")
         items = {(i["group"], i["name"]): i for i in run()}
         assert items[("資料庫", "備份工具")]["status"] == "fail" and "pg_dump 15" in items[("資料庫", "備份工具")]["detail"]
@@ -182,11 +182,11 @@ def test_pg_tool_version_checks(app, tmp_path):
         app.config["DR_PG_BINDIR"] = _fake_bin(tmp_path, {"pg_restore": old_restore})
         with pytest.raises(backup.BackupError, match="pg_restore 是 15 版"):
             backup.restore(name)
-        # 備份由較新的 pg_dump（17）產生：這台主機的 pg_restore 16 無法讀取
-        newer = ('case "$1" in --version) echo "pg_restore (PostgreSQL) 16.15";; '
-                 '--list) echo ";     Dumped by pg_dump version: 17.2";; *) exit 9;; esac\n')
+        # 備份由較新的 pg_dump（資料庫版本 + 1）產生：這台主機的 pg_restore 無法讀取
+        newer = (f'case "$1" in --version) echo "pg_restore (PostgreSQL) {PG_MAJOR}.15";; '
+                 f'--list) echo ";     Dumped by pg_dump version: {PG_MAJOR + 1}.2";; *) exit 9;; esac\n')
         app.config["DR_PG_BINDIR"] = _fake_bin(tmp_path, {"pg_restore": newer})
-        with pytest.raises(backup.BackupError, match="pg_dump 17 版產生.*postgresql-client-17"):
+        with pytest.raises(backup.BackupError, match=f"pg_dump {PG_MAJOR + 1} 版產生.*postgresql-client-{PG_MAJOR + 1}"):
             backup.restore(name)
         # 找不到工具
         empty = tmp_path / "empty"

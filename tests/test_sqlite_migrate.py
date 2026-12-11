@@ -104,6 +104,8 @@ def _make_legacy_sqlite(path):
             dict(key="ai_enabled", value="true"),
             # v4 的 AI 設定頁一儲存就把預先填好的預設位置以絕對路徑寫入（轉換時舊資料夾已搬走）
             dict(key="check_md_dir", value='"/opt/dailyreport/instance/check_reports"'),
+            # v4 最後一次健康檢查：轉換後不顯示（新系統重新檢查）
+            dict(key="health_last", value='{"at": "2026-01-01T00:00:00", "items": []}'),
         ])
         c.execute(T["delivery"].insert(), [dict(id=1, report_id=1, state="done", closed_at=T0, run_after=T0)])
         c.execute(T["teams_message"].insert(), [dict(id=1, event="close", values="{}", created_at=T0, attempts=0)])
@@ -121,14 +123,14 @@ def _make_legacy_sqlite(path):
 
 EXPECTED = {"user": (5, 4), "checklist_item": (2, 2), "report": (3, 2), "checklist_result": (4, 2),
             "report_image": (3, 3), "check_report": (2, 2), "ai_usage": (3, 3), "maint_job": (3, 3),
-            "review_log": (2, 1), "audit_log": (2, 2), "app_setting": (2, 2), "issue_record": (1, 1)}
+            "review_log": (2, 1), "audit_log": (2, 2), "app_setting": (3, 3), "issue_record": (1, 1)}
 
 
 def test_migrate_from_sqlite(app, tmp_path):
     from sqlalchemy import text
 
     from app import db, sysconf
-    from app.models import (AIProvider, AIUsage, AuditLog, ChecklistItem, ChecklistResult, CheckReport, IssueRecord,
+    from app.models import (AIProvider, AIUsage, AppSetting, AuditLog, ChecklistItem, ChecklistResult, CheckReport, IssueRecord,
                             MaintJob, Report, ReportImage, ReviewLog, User)
 
     src = tmp_path / "dailyreport.db"
@@ -172,6 +174,7 @@ def test_migrate_from_sqlite(app, tmp_path):
     with app.app_context():
         assert User.query.count() == 4 and Report.query.count() == 2 and ChecklistItem.query.count() == 2
         assert db.session.get(User, 1).created_at == T0  # 時間（含微秒）原樣保留
+        assert db.session.get(AppSetting, "health_last") is None  # v4 的健康檢查結果不帶到新系統
         assert db.session.get(User, 2).display_name == "Bob"
         assert len(db.session.get(User, 5).username) == 128
         assert db.session.get(User, 5).role == "file_manager"  # flask seed：舊版審核者轉換為角色

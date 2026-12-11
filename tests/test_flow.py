@@ -1572,7 +1572,7 @@ def test_admin_backup_restore_and_health(app, tmp_path):
         from app.dbcheck import head_revision
 
         assert m["project"] == "test" and m["install_id"] == sysconf.get("install_id") and len(m["install_id"]) == 32
-        assert m["db_format"] == "pg_dump" and m["alembic_rev"] == head_revision() and m["pg_version"].startswith("16")
+        assert m["db_format"] == "pg_dump" and m["alembic_rev"] == head_revision() and m["pg_version"].split(".")[0] == str(__import__("conftest").PG_MAJOR)
         assert items[0]["db_name"] == "database.dump" and not items[0]["legacy"]
         with open(os.path.join(path, "database.dump"), "rb") as fh:
             assert fh.read(5) == b"PGDMP"

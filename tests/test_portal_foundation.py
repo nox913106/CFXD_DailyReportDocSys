@@ -9,7 +9,7 @@ from sqlalchemy import inspect, text
 
 from conftest import isolate_env
 
-REAL_BIN = "/usr/lib/postgresql/16/bin"
+from conftest import PG_BIN as REAL_BIN
 PW = "a-very-long-pass"
 OK = {"auth_username": "sysadmin", "auth_password": PW}
 PORTAL_TABLES = {"portal_grant", "portal_project", "ticket_issue", "entry_ticket", "rescue_token"}
@@ -221,7 +221,7 @@ def _logins(app):
         return UserSession.query.count(), EntryTicket.query.count(), RescueToken.query.count()
 
 
-@pytest.mark.skipif(not os.path.isdir(REAL_BIN), reason="需要 PostgreSQL 16 用戶端工具")
+@pytest.mark.skipif(not os.path.isdir(REAL_BIN), reason="需要與資料庫相同版本的 PostgreSQL 用戶端工具")
 def test_cli_restore_wipes_sessions(app):
     from app import backup
 
@@ -235,7 +235,7 @@ def test_cli_restore_wipes_sessions(app):
     assert _logins(app) == (0, 0, 0)
 
 
-@pytest.mark.skipif(not os.path.isdir(REAL_BIN), reason="需要 PostgreSQL 16 用戶端工具")
+@pytest.mark.skipif(not os.path.isdir(REAL_BIN), reason="需要與資料庫相同版本的 PostgreSQL 用戶端工具")
 def test_web_restore_logs_everyone_out(app):
     from app import backup, maint
     from app.models import MaintJob

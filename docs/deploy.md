@@ -238,7 +238,7 @@ cd / && rm -rf $W
 | 0 | `sudo rallydrs --project cfxd backup` | – | – |
 | 1 | `sudo rallydrs host-setup`（由目前 v5.1.0 的指令執行：取得新的 `rallydrs` 指令、服務範本、內部 API 服務檔；CFXD 照常執行） | 無 | – |
 | 2 | `sudo rallydrs --project cfxd upgrade`（或網頁「升級」）→ v5.2.0，仍是本機登入；建立 `rallydrs_portalc` 群組並寫入專案服務的 drop-in（`SupplementaryGroups=`），重新啟動時取得群組 | 短暫重新啟動 | 先用 v5.2.0 的程式降級資料庫，再換回 v5.1.0 的程式（見下方「退回」表的「專案程式退回 v5.1.0」；v5.1.0 的程式在 v5.2.0 的資料庫結構上不會啟動） |
-| 3 | `sudo rallydrs portal install --import-from cfxd --platform-group "CN=<群組>,OU=Groups,DC=example,DC=com"`（AD 與登入安全設定經 root 的管線從專案帶入；平台緊急帳號在沒有匯入時詢問） | `https://drs.rallytech.com.tw/` 顯示入口登入頁；CFXD 卡片顯示「此專案尚未改用入口登入」 | `sudo rallydrs portal stop` |
+| 3 | `sudo rallydrs portal install --import-from cfxd --platform-group "CN=<群組>,OU=Groups,DC=example,DC=com"`（AD 與登入安全設定經 root 的管線從專案帶入。一律建立平台緊急帳號 `platform-admin`（隨機密碼，只顯示一次，另存在 `/etc/rallydrs/portal/.admin-initial-password`）；互動執行時會詢問是否改成自己的帳號與密碼，直接按 Enter 沿用。之後第 4 步加 `--emergency-accounts` 時，專案原本的本機緊急帳號也成為平台緊急帳號，兩個都可以用） | `https://drs.rallytech.com.tw/` 顯示入口登入頁；CFXD 卡片顯示「此專案尚未改用入口登入」 | `sudo rallydrs portal stop` |
 | 4 | `sudo rallydrs portal import --project cfxd --emergency-accounts --dry-run`，確認表格（特別是「新增：平台緊急帳號」的列）後去掉 `--dry-run` 再執行 | – | 授權可在入口修改 |
 | 5 | 到 `https://drs.rallytech.com.tw/admin` 以平台帳號登入，檢查「帳號管理」 | – | – |
 | 6 | `sudo rallydrs --project cfxd portal-enable` | 每個人從入口重新進入一次 | `portal-disable` |

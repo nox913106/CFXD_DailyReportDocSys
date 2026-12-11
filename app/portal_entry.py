@@ -142,10 +142,16 @@ def enter():
     session[FRONT_ONLY] = not bo
     if st.get("why") == "changed":
         flash(CHANGED_TEXT, "warn")
-    from .auth import _backoffice_home
-
     target = security.safe_next(st.get("next") or "") if bool(st.get("bo")) == bo else None
-    return redirect(target or (_backoffice_home(user) if bo else url_for("views.warroom")), 303)
+    return redirect(target or _entry_home(user, bo), 303)
+
+
+def _entry_home(user, bo):
+    """從入口卡片進入、沒有指定頁面時的落點：「後台」→ 系統管理員到系統設定、其他後台身分到日報清單（待審核在最上面）；
+    「進入」→ 戰情室。"""
+    if not bo:
+        return url_for("views.warroom")
+    return url_for("settings.index") if user.is_admin else url_for("views.index")
 
 
 def reenter(bo=False, changed=False):
@@ -256,6 +262,5 @@ def rescue_use(token):
     db.session.commit()
     login_user(user)
     session[FRONT_ONLY] = not bo
-    from .auth import _backoffice_home
 
-    return redirect(_backoffice_home(user) if bo else url_for("views.warroom"), 303)
+    return redirect(_entry_home(user, bo), 303)

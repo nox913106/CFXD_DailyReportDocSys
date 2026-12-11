@@ -20,6 +20,20 @@ if ROOT not in sys.path:
 
 PG_HOST = os.environ.get("DR_TEST_PG_HOST", "/var/run/postgresql")
 
+
+def _pg_server_major():
+    """測試用 PostgreSQL 的主版本（Ubuntu 24.04 是 16、26.04 是 18）；連不上時當作 16（之後的測試會自己報錯）。"""
+    try:
+        with psycopg.connect(dbname="postgres", host=PG_HOST, connect_timeout=5) as c:
+            return c.info.server_version // 10000
+    except psycopg.Error:
+        return 16
+
+
+PG_MAJOR = _pg_server_major()
+# 與資料庫相同版本的用戶端工具（pg_dump / pg_restore / psql）；DR_TEST_PG_BINDIR 可指定其他位置
+PG_BIN = os.environ.get("DR_TEST_PG_BINDIR") or f"/usr/lib/postgresql/{PG_MAJOR}/bin"
+
 # 開發者環境或 .env 可能設定的變數：測試一律清掉，各測試需要時自己設定
 _CLEAR_ENV = (
     "DATABASE_URL", "UPLOAD_DIR", "AUTH_MODE", "PDF_TEMPLATE_XLSX", "FONT_DIR", "CHECK_MD_DIR", "DR_BACKUP_DIR",

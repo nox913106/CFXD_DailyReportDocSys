@@ -573,6 +573,9 @@ def _convert(conn, con, src, source, dry_run, echo):
     from .security import wipe_after_restore
 
     wiped = wipe_after_restore(conn)
+    # v4 的最後一次健康檢查（SQLite、dailyreport 服務、/opt/dailyreport）不代表新系統：清掉，維護服務下一輪立即重新檢查，
+    # 頁首不會顯示轉換前的結果
+    conn.execute(text("DELETE FROM app_setting WHERE key = 'health_last'"))
 
     width = max(len(n) for n in result["tables"]) if result["tables"] else 8
     echo(f"{'資料表'.ljust(width - 3)}  {'來源':>6}  {'轉入':>6}  {'略過':>6}")

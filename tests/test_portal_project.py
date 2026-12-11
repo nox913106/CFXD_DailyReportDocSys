@@ -86,7 +86,7 @@ def test_entry_creates_portal_session(papp, portal_browser):
 
     b = portal_browser()
     r = b.enter(role="second_line", bo=True, psid="psid-abc", gver=7, idle=1800, grace=120)
-    assert r.status_code == 303 and r.headers["Location"] == "/"
+    assert r.status_code == 303 and r.headers["Location"] == "/reports"  # 後台身分、不是系統管理員：日報清單
     rows = _rows(papp, UserSession)
     assert len(rows) == 1
     s = rows[0]
@@ -116,6 +116,10 @@ def test_entry_front_only_and_next(papp, portal_browser):
     r = b2.enter(role="file_manager", sa=True, bo=True, next="/admin/settings/")
     assert r.headers["Location"] == "/admin/settings/"
     assert "系統狀態" in b2.get("/admin/settings/")
+    # 卡片「後台」沒有指定頁面：系統管理員直接到系統設定
+    b3 = portal_browser()
+    r = b3.enter(role="file_manager", sa=True, bo=True)
+    assert r.status_code == 303 and r.headers["Location"] == "/admin/settings/"
 
 
 def test_start_redirects_to_portal_with_nonce(papp, portal_browser):
