@@ -707,7 +707,8 @@ def _members_page():
     return render_template("members.html", tab="users", users=rows, sessions=sessions, ref=security.session_ref,
                            current_sid=session.get(security.SID), sync=members.last_result(),
                            alert_teams=bool(sysconf.get("portal_alert_teams")), project_code=current_app.config["DR_PROJECT"],
-                           matrix=perm.PERMISSION_MATRIX, matrix_roles=perm.MATRIX_ROLES, matrix_notes=perm.MATRIX_NOTES)
+                           matrix=perm.PORTAL_PERMISSION_MATRIX, matrix_roles=perm.MATRIX_ROLES,
+                           matrix_notes=perm.PORTAL_MATRIX_NOTES)
 
 
 def _portal_admin_only():

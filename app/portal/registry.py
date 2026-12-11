@@ -111,8 +111,8 @@ def _defaults():
         "ROLE_LABELS": {k: v for k, v in models.ROLE_LABELS.items() if k != "member"},
         "ASSIGNABLE_ROLES": list(models.ASSIGNABLE_ROLES), "REVIEWER_ROLES": list(models.REVIEWER_ROLES),
         "ADMIN_ELIGIBLE_ROLES": list(models.ADMIN_ELIGIBLE_ROLES),
-        "PERMISSION_MATRIX": approval.PERMISSION_MATRIX, "MATRIX_ROLES": approval.MATRIX_ROLES,
-        "MATRIX_NOTES": list(approval.MATRIX_NOTES)}
+        "PERMISSION_MATRIX": approval.PORTAL_PERMISSION_MATRIX, "MATRIX_ROLES": approval.MATRIX_ROLES,
+        "MATRIX_NOTES": list(approval.PORTAL_MATRIX_NOTES)}
 
 
 def _matrix(v, width):

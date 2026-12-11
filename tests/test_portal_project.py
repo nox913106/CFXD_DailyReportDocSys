@@ -221,6 +221,10 @@ def test_members_page_read_only(papp, portal_browser, fake):
     assert "專案成員" in html and "li.dahua" in html and "到入口管理帳號" in html
     assert f"{PORTAL_TEST_URL}/admin/accounts?project=t1" in html
     assert "調整角色、指派系統管理員、緊急帳號與 AD／登入設定由平台管理員在入口管理。" in html
+    # 權限說明用入口版：專案的系統管理員不能調整角色、管理緊急帳號（在入口）；本機登入版的說法不出現
+    assert "調整角色、指派系統管理員（在入口由平台管理員設定）" in html and "緊急帳號、AD 驗證與登入安全（在入口由平台管理員設定）" in html
+    assert "本機緊急帳號（新增、改密碼、停用）" not in html and "請系統管理員開通" not in html
+    assert "平台管理員在入口「帳號管理」指派的檔案管理員" in html
     assert 'name="role"' not in html and "/admin/settings/local" not in html and "強制登出（本專案）" not in html  # 只有自己登入
     # 另一個成員也登入 → 可以強制登出（只影響本專案）
     b2 = portal_browser()
@@ -1015,3 +1019,17 @@ def test_startup_guard(papp, monkeypatch, env, missing):
         create_app()
     assert "AUTH_MODE=portal 需要 DR_PORTAL_URL、DR_PORTAL_PUBKEY_FILE、DR_PORTAL_SOCKET" in str(e.value)
     assert missing in str(e.value) and "portal-enable" in str(e.value)
+
+
+def test_portal_matrix_wording():
+    """入口版權限表：「日報」各列與本機登入版完全相同，只改寫「系統」各列與附註；專案角色在入口設定，所有角色都不能在專案調整。"""
+    from app import approval as perm
+
+    local, portal = dict(perm.PERMISSION_MATRIX), dict(perm.PORTAL_PERMISSION_MATRIX)
+    assert list(local) == list(portal) and local["日報"] == portal["日報"]
+    rows = dict(portal["系統"])
+    assert rows["調整角色、指派系統管理員（在入口由平台管理員設定）"] == "nnnnnn"
+    assert rows["緊急帳號、AD 驗證與登入安全（在入口由平台管理員設定）"] == "nnnnnn"
+    assert all(len(v) == len(perm.MATRIX_ROLES) for _, v in portal["系統"])
+    assert len(perm.PORTAL_MATRIX_NOTES) == len(perm.MATRIX_NOTES)
+    assert not any("本機緊急帳號" in n or "請系統管理員開通" in n for n in perm.PORTAL_MATRIX_NOTES)

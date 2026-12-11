@@ -534,8 +534,9 @@ def register_portal_cli(app):
             "ROLE_LABELS": {k: v for k, v in models.ROLE_LABELS.items() if k != "member"},
             "ASSIGNABLE_ROLES": list(models.ASSIGNABLE_ROLES), "REVIEWER_ROLES": list(models.REVIEWER_ROLES),
             "ADMIN_ELIGIBLE_ROLES": list(models.ADMIN_ELIGIBLE_ROLES),
-            "PERMISSION_MATRIX": approval.PERMISSION_MATRIX, "MATRIX_ROLES": approval.MATRIX_ROLES,
-            "MATRIX_NOTES": list(approval.MATRIX_NOTES)}))
+            # 給入口顯示：入口管理的是改用入口登入的專案，用入口版的權限說明
+            "PERMISSION_MATRIX": approval.PORTAL_PERMISSION_MATRIX, "MATRIX_ROLES": approval.MATRIX_ROLES,
+            "MATRIX_NOTES": list(approval.PORTAL_MATRIX_NOTES)}))
 
     @app.cli.command("export-login-config")
     def export_login_config():
