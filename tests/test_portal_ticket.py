@@ -323,10 +323,10 @@ def _no_session(app):
         return UserSession.query.count() == 0
 
 
-def _assert_rejected(app, r, code):
-    html = r.get_data(as_text=True)
-    assert r.status_code == 400, r.status_code
-    assert "登入連結無效或已過期，請回入口重新進入。" in html and f'href="{PORTAL_TEST_URL}/"' in html and "回入口" in html
+def _assert_rejected(app, r, code, bo=False):
+    """登入票不通過：回入口的登入頁並帶 m=fail（入口顯示提示後換成乾淨網址），不再顯示 400 說明頁。"""
+    assert r.status_code == 303, r.status_code
+    assert r.headers["Location"] == f"{PORTAL_TEST_URL}/{'admin' if bo else 'login'}?m=fail"
     assert _rejects(app)[-1] == code
     assert _no_session(app)
 
@@ -378,7 +378,7 @@ def test_enter_rejects(project_portal_app, portal_browser, portal_keys, mint_tic
         parts[2] = base64.urlsafe_b64encode(json.dumps(body, sort_keys=True, separators=(",", ":"),
                                                        ensure_ascii=False).encode()).rstrip(b"=").decode()
         token = ".".join(parts)
-    _assert_rejected(project_portal_app, _enter(b, token), code)
+    _assert_rejected(project_portal_app, _enter(b, token), code, bo=case == "bo_first_line")
 
 
 def test_enter_replay(project_portal_app, portal_browser, mint_ticket):
@@ -391,7 +391,8 @@ def test_enter_replay(project_portal_app, portal_browser, mint_ticket):
     with b2.c.session_transaction() as s:
         s["portal_state"] = {"s": state, "next": None, "bo": False, "at": int(time.time())}
     r = _enter(b2, token)
-    assert r.status_code == 400 and _rejects(project_portal_app)[-1] == "replay"
+    assert r.status_code == 303 and r.headers["Location"].endswith("?m=fail")
+    assert _rejects(project_portal_app)[-1] == "replay"
 
 
 def test_enter_wrong_browser_and_missing_state(project_portal_app, portal_browser, mint_ticket):
@@ -407,7 +408,7 @@ def test_enter_wrong_browser_and_missing_state(project_portal_app, portal_browse
     s2, _ = a2.start()
     _enter(a2, "RDT1.bad")
     r = _enter(a2, mint_ticket("t1", state=s2))
-    assert r.status_code == 400 and _no_session(project_portal_app)
+    assert r.status_code == 303 and r.headers["Location"].endswith("?m=fail") and _no_session(project_portal_app)
     assert _rejects(project_portal_app) == ["nonce", "state", "format"]  # 同一來源、同一原因每分鐘只記一筆
 
 
@@ -425,7 +426,7 @@ def test_enter_reject_audit_rate_limited(project_portal_app, portal_browser):
     for _ in range(3):
         b = portal_browser()
         b.start()
-        assert _enter(b, "RDT1.x.y.z").status_code == 400
+        assert _enter(b, "RDT1.x.y.z").status_code == 303
     assert _rejects(project_portal_app) == ["format"]
 
 
@@ -458,8 +459,14 @@ def test_enter_admin_local_and_rotated_key(project_portal_app, portal_browser, p
 
 @pytest.mark.parametrize("bad", ["//evil.example/x", "/\\evil.example", "https://evil.example/", "/%0d%0aevil"])
 def test_enter_open_redirect(project_portal_app, portal_browser, bad):
+    """就算 state 裡的 next 被竄改成外部網址，進入後也只會到站內路徑。"""
     b = portal_browser()
-    r = b.enter(next=bad)
+    state, _ = b.start()
+    with b.c.session_transaction() as sess:
+        st = sess["portal_state"]
+        st["next"] = bad
+        sess["portal_state"] = st
+    r = b.enter(state=state)
     assert r.status_code == 303
     loc = r.headers["Location"]
     assert loc.startswith("/") and not loc.startswith("//") and "evil" not in loc.split("%")[0].replace("/%0d", "")

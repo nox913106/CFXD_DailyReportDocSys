@@ -21,7 +21,7 @@
       <td data-label="名單版本">{{ it.row.rev if it.row else 1 }}</td>
       <td data-label="金鑰"><code>{{ it.p.kid or '—' }}</code></td>
       <td data-label="最後連線">{{ it.last.strftime('%Y-%m-%d %H:%M') if it.last else '—' }}</td>
-      <td data-label="">{% if it.p.ok and it.p.portal_mode and it.p.compatible %}<a href="{{ it.p.url }}/portal/start?bo=1">進入後台</a>{% elif it.p.ok %}<a href="{{ it.p.url }}/">開啟</a>{% endif %}</td></tr>
+      <td data-label="">{% if it.p.ok and it.p.portal_mode and it.p.compatible %}<a href="{{ url_for('portal.go', code=it.p.code, bo=1) }}">進入後台</a>{% elif it.p.ok %}<a href="{{ it.p.url }}/">開啟</a>{% endif %}</td></tr>
     {% else %}
     <tr><td colspan="10" class="hint">還沒有登記任何專案。</td></tr>
     {% endfor %}

@@ -136,8 +136,10 @@ def test_direct_connections_without_proxy_token_are_refused(monkeypatch, pg_data
         seen.update(token=request.headers.get("X-Rallydrs-Proxy"), ip=request.remote_addr)
         return "ok"
 
-    r = c.get("/healthz", headers={**fwd, "X-Rallydrs-Proxy": "a1" * 32})
+    # /healthz 只接受本機（nginx 看到的來源）：主機的 doctor 經 nginx 檢查時是 127.0.0.1，其他來源 404
+    r = c.get("/healthz", headers={**fwd, "X-Forwarded-For": "127.0.0.1", "X-Rallydrs-Proxy": "a1" * 32})
     assert r.status_code == 200 and r.get_json()["project"] == "cfxd"
+    assert c.get("/healthz", headers={**fwd, "X-Rallydrs-Proxy": "a1" * 32}).status_code == 404
     assert c.get("/_probe", headers={**fwd, "X-Rallydrs-Proxy": "a1" * 32}).status_code == 200
     assert seen == {"token": None, "ip": "10.9.9.9"}
     with app.app_context():

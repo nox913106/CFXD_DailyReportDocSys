@@ -954,7 +954,9 @@ AUDIT_LABELS = {"delete_report": "刪除日報", "set_role": "變更角色", "se
                 "reauth_fail": "身分確認失敗（專案）", "grant_set": "專案權限", "grant_copy": "複製權限",
                 "user_create": "建立帳號", "user_disable": "停用帳號", "user_enable": "啟用帳號",
                 "platform_group": "平台管理員群組", "import_accounts": "匯入帳號", "import_login_config": "匯入登入設定",
-                "admin_auth_fail": "後台身分確認失敗", "tls_request": "要求更換憑證", "tls_apply": "套用憑證"}
+                "admin_auth_fail": "後台身分確認失敗", "tls_request": "要求更換憑證", "tls_apply": "套用憑證",
+                # 直接訪問一律轉到入口（app/access_gate.py）
+                "suspicious_access": "疑似異常連線", "session_expired": "工作階段過期"}
 
 
 def recent_audit(limit=50):

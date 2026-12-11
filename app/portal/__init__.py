@@ -11,7 +11,7 @@ import os
 # settings.* 只列入口後台的分頁（§9.3）。「通知」是發送與通知頁的入口版本（只有 Teams 與 M365 寄信，沒有
 # SharePoint、日報 Mail 與其測試）；AI 設定沿用專案的分頁（預設關閉）；HTTPS 憑證在入口可以上傳（U6）。
 PORTAL_ENDPOINTS = frozenset((
-    "static", "healthz", "csrf_token_refresh",
+    "static", "favicon", "healthz", "csrf_token_refresh",
     "auth.login", "auth.admin_login", "auth.logout",
     "views.audit", "views.audit_retention", "views.audit_csv",
     # 主機救援連結（sudo rallydrs portal rescue-link，與專案相同的程式）

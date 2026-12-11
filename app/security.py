@@ -26,6 +26,19 @@ def client_ip():
     return (request.remote_addr or "?")[:64]
 
 
+def is_loopback(ip):
+    """127.0.0.0/8、::1、::ffff:127.x（本機的健康檢查與 doctor）。遠端用戶端拿不到這樣的 remote_addr：
+    nginx 的 $remote_addr 加上 ProxyFix x_for=1 只取最右邊一層。"""
+    import ipaddress
+
+    try:
+        addr = ipaddress.ip_address((ip or "").strip())
+    except ValueError:
+        return False
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return bool((mapped or addr).is_loopback)
+
+
 # 後台「登入安全」頁可調整的設定：key → (最小, 最大, 名稱, 單位, 說明)。頁面、儲存檢查、執行時都用這一份範圍
 SETTINGS = {
     "login_fail_user": (3, 50, "帳號鎖定門檻", "次", "同一帳號在鎖定時間內失敗達這個次數就暫時鎖定（在送到 AD 之前擋下）"),
@@ -226,14 +239,17 @@ def session_valid(user_id):
 
     sid = session.get(SID)
     if not sid:
+        g.session_end = "missing"
         return False
     row = db.session.get(UserSession, sid)
     now = datetime.now()
     if row is None or row.user_id != user_id:
+        g.session_end = "missing"
         return False
     via = row.via or "local"
     portal_mode = portal_auth()
     if _expired(row, now) or (via == "portal" and not portal_mode) or (via == "local" and portal_mode):
+        g.session_end = "expired" if _expired(row, now) else "mode"
         db.session.delete(row)
         db.session.commit()
         session.pop(SID, None)
@@ -271,6 +287,7 @@ def _portal_check(row, user_id, now):
     if not res["valid"]:
         reason = res["reason"] or "unknown"
         g.portal_revoked = {"bo": bool(row.backoffice), "reason": reason}
+        g.session_end = "revoked"
         db.session.add(AuditLog(action="portal_revoke", actor_id=None, target=(user.username if user else "")[:128],
                                 detail=f"入口回報工作階段無效：{reason}；來源 {client_ip()}"[:500]))
         db.session.delete(row)
@@ -411,7 +428,7 @@ def cross_origin_reason():
         return None
     origin = request.headers.get("Origin")
     if request.endpoint == PORTAL_ENTER_ENDPOINT:
-        return _portal_enter_origin(origin)
+        return portal_enter_origin(origin)
     if origin is not None:
         parts = urlsplit(origin.strip())
         if origin.strip().lower() == "null" or not parts.scheme or not parts.netloc:
@@ -430,7 +447,8 @@ def cross_origin_reason():
 PORTAL_ENTER_ENDPOINT = "portal_entry.enter"
 
 
-def _portal_enter_origin(origin):
+def portal_enter_origin(origin):
+    """Origin 是平台入口（DR_PORTAL_URL，比對 scheme://host）時回傳 None，否則回傳原因（access_gate 的允許清單也用）。"""
     from .naming import portal_auth, portal_url
 
     want = portal_url()

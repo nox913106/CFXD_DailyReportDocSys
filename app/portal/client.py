@@ -17,6 +17,9 @@ import time
 from flask import current_app
 
 PROTOCOLS = (1,)  # 這個版本接受的進入票格式
+# 這個版本的專案支援的入口功能（portal-info 回報，入口據此決定連結的形式）：
+# start_pass = GET /portal/enter?g=<進入通行證>（v5.3 起）；沒有這一項的專案（v5.2）用 /portal/start?bo=&next=
+FEATURES = ("start_pass",)
 CHECK_CACHE_SECONDS = 2
 CONNECT_TIMEOUT = 1.0
 READ_TIMEOUT = 3.0

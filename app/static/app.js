@@ -352,6 +352,13 @@
         headers: { "X-Autosave": "1", "X-CSRFToken": csrfToken, "Accept": "application/json" },
       }).then(function (resp) {
         var json = (resp.headers.get("Content-Type") || "").indexOf("application/json") >= 0;
+        if (json && resp.status === 401) {  // 登入已失效：入口模式回 {login: 入口登入頁}，不自動離開這頁（保留輸入的內容）
+          return resp.json().then(function (data) {
+            var e = new Error("login");
+            e.login = data && data.login;
+            throw e;
+          });
+        }
         if (!json) throw new Error(resp.redirected || resp.status === 401 ? "login" : "HTTP " + resp.status);
         return resp.json().then(function (data) {
           if (data.csrf) setCsrf(data.csrf);
@@ -384,6 +391,18 @@
             ? "登入已過期，請回入口重新進入。內容暫存在這台電腦，重新進入後回到這頁即可還原"
             : "登入已逾時，內容暫存在這台電腦；請在新分頁重新登入，這頁會繼續自動儲存")
           : "自動儲存失敗（" + err.message + "），內容暫存在這台電腦，稍後再試", "fail-text");
+        if (err.message === "login" && status && document.body.dataset.portal === "1") {
+          var login = err.login || document.body.dataset.portalUrl || "";
+          if (/^https:\/\/[^\s"<>]+$/.test(login)) {  // 只接受 https 網址（入口登入頁）
+            var a = document.createElement("a");
+            a.href = login;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = "到入口登入";
+            status.appendChild(document.createTextNode(" "));
+            status.appendChild(a);
+          }
+        }
         throw err;
       }).finally(function () { busy = null; });
       return busy;

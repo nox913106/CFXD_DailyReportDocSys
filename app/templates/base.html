@@ -7,11 +7,12 @@
   <title>{% block title %}{{ SITE_TITLE }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='mobile.css') }}">
+  <link rel="icon" href="{{ url_for('static', filename='logo.png') }}">
   {% block head %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}"{% if PORTAL_AUTH %} data-portal="1"{% endif %}>
+<body class="{% block body_class %}{% endblock %}"{% if PORTAL_AUTH %} data-portal="1" data-portal-url="{{ PORTAL_URL }}"{% endif %}>
   {% block topbar %}<header class="topbar">
-    <a class="brand" href="{{ url_for('views.warroom') if current_user.is_authenticated and current_user.role != 'guest' else url_for('auth.login') }}">{{ SYSTEM_NAME }}{% if PROJECT_NAME %} <span class="brand-project">· {{ PROJECT_NAME }}</span>{% endif %}</a>
+    <a class="brand" href="{{ url_for('views.warroom') if current_user.is_authenticated and current_user.role != 'guest' else (PORTAL_URL + '/' if PORTAL_AUTH and PORTAL_URL and not current_user.is_authenticated else url_for('auth.login')) }}">{{ SYSTEM_NAME }}{% if PROJECT_NAME %} <span class="brand-project">· {{ PROJECT_NAME }}</span>{% endif %}</a>
     {% if current_user.is_authenticated %}
     {% set nav = [] %}
     {% if current_user.role not in ('guest', 'viewer') %}{% set _ = nav.append((url_for('views.index'), '日報清單')) %}{% endif %}

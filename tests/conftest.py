@@ -41,7 +41,7 @@ _CLEAR_ENV = (
     "BEHIND_PROXY", "MAX_UPLOAD_MB", "SECRET_KEY", "FLASK_DEBUG", "DR_PROJECT", "DR_PROJECT_NAME", "DR_INSTANCE_DIR",
     "DR_ROLE", "DR_PROXY_TOKEN", "DR_PROFILE", "DR_PROFILE_DIR", "DR_PROFILE_EXPECT_SHA",
     "DR_KIND", "DR_PORTAL_URL", "DR_PORTAL_PUBKEY_FILE", "DR_PORTAL_SOCKET", "DR_PORTAL_DOMAIN", "DR_PORTAL_KEYS_DIR",
-    "DR_PORTAL_REGISTRY_DIR", "DR_PORTAL_API", "DR_PORTAL_PEER_MAP",
+    "DR_PORTAL_REGISTRY_DIR", "DR_PORTAL_API", "DR_PORTAL_PEER_MAP", "DR_UNKNOWN_HOST_LOG",
 )
 DEMO_PROFILE_DIR = os.path.join(ROOT, "tests", "profiles", "demo")
 
@@ -342,7 +342,8 @@ def project_portal_app(tmp_path, monkeypatch, pg_database, portal_keys):
 
 
 class PortalBrowser:
-    """瀏覽器：從入口進入專案（GET /portal/start → 取得 state → 入口簽票 → POST /portal/enter，Origin = 入口）。"""
+    """瀏覽器：從入口進入專案（沒有登入時開專案網址 → access_gate 建立 state 並轉到入口 → 入口簽票 →
+    POST /portal/enter，Origin = 入口）。"""
 
     def __init__(self, app, mint, project="t1"):
         self.app = app
@@ -356,13 +357,22 @@ class PortalBrowser:
         return self.app.extensions["portal_client"]
 
     def start(self, bo=False, next=None):
-        q = {"bo": "1" if bo else "0"}
-        if next:
-            q["next"] = next
-        r = self.c.get("/portal/start", query_string=q)
-        assert r.status_code == 303, r.status_code
+        """開專案網址（next，沒有時 / 或 /admin）：閘門 303 到入口 /go/<專案>?n=…&bo=…，state 在 session。
+        bo 與網址推得的不同時（例如以後台身分開一般頁面），把 session 中的 state 改成要求的 bo（模擬 /portal/start）。"""
+        from urllib.parse import parse_qs, urlsplit
+
+        r = self.c.get(next or ("/admin" if bo else "/"))
+        assert r.status_code == 303, (r.status_code, r.headers.get("Location"))
+        loc = r.headers["Location"]
+        q = {k: v[0] for k, v in parse_qs(urlsplit(loc).query).items()}
+        assert loc.startswith(f"{PORTAL_TEST_URL}/go/{self.project}?") and "n" in q, loc
         with self.c.session_transaction() as s:
-            return s["portal_state"]["s"], r.headers["Location"]
+            st = s["portal_state"]
+            if st["bo"] != bool(bo):
+                st["bo"] = bool(bo)
+                s["portal_state"] = st
+                loc = loc.replace(f"bo={q['bo']}", f"bo={'1' if bo else '0'}")
+            return st["s"], loc
 
     def enter(self, role="first_line", sa=False, bo=False, amr="ad", next=None, state=None, origin=PORTAL_TEST_URL,
               **claims):
@@ -408,7 +418,8 @@ def registry_fragment(code, kid="", **over):
     from app import approval, models
 
     d = {"code": code, "name": f"專案{code.upper()}", "url": f"https://{code}.{PORTAL_TEST_DOMAIN}", "kid": kid,
-         "install_id": PORTAL_TEST_IID, "version": "5.2.0", "commit": "", "protocols": [1], "auth_mode": "portal",
+         "install_id": PORTAL_TEST_IID, "version": "5.3.0", "commit": "", "protocols": [1], "features": ["start_pass"],
+         "auth_mode": "portal",
          "ROLE_LABELS": {k: v for k, v in models.ROLE_LABELS.items() if k != "member"},
          "ASSIGNABLE_ROLES": list(models.ASSIGNABLE_ROLES), "REVIEWER_ROLES": list(models.REVIEWER_ROLES),
          "ADMIN_ELIGIBLE_ROLES": list(models.ADMIN_ELIGIBLE_ROLES), "PERMISSION_MATRIX": approval.PERMISSION_MATRIX,

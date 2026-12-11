@@ -455,6 +455,21 @@ def tick(now=None):
     except Exception:
         log.exception("入口成員同步 / 清除用過的進入票失敗")
         db.session.rollback()
+    try:
+        from . import access_gate
+
+        did = bool(access_gate.flush(now)) or did  # 直接訪問紀錄：視窗結束後補合併記錄
+    except Exception:
+        log.exception("直接訪問紀錄的合併記錄失敗")
+        db.session.rollback()
+    if naming.is_portal():
+        try:
+            from .portal import unknown_hosts
+
+            did = bool(unknown_hosts.ingest(now)) or did  # nginx 記錄的未知子網域連線
+        except Exception:
+            log.exception("讀入未知子網域紀錄失敗")
+            db.session.rollback()
     if health_due(now):
         try:
             run_health()

@@ -525,12 +525,12 @@ def register_portal_cli(app):
     def portal_info():
         """入口登記用的專案資料（JSON）：代號、名稱、install_id、版本、接受的進入票版本、登入方式、角色與權限表。"""
         from . import approval, backup, models, naming
-        from .portal.client import PROTOCOLS
+        from .portal.client import FEATURES, PROTOCOLS
 
         click.echo(json_dumps({
             "code": naming.project(), "name": naming.project_name(), "install_id": backup.install_id(),
             "version": backup.semver(), "commit": (backup.version() or "")[:12], "protocols": list(PROTOCOLS),
-            "auth_mode": app.config["AUTH_MODE"],
+            "features": list(FEATURES), "auth_mode": app.config["AUTH_MODE"],
             "ROLE_LABELS": {k: v for k, v in models.ROLE_LABELS.items() if k != "member"},
             "ASSIGNABLE_ROLES": list(models.ASSIGNABLE_ROLES), "REVIEWER_ROLES": list(models.REVIEWER_ROLES),
             "ADMIN_ELIGIBLE_ROLES": list(models.ADMIN_ELIGIBLE_ROLES),

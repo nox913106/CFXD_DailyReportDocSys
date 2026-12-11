@@ -135,18 +135,37 @@ def test_start_redirects_to_portal_with_nonce(papp, portal_browser):
 
 @pytest.mark.parametrize("bad", ["//evil.example", "/\\evil.example", "https://evil.example/x", "/\tevil"])
 def test_start_next_open_redirect(papp, portal_browser, bad):
+    """/portal/start（已登入的人改以另一種身分重新進入）：next 不是站內路徑時丟掉。"""
     b = portal_browser()
-    _, _ = b.start(next=bad)
+    b.enter(role="second_line")
+    r = b.c.get("/portal/start", query_string={"bo": "0", "next": bad})
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/t1?")
     with b.c.session_transaction() as sess:
-        assert sess["portal_state"]["next"] is None
-    r = b.enter(state=None, next=bad)
+        state = sess["portal_state"]["s"]
+        assert sess["portal_state"]["next"] == ""
+    r = b.c.post("/portal/enter", data={"t": b.mint("t1", state=state, role="second_line")},
+                 headers={"Origin": PORTAL_TEST_URL})
     assert r.status_code == 303 and r.headers["Location"] == "/"
+
+
+def test_gate_next_drops_open_redirect(papp, portal_browser):
+    """沒有登入的請求：閘門記住的是這個請求自己的路徑（safe_next），不會是外部網址。"""
+    b = portal_browser()
+    r = b.c.get("/reports", query_string={"next": "//evil.example"})
+    assert r.status_code == 303
+    with b.c.session_transaction() as sess:
+        assert sess["portal_state"]["next"] == "/reports?next=//evil.example"
+    r = b.c.get("/", environ_overrides={"PATH_INFO": "//evil.example/x"})
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/t1?")
+    with b.c.session_transaction() as sess:
+        assert sess["portal_state"]["next"] == "/evil.example/x"  # 只剩站內路徑
 
 
 # ---------------------------------------------------------------- 來源檢查與 CSRF
 
 
 def test_enter_origin_rules(papp, portal_browser):
+    """/portal/enter 只接受 Origin 完全等於入口網址；其他來源沒有登入 → 閘門轉到入口並記「疑似異常連線」。"""
     for origin, extra in (("http://localhost", {}), ("https://t2.drs.test", {}), ("null", {}),
                           (None, {"Sec-Fetch-Site": "cross-site"}), (None, {}), ("https://drs.test.evil", {})):
         b = portal_browser()
@@ -155,9 +174,15 @@ def test_enter_origin_rules(papp, portal_browser):
         headers = dict(extra)
         if origin:
             headers["Origin"] = origin
-        r = b.c.post("/portal/enter", data={"t": token}, headers=headers)
-        assert r.status_code == 403, (origin, extra)
+        ip = f"10.0.0.{len(headers) + (len(origin) if origin else 0)}"
+        r = b.c.post("/portal/enter", data={"t": token}, headers=headers, environ_base={"REMOTE_ADDR": ip})
+        # 跨來源（其他網站觸發）的 POST 不寫 session，直接到入口乾淨的登入頁；沒有 Origin 的照常建立 state
+        cross = origin not in (None, "http://localhost") or extra  # 測試用戶端的網址是 http://localhost
+        want = f"{PORTAL_TEST_URL}/login" if cross else f"{PORTAL_TEST_URL}/go/t1?"
+        assert r.status_code == 303 and r.headers["Location"].startswith(want), (origin, extra)
     assert _rows(papp, __import__("app.models", fromlist=["UserSession"]).UserSession) == []
+    rows = [d for _, d in _audits(papp, "suspicious_access") if "POST /portal/enter" in d]
+    assert rows and all("未完成登入的 cookie" in d for d in rows)
 
 
 def test_portal_origin_refused_on_other_posts(papp, portal_browser):
@@ -180,27 +205,52 @@ def test_only_enter_is_csrf_exempt(papp):
 def test_enter_and_start_404_outside_portal_mode(app):
     c = app.test_client()
     assert c.get("/portal/start").status_code == 404
+    assert c.get("/portal/enter?g=x").status_code == 404
     assert c.post("/portal/enter", data={"t": "x"}).status_code in (403, 404)
 
 
 # ---------------------------------------------------------------- 移除與移到入口的頁面
 
 
+def _state(client):
+    with client.session_transaction() as sess:
+        return dict(sess.get("portal_state") or {})
+
+
 def test_login_pages_redirect_to_portal(papp, portal_browser):
+    """沒有登入：本專案的 /login、/admin 與任何頁面都轉到入口 /go/t1（state 記住原本的頁面）；不接受密碼。"""
     c = papp.test_client()
+    go = f"{PORTAL_TEST_URL}/go/t1?"
     r = c.get("/login?next=/archive")
-    assert r.status_code == 303 and r.headers["Location"].startswith("/portal/start?") and "bo=0" in r.headers["Location"]
-    assert _q(r.headers["Location"])["next"] == "/archive"
+    assert r.status_code == 303 and r.headers["Location"].startswith(go) and _q(r.headers["Location"])["bo"] == "0"
+    assert _state(c)["next"] == "/archive"  # 舊的 /login?next= 書籤：進入後到那一頁
     r = c.get("/admin")
-    assert r.status_code == 303 and "bo=1" in r.headers["Location"]
+    assert r.status_code == 303 and _q(r.headers["Location"])["bo"] == "1" and _state(c)["next"] == ""
     r = c.post("/login", data={"username": "x", "password": "y"})
-    assert r.status_code in (303, 400)  # 不接受密碼
+    assert r.status_code == 303 and r.headers["Location"].startswith(go)  # 不接受密碼
     r = c.get("/admin/settings/backup")
-    assert r.status_code == 303 and _q(r.headers["Location"]) == {"bo": "1", "next": "/admin/settings/backup"}
+    assert r.status_code == 303 and _q(r.headers["Location"])["bo"] == "1"
+    assert _state(c)["next"] == "/admin/settings/backup" and _state(c)["bo"] is True
     r = c.get("/reports")
-    assert r.status_code == 303 and "bo=0" in r.headers["Location"]
+    assert r.status_code == 303 and _q(r.headers["Location"])["bo"] == "0"
     r = c.get("/reports", headers={"Accept": "application/json"})
-    assert r.status_code == 401 and r.get_json()["error"] == "請回入口重新進入"
+    assert r.status_code == 401 and r.get_json() == {"ok": False, "error": "請回入口重新登入",
+                                                    "login": f"{PORTAL_TEST_URL}/login"}
+
+
+def test_login_pages_for_logged_in_users(papp, portal_browser):
+    """已登入：/login 到戰情室；/admin 以後台身分登入時到後台首頁，一般身分時回入口以後台身分重新進入。"""
+    b = portal_browser()
+    b.enter(role="second_line", bo=True)
+    r = b.c.get("/login")
+    assert r.status_code == 303 and r.headers["Location"] == "/"
+    r = b.c.get("/admin")
+    assert r.status_code == 302 and not r.headers["Location"].startswith(PORTAL_TEST_URL)
+    f = portal_browser()
+    f.enter(role="second_line", sub=2, usr="li.dahua", psid="psid-2")
+    r = f.c.get("/admin?next=/admin/settings/")
+    assert r.status_code == 303 and _q(r.headers["Location"])["bo"] == "1"
+    assert _state(f.c)["next"] == "/admin/settings/" and _state(f.c)["bo"] is True
 
 
 def test_moved_routes_404_and_tabs_hidden(papp, portal_browser):
@@ -300,10 +350,17 @@ def test_check_invalid_reenters(papp, portal_browser, fake, reason):
     r = b.c.get("/archive?x=1")
     assert r.status_code == 303
     loc = r.headers["Location"]
-    assert loc.startswith("/portal/start?") and _q(loc) == {"bo": "1", "next": "/archive?x=1"}
+    # 後台的工作階段在一般頁面被撤銷：仍以後台身分重新進入；GET 不顯示「權限已變更」（內容沒有遺失）
+    assert loc.startswith(f"{PORTAL_TEST_URL}/go/t1?") and _q(loc)["bo"] == "1"
+    st = _state(b.c)
+    assert st["next"] == "/archive?x=1" and st["bo"] is True and st["why"] == ""
     assert _rows(papp, UserSession) == []
     [(target, detail)] = _audits(papp, "portal_revoke")
     assert target == "wang.xiaoming" and reason in detail
+    [(ip, detail)] = _audits(papp, "session_expired")
+    assert ip == "127.0.0.1" and "入口已撤銷" in detail and "GET /archive（含查詢字串）" in detail
+    # 只有這個瀏覽器第一次（沒有任何 cookie）進來那一次算疑似異常
+    assert [d for _, d in _audits(papp, "suspicious_access") if "/archive" in d] == []
 
 
 def test_check_invalid_post_and_xhr(papp, portal_browser, fake):
@@ -313,11 +370,11 @@ def test_check_invalid_post_and_xhr(papp, portal_browser, fake):
     _clear_cache(papp)
     fake.set("check", {"valid": False, "reason": "gver_changed", "gver": 2, "rev": 1})
     r = b.post("/reports/new", {"report_date": "2026-12-01"})
-    assert r.status_code == 303 and "why=changed" in r.headers["Location"] and "next=" not in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/t1?")
+    st = _state(b.c)
+    assert st["why"] == "changed" and st["next"] == ""
     # 重新進入後顯示「權限已變更」
-    r = b.c.get(r.headers["Location"])
-    with b.c.session_transaction() as sess:
-        state = sess["portal_state"]["s"]
+    state = st["s"]
     fake.set("check", {"valid": True, "reason": "", "gver": 2, "rev": 1})
     _clear_cache(papp)
     r = b.c.post("/portal/enter", data={"t": b.mint("t1", state=state, gver=2)}, headers={"Origin": PORTAL_TEST_URL})
@@ -329,7 +386,9 @@ def test_check_invalid_post_and_xhr(papp, portal_browser, fake):
     _clear_cache(papp)
     fake.set("check", {"valid": False, "reason": "logged_out", "gver": 1, "rev": 1})
     r = b2.c.get("/archive", headers={"X-Requested-With": "XMLHttpRequest"})
-    assert r.status_code == 401 and r.get_json() == {"ok": False, "error": "請回入口重新進入"}
+    assert r.status_code == 401 and r.get_json() == {"ok": False, "error": "請回入口重新登入",
+                                                    "login": f"{PORTAL_TEST_URL}/login"}
+    assert "Set-Cookie" not in r.headers
 
 
 def test_check_cache_two_seconds(papp, portal_browser, fake, monkeypatch):
@@ -535,7 +594,7 @@ def test_link_conflict_at_entry_requests_sync(papp, fake, portal_browser):
         sysconf.put("portal_sync_request", "")
         db.session.commit()
     r = portal_browser().enter(sub=21, usr="li.dahua", role="first_line")
-    assert r.status_code == 400
+    assert r.status_code == 303 and r.headers["Location"] == f"{PORTAL_TEST_URL}/login?m=fail"
     with _ctx(papp):
         assert sysconf.get("portal_sync_request")
 
@@ -797,7 +856,7 @@ def test_global_logout(papp, portal_browser, fake):
     html = b.get("/")
     assert f'href="{PORTAL_TEST_URL}/">入口</a>' in html
     r = b.post("/logout")
-    assert r.status_code == 303 and r.headers["Location"] == f"{PORTAL_TEST_URL}/admin?bye=1"
+    assert r.status_code == 303 and r.headers["Location"] == f"{PORTAL_TEST_URL}/admin?m=bye"
     assert fake.calls_to("logout") == [{"psid": "psid-test-0001"}]
     assert _rows(papp, UserSession) == []
     b2 = portal_browser()
@@ -805,7 +864,7 @@ def test_global_logout(papp, portal_browser, fake):
     b2.get("/")
     fake.down = True
     r = b2.post("/logout")  # 入口連不上也要登出本專案
-    assert r.status_code == 303 and r.headers["Location"] == f"{PORTAL_TEST_URL}/login?bye=1"
+    assert r.status_code == 303 and r.headers["Location"] == f"{PORTAL_TEST_URL}/login?m=bye"
 
 
 # ---------------------------------------------------------------- 主機救援連結
@@ -839,11 +898,15 @@ def test_rescue_link_flow(papp, portal_browser, fake):
     assert "主機救援登入（由主機管理員以 root 指令產生）" in html and len(fake.calls) == n
     [s] = _rows(papp, UserSession)
     assert s.via == "rescue" and s.backoffice is False and s.abs_until <= datetime.now() + timedelta(minutes=10)
-    # 第二次使用：無效
+    # 第二次使用：無效（沒有登入 → 閘門轉到入口並記錄；token 不出現在紀錄中）
     b2 = portal_browser()
-    b2.get(f"/portal/rescue/{token}", status=400)
-    b2.get("/csrf-token", status=401)
-    assert b2.c.post(f"/portal/rescue/{token}", data={"csrf_token": "x"}).status_code == 400
+    b2.get(f"/portal/rescue/{token}", status=303)
+    b2.get("/csrf-token", status=303)
+    assert b2.c.post(f"/portal/rescue/{token}", data={"csrf_token": "x"}).status_code == 303
+    assert not any(token in d for _, d in _audits(papp, "suspicious_access"))
+    assert any("/portal/rescue/…" in d for _, d in _audits(papp, "suspicious_access"))
+    # 已登入的人開用過的連結：說明頁
+    b.get(f"/portal/rescue/{token}", status=400)
     assert [t for t, _ in _audits(papp, "rescue_link")] == ["rescue#host"]
     assert len(_audits(papp, "rescue_login")) == 1
     # 到期
@@ -859,7 +922,7 @@ def test_rescue_link_flow(papp, portal_browser, fake):
         RescueToken.query.filter(RescueToken.used_at.is_(None)).update(
             {"expires_at": datetime.now() - timedelta(seconds=1)})
         db.session.commit()
-    portal_browser().get("/portal/rescue/" + url2.rsplit("/", 1)[1], status=400)
+    portal_browser().get("/portal/rescue/" + url2.rsplit("/", 1)[1], status=303)
 
 
 def test_rescue_link_works_in_ldap_mode(app):

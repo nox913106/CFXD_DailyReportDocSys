@@ -1,13 +1,18 @@
 """專案端：從平台入口進入（AUTH_MODE=portal）與主機救援連結。
 
-- GET  /portal/start?next=&bo=   產生這個瀏覽器的 state（存在本專案的 session），轉到入口 /go/<專案>?n=<sha256(state)>
+- 沒有登入的請求一律由 app/access_gate.py 轉到入口：state 存在本專案的 session（begin_entry），
+  轉到入口 /go/<專案>?n=<sha256(state)>&bo=
+- GET  /portal/start?next=&bo=   已登入的人改以後台身分重新進入（頁面上方的提醒）；沒有登入時由閘門轉走
 - POST /portal/enter            入口送來的進入票（表單欄位 t）。專案中唯一接受跨站 POST（只限 DR_PORTAL_URL）、
                                 不檢查 CSRF token 的頁面；票本身一次性、30 秒內有效、綁定這個瀏覽器的 state
+- GET  /portal/enter?g=         入口簽發的進入通行證（入口卡片、Teams 連結）：一次性、60 秒內有效；
+                                建立 state 後轉回入口 /go 簽發進入票（已登入同一種身分時直接到指定頁面）
 - GET  /portal/rescue/<token>   主機救援連結的確認頁（不消耗連結）
 - POST /portal/rescue/<token>   使用救援連結（同站、CSRF），只能用一次；ldap 模式也可以用
 
-驗證順序見 app/portal/tickets.py 與 SPEC §6.4；任何一步失敗都顯示「登入連結無效或已過期」並記稽核 portal_reject
-（同一來源 IP、同一原因每分鐘最多一筆，其餘只記在程式紀錄）。
+驗證順序見 app/portal/tickets.py 與 SPEC §6.4；任何一步失敗都轉回入口的登入頁（?m=fail，入口顯示
+「登入連結無效或已過期」）並記稽核 portal_reject（同一來源 IP、同一原因每分鐘最多一筆，其餘只記在程式紀錄）；
+偽造或格式錯誤的票另記「疑似異常連線」。
 """
 
 import hashlib
@@ -17,8 +22,8 @@ import time
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, session, url_for
-from flask_login import login_user
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for
+from flask_login import current_user, login_user
 from sqlalchemy.exc import IntegrityError
 
 from . import db, members, naming, security
@@ -30,12 +35,14 @@ log = logging.getLogger("dailyreport.portal")
 bp = Blueprint("portal_entry", __name__, url_prefix="/portal")
 
 STATE_KEY = "portal_state"
-STATE_MAX_AGE = 600  # 秒：從 /portal/start 到入口送回票，最多 10 分鐘（含在入口登入）
+STATE_MAX_AGE = 600  # 秒：從轉到入口到入口送回票，最多 10 分鐘（含在入口登入）
 REJECT_TEXT = "登入連結無效或已過期，請回入口重新進入。"
 RESCUE_HOST_USER = "rescue#host"
 RESCUE_MAX_MINUTES = 60
 RESCUE_DEFAULT_MINUTES = 10
 CHANGED_TEXT = "權限已變更，請重新操作。"
+# 偽造或格式錯誤的票（不是逾時或競爭）：另記「疑似異常連線」
+FORGED_CODES = frozenset(("format", "sig", "kid", "typ", "iss", "aud", "iid", "claims"))
 
 
 def _sha(text):
@@ -47,28 +54,37 @@ def notice(title, message, button=None, status=400):
     return render_template("notice.html", title=title, message=message, button=button), status
 
 
-def _back_to_portal():
-    url = naming.portal_url()
-    return ("回入口", url + "/") if url else None
-
-
 # ---------------------------------------------------------------- 進入
+
+
+def begin_entry(bo, nxt="", why=""):
+    """這個瀏覽器的 state 存在本專案的 session，回傳入口 /go/<專案> 的網址（票上只有 state 的雜湊）。
+    nxt 必須已經過 security.safe_next；why="changed" 時進入後顯示「權限已變更」。"""
+    state = tickets.new_state()
+    session[STATE_KEY] = {"s": state, "next": nxt or "", "bo": bool(bo), "at": int(time.time()), "why": why or ""}
+    query = urlencode({"n": tickets.nonce_for(state), "bo": "1" if bo else "0"})
+    return f"{naming.portal_url()}/go/{naming.project()}?{query}"
 
 
 @bp.get("/start")
 def start():
-    """開始進入：state 存在本專案的 session（瀏覽器綁定），票上只有它的雜湊。"""
+    """已登入的人改以後台身分（或一般身分）重新進入。沒有登入時不會到這裡（access_gate 轉走並記錄）。"""
     if not naming.portal_auth():
         abort(404)
     bo = request.args.get("bo") == "1"
-    state = tickets.new_state()
-    session[STATE_KEY] = {"s": state, "next": security.safe_next(request.args.get("next") or ""), "bo": bo,
-                          "at": int(time.time()), "why": "changed" if request.args.get("why") == "changed" else ""}
-    query = urlencode({"n": tickets.nonce_for(state), "bo": "1" if bo else "0"})
-    return redirect(f"{naming.portal_url()}/go/{naming.project()}?{query}", 303)
+    nxt = security.safe_next(request.args.get("next") or "") or ""
+    return redirect(begin_entry(bo, nxt, "changed" if request.args.get("why") == "changed" else ""), 303)
 
 
-def _reject(code, detail=""):
+def _fail_redirect(bo):
+    """進入失敗：回入口的登入頁（入口把 m=fail 換成提示訊息與乾淨的網址）。"""
+    return redirect(f"{naming.portal_url()}/{'admin' if bo else 'login'}?m=fail", 303)
+
+
+def _reject(code, detail="", bo=False, forged=None):
+    """code：拒絕原因代碼（進入通行證加 pass- 前綴）。forged：偽造或格式錯誤（預設依代碼判斷），另記「疑似異常連線」。"""
+    from . import access_gate
+
     ip = security.client_ip()
     log.warning("拒絕入口進入票：%s %s（來源 %s）", code, detail[:200], ip)
     db.session.rollback()
@@ -82,7 +98,27 @@ def _reject(code, detail=""):
         db.session.add(AuditLog(action="portal_reject", actor_id=None, target=target,
                                 detail=f"入口登入連結無效（{code}）；來源 {ip}"[:500]))
         db.session.commit()
-    return notice("登入連結無效", REJECT_TEXT, _back_to_portal())
+    base = code[5:] if code.startswith("pass-") else code
+    if (base in FORGED_CODES) if forged is None else forged:
+        access_gate.record(access_gate.SUSPICIOUS, ip,
+                           access_gate.request_detail(access_gate.SUSPICIOUS, f"入口登入票無效（{code}）"),
+                           what=access_gate._what())
+    return _fail_redirect(bo)
+
+
+def _verify(token, typ):
+    """驗證票或通行證（簽章、對象、時間）；公鑰檔無法使用時是主機設定問題，不算偽造。"""
+    cfg = current_app.config
+    try:
+        keys = tickets.load_pubkeys(cfg.get("DR_PORTAL_PUBKEY_FILE"))
+    except tickets.KeyFileError as e:
+        current_app.logger.error("入口公鑰檔無法使用：%s", e)
+        err = tickets.TicketError("kid", str(e))
+        err.config = True
+        raise err from None
+    from .backup import install_id
+
+    return tickets.verify(token or "", keys, iss=naming.portal_url(), aud=cfg["DR_PROJECT"], iid=install_id(), typ=typ)
 
 
 @bp.post("/enter")
@@ -90,19 +126,13 @@ def enter():
     if not naming.portal_auth():
         abort(404)
     st = session.pop(STATE_KEY, None)  # state 只能用一次，不論結果
-    if not isinstance(st, dict) or time.time() - int(st.get("at") or 0) > STATE_MAX_AGE:
+    if not isinstance(st, dict):
         st = {}
-    cfg = current_app.config
+    fail_bo = bool(st.get("bo"))
+    if time.time() - int(st.get("at") or 0) > STATE_MAX_AGE:
+        st = {}
     try:
-        try:
-            keys = tickets.load_pubkeys(cfg.get("DR_PORTAL_PUBKEY_FILE"))
-        except tickets.KeyFileError as e:
-            current_app.logger.error("入口公鑰檔無法使用：%s", e)
-            raise tickets.TicketError("kid", str(e)) from None
-        from .backup import install_id
-
-        claims = tickets.verify(request.form.get("t") or "", keys, iss=naming.portal_url(),
-                                aud=cfg["DR_PROJECT"], iid=install_id())
+        claims = _verify(request.form.get("t"), "enter")
         tickets.check_nonce(claims, st.get("s"))
         tickets.check_roles(claims)
         try:
@@ -119,12 +149,13 @@ def enter():
         if old:  # 這個瀏覽器原本的工作階段（重新進入或換帳號）
             UserSession.query.filter_by(id=old).delete(synchronize_session=False)
             session.pop(security.SID, None)
+        _undo_front_downgrade()
         user, info = members.apply_member(member, source="ticket")
         if user is None:
             raise tickets.TicketError("user", info.get("conflict") or "")
         db.session.flush()
     except tickets.TicketError as e:
-        return _reject(e.code, e.detail)
+        return _reject(e.code, e.detail, fail_bo, False if getattr(e, "config", False) else None)
     bo = bool(claims["bo"])
     now = datetime.now()
     security.start_session(user, via="portal", psid=claims["psid"], backoffice=bo, gver=claims["gver"],
@@ -140,10 +171,47 @@ def enter():
     db.session.commit()
     login_user(user)
     session[FRONT_ONLY] = not bo
+    g.gate_set_mark = True  # 登入標記（access_gate）：之後登出或關閉瀏覽器再開舊連結，記為「工作階段過期」
     if st.get("why") == "changed":
         flash(CHANGED_TEXT, "warn")
     target = security.safe_next(st.get("next") or "") if bool(st.get("bo")) == bo else None
     return redirect(target or _entry_home(user, bo), 303)
+
+
+@bp.get("/enter")
+def enter_pass():
+    """入口簽發的進入通行證（入口卡片、Teams 連結、入口後台的連結）：驗證後建立這個瀏覽器的 state，
+    轉回入口 /go 簽發進入票。已經以同一種身分登入（一般：任何工作階段；後台：後台工作階段）時直接到指定頁面。"""
+    if not naming.portal_auth():
+        abort(404)
+    st = session.get(STATE_KEY)
+    fail_bo = bool(st.get("bo")) if isinstance(st, dict) else False
+    try:
+        claims = _verify(request.args.get("g"), "start")
+        db.session.add(EntryTicket(jti="s:" + claims["jti"], exp=datetime.fromtimestamp(claims["exp"])))
+        try:
+            db.session.commit()
+        except IntegrityError:
+            raise tickets.TicketError("replay") from None
+    except tickets.TicketError as e:
+        return _reject("pass-" + e.code, e.detail, fail_bo, False if getattr(e, "config", False) else None)
+    bo = bool(claims["bo"])
+    nxt = security.safe_next(claims["next"] or "") or ""
+    if current_user.is_authenticated and (not bo or g.get("session_backoffice")):
+        return redirect(nxt or _entry_home(current_user, bo), 303)
+    return redirect(begin_entry(bo, nxt), 303)
+
+
+def _undo_front_downgrade():
+    """這個請求已用原本的前台工作階段載入過使用者（models.load_user 只在記憶體中把管理員降成一線使用者）：進入票要套用
+    資料庫中真正的角色，否則 apply_member 看到「一線使用者 → 管理員」記一筆假的權限提升，後台的落點也算錯（日報清單）。"""
+    uid = g.pop("front_user_id", None)
+    if uid is None:
+        return
+    g.pop("front_real_role", None)
+    user = db.session.identity_map.get(db.session.identity_key(User, uid))  # 只在記憶體：重新從資料庫讀
+    if user is not None:
+        db.session.expire(user)
 
 
 def _entry_home(user, bo):
@@ -155,19 +223,10 @@ def _entry_home(user, bo):
 
 
 def reenter(bo=False, changed=False):
-    """沒有（或失去）本專案的工作階段：回入口重新進入。GET 帶回目前頁面；POST 不重送，顯示「權限已變更」；
-    背景請求（JSON / XHR）回 401。"""
-    from flask import jsonify
+    """沒有（或失去）本專案的工作階段：回入口重新進入（與 access_gate.deny 相同，不另外記錄）。"""
+    from .access_gate import deny
 
-    if (request.headers.get("X-Requested-With") or request.headers.get("X-Autosave") == "1"
-            or request.accept_mimetypes.best == "application/json"):
-        return jsonify(ok=False, error="請回入口重新進入"), 401
-    args = {"bo": "1" if bo else "0"}
-    if request.method == "GET":
-        args["next"] = request.full_path.rstrip("?")
-    elif changed:
-        args["why"] = "changed"
-    return redirect(url_for("portal_entry.start", **args), 303)
+    return deny(bo=bo, changed=changed)
 
 
 # ---------------------------------------------------------------- 主機救援連結
@@ -212,6 +271,11 @@ def _usable(token):
     if row is None or row.used_at is not None or row.expires_at is None or row.expires_at <= datetime.now():
         return None
     return row
+
+
+def rescue_valid(token):
+    """救援連結可以使用（存在、未使用、未過期）。不消耗連結；access_gate 的允許清單用。"""
+    return _usable(token) is not None
 
 
 def _rescue_invalid():
@@ -262,5 +326,5 @@ def rescue_use(token):
     db.session.commit()
     login_user(user)
     session[FRONT_ONLY] = not bo
-
+    g.gate_set_mark = True
     return redirect(_entry_home(user, bo), 303)

@@ -400,6 +400,73 @@ def _finish(user, front=False):
 FAIL = "帳號或密碼錯誤，或您沒有使用此系統的權限。"
 DISABLED = "帳號已停用，請洽平台管理員。"
 BYE = "已登出所有專案。"
+REJECT_TEXT = "登入連結無效或已過期，請重新進入。"
+# 專案轉回入口登入頁時帶的固定代碼（只接受這幾個，不從中取任何網址）：m=bye 已登出、m=fail 進入失敗
+NOTICE_CODES = {"bye": (BYE, "success"), "fail": (REJECT_TEXT, "error")}
+
+
+def _portal_login_get(endpoint):
+    """平台入口的 /login、/admin（GET）：舊的 ?next= 改存在 session（login_return），?bye=1 / ?m= 換成提示訊息，
+    都轉到乾淨的網址（網址列不留查詢字串）。其他情況回傳 None（顯示登入頁）。"""
+    from flask import session
+    from flask_login import current_user
+
+    from .portal.views import RETURN_KEY, remember_path
+
+    args = request.args
+    if "next" in args:
+        if security.safe_next(args.get("next") or ""):
+            remember_path(args.get("next"))
+        return redirect(url_for(endpoint), 303)
+    code = "bye" if args.get("bye") == "1" else args.get("m")
+    if code in NOTICE_CODES:
+        text, category = NOTICE_CODES[code]
+        flash(text, category)
+        if current_user.is_authenticated:
+            session.pop(RETURN_KEY, None)
+            return redirect(url_for("portal.cards"), 303)
+        return redirect(url_for(endpoint), 303)
+    return None
+
+
+def _take_return():
+    """取出登入後要回去的地方（只能用一次；超過 9 分鐘不用）。在 _finish（清除 session）之前呼叫。"""
+    import time
+
+    from flask import session
+
+    from .portal.views import RETURN_KEY, RETURN_MAX_AGE
+
+    ret = session.pop(RETURN_KEY, None)
+    if not isinstance(ret, dict) or time.time() - int(ret.get("at") or 0) > RETURN_MAX_AGE:
+        return None
+    return ret
+
+
+def _return_url(ret):
+    """login_return → 入口內的網址（再檢查一次：登記的專案、nonce 格式、專案內的路徑）；不合格時 None。"""
+    if not ret:
+        return None
+    if ret.get("k") == "path":
+        return security.safe_next(ret.get("path") or "")
+    if ret.get("k") != "go":
+        return None
+    from .portal import registry, tickets
+    from .portal.views import clean_to
+
+    code = ret.get("code")
+    if code not in {p.code for p in registry.projects()}:
+        return None
+    args = {"code": code, "bo": "1" if ret.get("bo") else "0"}
+    n = ret.get("n")
+    if n:
+        if not isinstance(n, str) or not tickets.NONCE_RE.match(n):
+            return None
+        args["n"] = n
+    to = clean_to(ret.get("to")) if ret.get("to") else None
+    if to:
+        args["to"] = to
+    return url_for("portal.go", **args)
 
 
 def _disabled(user, where):
@@ -415,11 +482,13 @@ def _disabled(user, where):
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     """前台登入：只接受公司 AD 帳號；本機帳號一律拒絕（請由後台 /admin 登入）。"""
-    if naming.portal_auth():  # 平台入口登入：本專案沒有登入頁，舊書籤轉到入口
-        return redirect(url_for("portal_entry.start", bo="0", next=security.safe_next(request.args.get("next", ""))), 303)
+    if naming.portal_auth():  # 平台入口登入：本專案沒有登入頁（沒有登入的人由 access_gate 轉到入口）
+        return redirect(_next_url(), 303)  # 舊的 /login?next= 書籤：到原本的頁面
+    if request.method == "GET" and naming.is_portal():
+        r = _portal_login_get("auth.login")
+        if r is not None:
+            return r
     suffix = sysconf.login_suffix()
-    if request.method == "GET" and request.args.get("bye") == "1" and naming.is_portal():
-        flash(BYE, "success")
     if request.method == "POST":
         username = clean_username(request.form.get("username"))
         password = _password()
@@ -431,8 +500,9 @@ def login():
         if _disabled(user, "前台登入"):
             return render_template("login.html", suffix=suffix)
         if user:
+            ret = _take_return() if naming.is_portal() else None
             _finish(user, front=True)
-            return redirect(_next_url())
+            return redirect(_return_url(ret) or _next_url())
         local = User.query.filter_by(username=username).first() if username else None
         if local is not None and local.password_hash:
             current_app.logger.warning("本機帳號 %s 嘗試從前台登入，已拒絕", username)
@@ -493,14 +563,20 @@ def admin_login():
 
     from .models import FRONT_ONLY
 
+    if request.method == "GET" and naming.is_portal():
+        r = _portal_login_get("auth.admin_login")
+        if r is not None:
+            return r
     if (request.method == "GET" and current_user.is_authenticated and not session.get(FRONT_ONLY)
             and _backoffice_ok(current_user)):
-        return redirect(_next_url(default=_backoffice_home(current_user)))
-    if naming.portal_auth():
-        return redirect(url_for("portal_entry.start", bo="1", next=security.safe_next(request.args.get("next", ""))), 303)
+        ret = _take_return() if naming.is_portal() else None
+        return redirect(_return_url(ret) or _next_url(default=_backoffice_home(current_user)))
+    if naming.portal_auth():  # 已登入、但不是後台身分：回入口以後台身分重新進入（沒有登入的人由 access_gate 轉走）
+        from .portal_entry import begin_entry
+
+        nxt = security.safe_next(request.args.get("next", "")) if request.method == "GET" else None
+        return redirect(begin_entry(True, nxt or ""), 303)
     suffix = sysconf.login_suffix()
-    if request.method == "GET" and request.args.get("bye") == "1" and naming.is_portal():
-        flash(BYE, "success")
     method = request.form.get("method") or request.args.get("method") or "ad"
     if method not in ("ad", "local"):
         method = "ad"
@@ -521,8 +597,9 @@ def admin_login():
                 from . import teams
 
                 teams.portal_event("p_emergency", username=user.username, ip=security.client_ip())
+            ret = _take_return() if naming.is_portal() else None
             _finish(user)
-            return redirect(_next_url(default=_backoffice_home(user)))
+            return redirect(_return_url(ret) or _next_url(default=_backoffice_home(user)))
         if user:  # 帳密正確但不是二線以上：不登入（帳密正確，不計入鎖定）
             lost_sa = naming.is_portal() and user.id is not None and not user.sys_admin
             uid = user.id
@@ -560,8 +637,8 @@ def logout():
 
             client.logout(g.get("session_psid") or "")
         logout_user()
-        security.end_session()
-        return redirect(f"{naming.portal_url()}/{'admin' if bo else 'login'}?bye=1", 303)
+        security.end_session()  # 登入標記（access_gate）保留：之後再開舊連結記為「工作階段過期」
+        return redirect(f"{naming.portal_url()}/{'admin' if bo else 'login'}?m=bye", 303)
     local = bool(current_user.password_hash)
     if naming.is_portal():  # 入口登出：所有專案在下一次向入口確認時一併登出
         from flask import session
@@ -571,7 +648,8 @@ def logout():
         bo = not session.get(FRONT_ONLY) or request.args.get("to") == "admin"
         logout_user()
         security.end_session()
-        return redirect(url_for("auth.admin_login" if bo else "auth.login", bye=1))
+        flash(BYE, "success")
+        return redirect(url_for("auth.admin_login" if bo else "auth.login"), 303)
     logout_user()
     security.end_session()
     return redirect(url_for("auth.admin_login" if local or request.args.get("to") == "admin" else "auth.login"))

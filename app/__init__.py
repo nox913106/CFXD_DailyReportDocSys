@@ -168,6 +168,8 @@ def create_app(config=None):
         DR_PORTAL_DOMAIN=(os.environ.get("DR_PORTAL_DOMAIN") or "").strip(),
         DR_PORTAL_KEYS_DIR=(os.environ.get("DR_PORTAL_KEYS_DIR") or "").strip(),
         DR_PORTAL_REGISTRY_DIR=(os.environ.get("DR_PORTAL_REGISTRY_DIR") or "").strip(),
+        # 入口：nginx 寫入的未知子網域紀錄（app/portal/unknown_hosts.py；空白 = /var/log/rallydrs/unknown-host.log）
+        DR_UNKNOWN_HOST_LOG=(os.environ.get("DR_UNKNOWN_HOST_LOG") or "").strip(),
         DR_PROJECT_NAME=os.environ.get("DR_PROJECT_NAME", ""),
         SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
         SQLALCHEMY_DATABASE_URI=url,
@@ -279,6 +281,12 @@ def create_app(config=None):
         target = "auth.admin_login" if request.path.startswith("/admin") else "auth.login"
         if target == "auth.login":
             flash(login_manager.login_message, login_manager.login_message_category)
+        if naming.is_portal():  # 入口：要回去的頁面存在 session，登入頁的網址不帶查詢字串
+            from .portal.views import remember_path
+
+            if request.method == "GET":
+                remember_path(request.full_path.rstrip("?"))
+            return redirect(url_for(target), 303)
         nxt = request.full_path.rstrip("?") if request.method == "GET" else None
         return redirect(url_for(target, next=nxt) if nxt else url_for(target))
 
@@ -329,7 +337,7 @@ def create_app(config=None):
         from flask_login import current_user
 
         ep = request.endpoint or ""
-        if ep == "static" or kind == "portal":  # 入口的角色只有 admin / member
+        if ep in ("static", "favicon") or kind == "portal":  # 入口的角色只有 admin / member
             return None
         if not getattr(current_user, "is_authenticated", False) or current_user.role not in ("viewer", "guest"):
             return None
@@ -351,8 +359,10 @@ def create_app(config=None):
     @app.after_request
     def _refresh_health(resp):
         """系統管理員在設定頁變更任何設定後，健康檢查結果跟著更新（由維護服務在背景執行）。"""
+        from flask import g
+
         if (request.method == "POST" and request.path.startswith("/admin/") and resp.status_code < 400
-                and request.endpoint != "settings.health_run"):
+                and request.endpoint != "settings.health_run" and not g.get("gate_denied")):
             from . import maint
 
             try:
@@ -466,10 +476,35 @@ def create_app(config=None):
             return jsonify(ok=False, error="login"), 401
         return jsonify(ok=True, csrf=generate_csrf())
 
+    @app.get("/favicon.ico")
+    def favicon():
+        """瀏覽器自動要求的網站圖示（專案的靜態檔經由程式送出，入口模式由 access_gate 檢查 cookie）。"""
+        from flask import send_from_directory
+
+        return send_from_directory(app.static_folder, "logo.png", mimetype="image/png")
+
+    @app.after_request
+    def _static_cache(resp):
+        """有版本參數（?v=修改時間）的靜態檔：瀏覽器快取 7 天（升級後網址改變，一定拿到新檔）。
+        第三方套件（vendor/，例如 PDF 檢視器由 JavaScript 載入、沒有版本參數的 worker 與字型）：同樣 7 天
+        （與以前 nginx 直接送出時的 expires 7d 相同；套件只在升級時更換）。"""
+        vendor = request.endpoint == "static" and str((request.view_args or {}).get("filename", "")).startswith("vendor/")
+        if (request.endpoint in ("static", "favicon") and (request.args.get("v") or vendor)
+                and resp.status_code == 200):
+            resp.headers["Cache-Control"] = "public, max-age=604800"
+        return resp
+
     @app.get("/healthz")
     def healthz():
-        """部署檢查用：不需登入，只回報資料庫是否可用與專案代號，不含任何資料（nginx 只允許本機連線）。"""
+        """部署檢查用：不需登入，只回報資料庫是否可用與專案代號，不含任何資料。只接受本機（127.0.0.1、::1）連線，
+        其他來源 404（入口模式的專案由 access_gate 先轉到入口並記錄）。"""
+        from flask import abort
         from sqlalchemy import text
+
+        from . import security as _security
+
+        if not _security.is_loopback(_security.client_ip()):
+            abort(404)
 
         project = app.config["DR_PROJECT"]  # 主機指令確認連到的是這個專案（不是別的專案的連接埠）
         extra = {}
@@ -492,6 +527,14 @@ def create_app(config=None):
     register_portal_cli(app)
     if kind == "portal":
         register_portal_kind_cli(app)
+
+    if kind != "portal":
+        # 直接訪問一律轉到入口（AUTH_MODE=portal）：放在所有 before_request 的最前面（來源檢查、CSRF、入口確認、
+        # 各頁面的登入檢查之前；沒有對應頁面的 404 / 405 也會經過）。ldap 模式時什麼都不做
+        from . import access_gate
+
+        app.before_request_funcs.setdefault(None, []).insert(0, access_gate.gate)
+        app.after_request(access_gate.ensure_mark)
 
     return app
 
@@ -534,6 +577,27 @@ CSP = ("default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 
        "frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
 
+def _csp(nonce):
+    """HTML 頁面的 CSP。瀏覽器對表單送出後的每一次轉址也檢查 form-action，只允許 'self' 時 Chromium 擋下跨站的轉址，
+    畫面停在原頁、看起來像沒有反應：
+    - 專案（入口登入）另外允許入口的網址：登出（POST /logout → 303 入口 /login?m=bye）、工作階段過期後送出的表單（閘門 303 到入口）。
+    - 入口另外允許 https://*.<入口網域>（只有這個網域下的專案）：登入表單送出 → /go/<專案>（沒有 n）→ 303 專案的 /portal/enter?g=。"""
+    from . import naming
+
+    csp = CSP.format(nonce=nonce)
+    portal = naming.portal_url()
+    if not portal:
+        return csp
+    if naming.is_portal():
+        # 入口：登入表單送出後可能經 /go/<專案>（沒有 n：Teams 連結、卡片書籤）直接 303 到專案的 /portal/enter?g=
+        allow = "https://*." + portal.split("://", 1)[1]
+    elif naming.portal_auth():
+        allow = portal
+    else:
+        return csp
+    return csp.replace("form-action 'self';", f"form-action 'self' {allow};")
+
+
 def _security_headers(app):
     """OWASP A05（安全設定錯誤）：每個回應加上安全標頭；HTML 頁面另加 CSP（只允許本站與帶 nonce 的 script，
     即使有人塞進 <script> 或 onclick 也不會執行）與不快取（登出後按上一頁看不到內容）。
@@ -559,7 +623,7 @@ def _security_headers(app):
         h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
         if resp.mimetype == "text/html":
             # 入口的進入頁（/go/<專案>）自己指定：form-action 只允許該專案的網址（見 portal.views.go）
-            h["Content-Security-Policy"] = g.get("csp_override") or CSP.format(nonce=nonce())
+            h["Content-Security-Policy"] = g.get("csp_override") or _csp(nonce())
         if resp.mimetype in ("text/html", "application/json"):
             h["Cache-Control"] = "no-store"
             h.pop("Expires", None)
@@ -612,7 +676,7 @@ def _portal_hooks(app):
         ep = request.endpoint or ""
         if ep in PORTAL_DENY or (ep in PORTAL_DENY_POST and request.method != "GET"):
             abort(404)
-        if ep in ("static", "healthz") or ep.startswith("portal_entry."):
+        if ep in ("static", "favicon", "healthz") or ep.startswith("portal_entry."):
             return None
         from flask_login import current_user
 

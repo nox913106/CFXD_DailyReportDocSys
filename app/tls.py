@@ -106,7 +106,8 @@ def page_context():
         ctx["required"] = required_hosts()
         ctx["limits"] = (MAX_CERT // 1024, MAX_KEY // 1024)
         if ctx["cert"]:
-            ctx["uncovered"] = [h for h in ctx["required"] if not covers(ctx["cert"]["names"], h)]
+            ctx["uncovered"] = [label(h) for h in ctx["required"] if not covers(ctx["cert"]["names"], h)]
+        ctx["required"] = [label(h) for h in ctx["required"]]
     return ctx
 
 
@@ -128,8 +129,18 @@ class TLSError(ValueError):
     pass
 
 
+# 未知子網域（打錯字的 xxx.<網域>）也要完成 HTTPS 後轉到入口：憑證必須涵蓋 *.<網域>（以一個不會是專案的名稱檢查，
+# 與主機指令 host-tls 相同）
+PROBE_PREFIX = "zz-probe."
+
+
+def label(host):
+    """顯示用：檢查萬用字元用的名稱顯示成 *.<網域>。"""
+    return "*." + host[len(PROBE_PREFIX):] if host.startswith(PROBE_PREFIX) else host
+
+
 def required_hosts():
-    """憑證必須涵蓋的主機名稱：入口網址與每個登記專案的網址（主機層共用一張憑證）。"""
+    """憑證必須涵蓋的主機名稱：入口網址、每個登記專案的網址與 *.<網域>（主機層共用一張憑證）。"""
     out = []
     host = hostname()
     if host:
@@ -141,6 +152,8 @@ def required_hosts():
             h = (p.host or "").lower()
             if h and h not in out:
                 out.append(h)
+        if host:
+            out.append(PROBE_PREFIX + host)
     return out
 
 
@@ -198,7 +211,11 @@ def validate(cert_pem, key_pem, hosts=None, now=None):
         raise TLSError(f"憑證尚未生效（{info['not_before']:%Y-%m-%d} 起）")
     missing = [h for h in (hosts if hosts is not None else required_hosts()) if not covers(info["names"], h)]
     if missing:
-        raise TLSError("憑證沒有涵蓋：" + "、".join(missing) + "（入口與所有專案共用一張憑證，需要包含這些名稱或萬用字元名稱）")
+        msg = "憑證沒有涵蓋：" + "、".join(label(h) for h in missing) + "（入口與所有專案共用一張憑證，需要包含這些名稱或萬用字元名稱）"
+        probe = [h for h in missing if h.startswith(PROBE_PREFIX)]
+        if probe:
+            msg = f"憑證必須涵蓋 {label(probe[0])}（未知子網域也要完成 HTTPS 後導向入口）；" + msg
+        raise TLSError(msg)
     info["chain"] = len(certs)
     return info
 

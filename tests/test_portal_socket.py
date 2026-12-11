@@ -185,12 +185,9 @@ class Portal:
 
 
 def _enter(project_client, portal, bo=False, next_url=None):
-    """專案 /portal/start → 入口 /go → 進入票 → 專案 /portal/enter。回傳 (/portal/enter 的回應, 票)。"""
-    q = {"bo": "1" if bo else "0"}
-    if next_url:
-        q["next"] = next_url
-    r = project_client.get("/portal/start", query_string=q)
-    assert r.status_code == 303
+    """沒有登入直接開專案頁面 → 閘門轉到入口 /go → 進入票 → 專案 /portal/enter。回傳 (/portal/enter 的回應, 票)。"""
+    r = project_client.get(next_url or ("/admin" if bo else "/"))
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/"), r.headers.get("Location")
     return _follow_to_portal(project_client, portal, r.headers["Location"])
 
 
@@ -204,11 +201,10 @@ def _follow_to_portal(project_client, portal, location):
 
 
 def _reenter(project_client, portal, r):
-    """專案要求重新進入（303 /portal/start?...）：跟著走完。"""
-    assert r.status_code == 303 and "/portal/start" in r.headers["Location"], (r.status_code, r.headers.get("Location"))
-    r2 = project_client.get(r.headers["Location"])
-    assert r2.status_code == 303
-    return _follow_to_portal(project_client, portal, r2.headers["Location"])
+    """專案要求重新進入（303 入口 /go/<p>?n=…）：跟著走完。"""
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/"), \
+        (r.status_code, r.headers.get("Location"))
+    return _follow_to_portal(project_client, portal, r.headers["Location"])
 
 
 # ---------------------------------------------------------------- 測試
@@ -314,9 +310,9 @@ def test_socket_end_to_end(portal_app, api_server, monkeypatch, tmp_path, make_d
     with proj.app_context():
         client.clear_cache()
     r = p1.get("/reports")
-    assert r.status_code == 303 and "/portal/start" in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/t1?n=")
     r = p2.get("/reports")
-    assert r.status_code == 303 and "/portal/start" in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/t1?n=")
     with proj.app_context():
         assert UserSession.query.count() == 0
         assert {a.detail.split("：")[1].split("；")[0] for a in AuditLog.query.filter_by(action="portal_revoke")} \

@@ -1,7 +1,7 @@
 {% extends "_landing.html" %}
 {% block title %}登入 - {{ SITE_TITLE }}{% endblock %}
 {% block card %}
-<form method="post" class="login-card" action="{{ url_for('auth.login', next=request.args.get('next')) if request.args.get('next') else url_for('auth.login') }}">
+<form method="post" class="login-card" action="{{ url_for('auth.login') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h2>登入</h2>
   <p class="hint">請使用公司 AD 帳號與密碼（與電腦登入相同）</p>

@@ -94,7 +94,11 @@ TLS_DIR="$ETC_BASE/tls"
 TLS_CERT="$TLS_DIR/cert.pem"
 TLS_KEY="$TLS_DIR/key.pem"
 TLS_SNIPPET="$NGINX_DIR/snippets/rallydrs-tls.conf"
+WILDCARD_PROBE="zz-probe"   # 檢查憑證是否涵蓋 *.$DOMAIN 用的名稱（與 app/tls.py 的 PROBE_PREFIX 相同）
 HOST_NGINX="$NGINX_DIR/sites-available/00-rallydrs-host.conf"
+LOG_DIR="$ROOT/var/log/rallydrs"
+UNKNOWN_LOG="$LOG_DIR/unknown-host.log"   # 未知子網域（*.$DOMAIN 中不是專案也不是入口的名稱）的連線，入口讀入稽核紀錄
+LOGROTATE_FILE="$ROOT/etc/logrotate.d/rallydrs"
 LEGACY_DIR="${DR_LEGACY_DIR:-$ROOT/opt/dailyreport}"
 LEGACY_ETC="$ROOT/etc/dailyreport"
 LEGACY_USER=dailyreport
@@ -395,7 +399,7 @@ install_packages() {
   export DEBIAN_FRONTEND=noninteractive
   apt_get update -qq || die "apt-get update 失敗（見上方訊息；檢查網路或 https_proxy）。"
   apt_get install -y -qq --no-install-recommends \
-    python3 python3-venv python3-pip nginx postgresql postgresql-client git curl ca-certificates openssl rsync iproute2 \
+    python3 python3-venv python3-pip nginx postgresql postgresql-client git curl ca-certificates openssl rsync iproute2 logrotate \
     sqlite3 fontconfig fonts-crosextra-carlito fonts-liberation fonts-dejavu-core fonts-wqy-zenhei \
     libgl1 libglib2.0-0 libgomp1 || die "安裝系統套件失敗（見上方訊息）。"
   local py
@@ -474,6 +478,41 @@ ensure_client_group() {  # 入口內部 API 的用戶端群組：專案服務的
   getent group "$PORTAL_CLIENT_GROUP" >/dev/null && return 0
   groupadd --system "$PORTAL_CLIENT_GROUP"
   info "已建立群組 $PORTAL_CLIENT_GROUP（入口內部 API 的用戶端；沒有成員，專案服務在 unit 中取得）"
+}
+
+# 未知子網域的連線紀錄：nginx（主程序以 root 開檔）寫入，入口的維護服務（rallydrs_portal）讀入稽核紀錄；
+# 專案帳號不能讀（資料夾 0750、檔案 0640，群組是入口的服務帳號；沒有入口時是 root）。每天輪替，保留 60 天。
+ensure_unknown_log() {
+  local grp=root
+  getent group "rallydrs_$PORTAL_CODE" >/dev/null 2>&1 && grp="rallydrs_$PORTAL_CODE"
+  # 0751：nginx 收到 USR1（logrotate、發行版每天的 nginx 輪替）時 worker（www-data）自己重新開檔，要能進入這個資料夾；
+  # 其他帳號只能進入、不能列出，檔案本身 0640（擁有者 root / www-data，群組入口）專案帳號仍讀不到
+  install -d -m 0751 "$LOG_DIR"
+  chown "root:$grp" "$LOG_DIR" 2>/dev/null || [[ -n "$ROOT" ]] || die "無法設定 $LOG_DIR 的擁有者"
+  chmod 0751 "$LOG_DIR"
+  [[ -L "$UNKNOWN_LOG" ]] && rm -f "$UNKNOWN_LOG"
+  touch "$UNKNOWN_LOG"
+  chmod 0640 "$UNKNOWN_LOG"
+  chown "root:$grp" "$UNKNOWN_LOG" 2>/dev/null || [[ -n "$ROOT" ]] || die "無法設定 $UNKNOWN_LOG 的擁有者"
+  install -d -m 755 "$(dirname "$LOGROTATE_FILE")"
+  {
+    echo "# 由 rallydrs host-setup / portal install 產生，重跑會覆蓋。未知子網域的連線紀錄（平台入口讀入稽核紀錄）。"
+    echo "$LOG_DIR/*.log {"
+    echo "    daily"
+    echo "    rotate 60"
+    echo "    missingok"
+    echo "    notifempty"
+    echo "    compress"
+    echo "    delaycompress"
+    echo "    create 0640 www-data $grp"
+    echo "    sharedscripts"
+    echo "    postrotate"
+    echo '        [ -s /run/nginx.pid ] && kill -USR1 "$(cat /run/nginx.pid)" || true'
+    echo "    endscript"
+    echo "}"
+  } > "$LOGROTATE_FILE.tmp"
+  chmod 644 "$LOGROTATE_FILE.tmp"
+  mv -f "$LOGROTATE_FILE.tmp" "$LOGROTATE_FILE"
 }
 
 install_tmpfiles() {  # /run/rallydrs-portal（入口內部 API 的 socket 資料夾）：入口的系統帳號存在時才寫入並建立
@@ -658,7 +697,7 @@ dns_preflight() {  # dns_preflight die|warn 動作（轉換 / 安裝） 停止�
 
 cmd_host_tls() {
   need_root
-  local cert="" key="" mode="" force=0
+  local cert="" key="" mode="" force=0 no_wildcard=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --cert) cert="$2"; mode=custom; shift 2 ;;
@@ -666,6 +705,7 @@ cmd_host_tls() {
       --self-signed) mode=self-signed; shift ;;
       --from-request) mode=request; shift ;;
       --force) force=1; shift ;;
+      --allow-no-wildcard) no_wildcard=1; shift ;;
       *) die "不認得的選項 $1（host-tls --cert <檔案> --key <檔案> 或 host-tls --self-signed）" ;;
     esac
   done
@@ -693,6 +733,12 @@ cmd_host_tls() {
     while read -r p; do [[ -n "$p" ]] && ! cert_covers "$cert" "$p.$DOMAIN" && bad+=("$p.$DOMAIN"); done < <(projects)
     if ((${#bad[@]})) && [[ $force != 1 ]]; then
       die "憑證不包含 ${bad[*]}：這些專案會無法安全連線。請使用涵蓋 *.$DOMAIN 的憑證（或加 --force 仍要套用）。"
+    fi
+    # 未知子網域（打錯的專案代號，萬用 DNS 指到這台主機）也要完成 HTTPS 才能轉到入口並記錄；
+    # 網頁上傳（tls_from_request）一律檢查，主機指令可加 --allow-no-wildcard 略過
+    if ! cert_covers "$cert" "$WILDCARD_PROBE.$DOMAIN"; then
+      [[ $no_wildcard == 1 ]] || die "憑證必須涵蓋 *.$DOMAIN（未知子網域也要完成 HTTPS 後導向入口）。確定不需要時加 --allow-no-wildcard。"
+      warn "憑證不涵蓋 *.$DOMAIN：未知子網域的連線會出現憑證錯誤，無法轉到入口與記錄"
     fi
     install -m 644 "$cert" "$TLS_CERT.new"
     install -m 600 "$key" "$TLS_KEY.new"
@@ -846,12 +892,30 @@ EOF
   mv -f "$PORTAL_DIR/index.html.tmp" "$PORTAL_DIR/index.html"
 }
 
+unknown_host_locations() {  # 未知子網域：任何路徑一律轉到入口（/admin 開頭到 /admin），與專案的閘門相同的規則
+  # 每個來源每分鐘 120 次、可突發 60 次（限速在 preaccess 階段，return 在更早的 rewrite 階段，所以先經過 try_files
+  # 再到具名 location 回 303）；被限速的 429 不寫入記錄檔（記錄檔與入口讀入的量有上限，429 只在 nginx 的 error.log）
+  echo "    access_log $UNKNOWN_LOG rallydrs_unknown if=\$rallydrs_unknown_log;"
+  echo "    root /nonexistent;"
+  echo "    limit_req_status 429;"
+  echo "    location ^~ /admin { limit_req zone=rallydrs_unknown burst=60 nodelay; try_files /.rallydrs-none @rallydrs_admin; }"
+  echo "    location / { limit_req zone=rallydrs_unknown burst=60 nodelay; try_files /.rallydrs-none @rallydrs_login; }"
+  echo "    location @rallydrs_admin { return 303 https://$DOMAIN/admin; }"
+  echo "    location @rallydrs_login { return 303 https://$DOMAIN/login; }"
+}
+
 render_host_nginx() {  # 主機層 nginx 設定（stdout）；平台入口執行中時 $DOMAIN 由入口的設定（01-rallydrs-portal.conf）回應
   echo "# 由 rallydrs host-setup 產生（主機層），重跑會覆蓋。"
   echo "# 依主機名稱分流（不依路徑）：$DOMAIN = 平台入口（入口停止或沒有安裝時是靜態頁），<專案>.$DOMAIN = 各專案"
-  echo "# （rallydrs-<專案>.conf），其他主機名稱或直接用 IP 連線一律拒絕。"
+  echo "# （rallydrs-<專案>.conf）；*.$DOMAIN 中其他的名稱（打錯的專案代號）完成 HTTPS 後轉到入口並記錄；"
+  echo "# 其他主機名稱或直接用 IP 連線一律拒絕。"
   echo
-  echo "# HTTP：不認得的主機名稱直接斷線；本系統的主機名稱轉到 HTTPS"
+  echo "# 未知子網域的連線紀錄（JSON 一行一筆；平台入口的維護服務讀入稽核紀錄「疑似異常連線」）"
+  echo "log_format rallydrs_unknown escape=json '{\"t\":\"\$time_iso8601\",\"ip\":\"\$remote_addr\",\"host\":\"\$host\",\"sni\":\"\$ssl_server_name\",\"m\":\"\$request_method\",\"uri\":\"\$request_uri\",\"ua\":\"\$http_user_agent\",\"st\":\$status,\"probe\":\"\$http_x_rallydrs_doctor\"}';"
+  echo "map \$status \$rallydrs_unknown_log { 429 0; default 1; }"
+  echo "limit_req_zone \$binary_remote_addr zone=rallydrs_unknown:2m rate=120r/m;"
+  echo
+  echo "# HTTP：不認得的主機名稱直接斷線；入口轉到 HTTPS（各專案的 HTTP 在專案自己的設定檔）"
   echo "server {"
   listen_lines "80 default_server"
   echo "    server_name _;"
@@ -861,18 +925,36 @@ render_host_nginx() {  # 主機層 nginx 設定（stdout）；平台入口執行
   echo
   echo "server {"
   listen_lines 80
-  echo "    server_name $DOMAIN *.$DOMAIN;"
+  echo "    server_name $DOMAIN;"
   echo "    server_tokens off;"
   echo "    return 301 https://\$host\$request_uri;"
   echo "}"
   echo
-  echo "# HTTPS：TLS 交握時的主機名稱（SNI）不是本系統的一律拒絕，不送出憑證"
+  echo "# HTTP 的未知子網域：直接轉到入口（不先轉到同一個名稱的 HTTPS）"
+  echo "server {"
+  listen_lines 80
+  echo "    server_name *.$DOMAIN;"
+  echo "    server_tokens off;"
+  unknown_host_locations
+  echo "}"
+  echo
+  echo "# HTTPS：TLS 交握時的主機名稱（SNI）不是本系統的一律拒絕，不送出憑證（直接用 IP、沒有 SNI、其他網域）"
   echo "server {"
   listen_lines "443 ssl default_server"
   echo "    server_name _;"
   echo "    ssl_reject_handshake on;"
   echo "    server_tokens off;"
   echo "    return 444;"
+  echo "}"
+  echo
+  echo "# HTTPS 的未知子網域（萬用 DNS 指到這台主機）：憑證涵蓋 *.$DOMAIN，完成交握後轉到入口並記錄。"
+  echo "# 專案、入口與舊網址是完全相符的 server_name，一律優先；a.b.$DOMAIN 也會到這裡，但萬用憑證只涵蓋一層，瀏覽器會先警告"
+  echo "server {"
+  listen_lines "443 ssl"
+  echo "    server_name *.$DOMAIN;"
+  echo "    include $TLS_SNIPPET;"
+  security_headers
+  unknown_host_locations
   echo "}"
   if portal_running; then
     echo
@@ -889,6 +971,8 @@ render_host_nginx() {  # 主機層 nginx 設定（stdout）；平台入口執行
   echo "    add_header Content-Security-Policy \"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\" always;"
   echo "    root $PORTAL_DIR;"
   echo "    location = / { try_files /index.html =404; }"
+  echo "    # 專案與未知子網域轉到入口的 /login、/admin：入口沒有執行時顯示這一頁"
+  echo "    location ~ ^/(login|admin)\$ { try_files /index.html =404; }"
   echo "    location / { return 404; }"
   echo "}"
 }
@@ -901,6 +985,7 @@ swap_nginx() {
   plink="$NGINX_DIR/sites-enabled/$(basename "$PORTAL_NGINX")"
   if [[ "$host" == 1 ]]; then
     write_portal
+    ensure_unknown_log   # 主機層設定的 access_log：nginx -t 會開檔，資料夾要先存在
     (umask 077; render_host_nginx > "$HOST_NGINX.tmp")
     chmod 600 "$HOST_NGINX.tmp"
     [[ -f "$HOST_NGINX" ]] && cp -p "$HOST_NGINX" "$HOST_NGINX.previous" && had_h=1
@@ -965,7 +1050,30 @@ render_project_nginx() {
   # 登入頁限速（每個來源每分鐘 10 次，可突發 20 次）：擋大量猜密碼，也避免把請求灌到 AD。每個專案自己的計數區。
   echo "limit_req_zone \$binary_remote_addr zone=$zone:10m rate=10r/m;"
   if is_portal_p; then echo "limit_req_zone \$binary_remote_addr zone=rallydrs_portal_go:10m rate=60r/m;"
-  else echo "limit_req_zone \$binary_remote_addr zone=rallydrs_${P}_entry:10m rate=60r/m;"; fi
+  else
+    echo "limit_req_zone \$binary_remote_addr zone=rallydrs_${P}_entry:10m rate=60r/m;"
+    # 防洪（網頁服務的閘門一律轉到入口並記錄）：沒有帶本專案 cookie（session 或登入標記）的請求每個來源每分鐘
+    # 120 次、可突發 60 次；帶 cookie 的請求（cookie 名稱任何人都能送，不能因此不限速）每個來源每分鐘 1800 次、
+    # 可突發 600 次（公司出口共用一個 IP 的大量使用者也夠用）。兩個鍵值互斥：空字串的那一個不計
+    echo "map \$http_cookie \$rallydrs_${P}_anon {"
+    echo "    default \$binary_remote_addr;"
+    echo "    \"~(?:^|;)\\s*(?:__Host-)?rallydrs_${P}(?:_seen)?=\" \"\";"
+    echo "}"
+    echo "map \$rallydrs_${P}_anon \$rallydrs_${P}_ck {"
+    echo "    \"\" \$binary_remote_addr;"
+    echo "    default \"\";"
+    echo "}"
+    echo "limit_req_zone \$rallydrs_${P}_anon zone=rallydrs_${P}_anon:1m rate=120r/m;"
+    echo "limit_req_zone \$rallydrs_${P}_ck zone=rallydrs_${P}_ck:10m rate=1800r/m;"
+    echo
+    echo "# HTTP 轉到 HTTPS（主機層的 *.$DOMAIN 把未知子網域直接轉到入口；專案自己的名稱在這裡）"
+    echo "server {"
+    listen_lines 80
+    echo "    server_name $P_HOSTNAME;"
+    echo "    server_tokens off;"
+    echo "    return 301 https://\$host\$request_uri;"
+    echo "}"
+  fi
   echo
   echo "server {"
   listen_lines "443 ssl"
@@ -976,12 +1084,16 @@ render_project_nginx() {
   if is_portal_p; then
     echo "    error_page 502 503 504 = @down;"
   fi
-  echo
-  echo "    # 靜態檔：程式目錄（root 擁有、所有人可讀），不是資料"
-  echo "    location /static/ {"
-  echo "        alias $P_CODE/app/static/;"
-  echo "        expires 7d;"
-  echo "    }"
+  if is_portal_p; then
+    echo
+    echo "    # 靜態檔：程式目錄（root 擁有、所有人可讀），不是資料"
+    echo "    location /static/ {"
+    echo "        alias $P_CODE/app/static/;"
+    echo "        expires 7d;"
+    echo "    }"
+  fi
+  # 專案的靜態檔與 /healthz 由網頁服務回應（直接訪問的閘門：沒有本專案 cookie 的請求轉到入口；/healthz 只接受本機）；
+  # 與 AUTH_MODE 無關，portal-enable / portal-disable 不需要重新產生 nginx 設定
   echo
   echo "    location ~ ^/(login|admin)/?\$ {"
   echo "        limit_req zone=$zone burst=20 nodelay;"
@@ -1012,16 +1124,23 @@ render_project_nginx() {
     proxy_lines
     echo "    }"
   fi
-  echo
-  echo "    # 部署檢查只允許本機"
-  echo "    location = /healthz {"
-  echo "        allow 127.0.0.1;"
-  echo "        allow ::1;"
-  echo "        deny all;"
-  proxy_lines
-  echo "    }"
+  if is_portal_p; then
+    echo
+    echo "    # 部署檢查只允許本機"
+    echo "    location = /healthz {"
+    echo "        allow 127.0.0.1;"
+    echo "        allow ::1;"
+    echo "        deny all;"
+    proxy_lines
+    echo "    }"
+  fi
   echo
   echo "    location / {"
+  if ! is_portal_p; then
+    echo "        limit_req zone=rallydrs_${P}_anon burst=60 nodelay;"
+    echo "        limit_req zone=rallydrs_${P}_ck burst=600 nodelay;"
+    echo "        limit_req_status 429;"
+  fi
   proxy_lines
   echo "    }"
   echo "}"
@@ -3115,19 +3234,24 @@ for x in json.load(sys.stdin):
   if [[ -n "$body" ]] && healthz_ok "$body"; then item ok "$g" "網頁服務" "127.0.0.1:$PORT 回應正常"
   else item fail "$g" "網頁服務" "127.0.0.1:$PORT 沒有正常回應" "sudo journalctl -u rallydrs-web@$P -n 50"; fi
   if nginx_test >/dev/null 2>&1; then item ok "$g" "nginx 設定" "語法正確"; else item fail "$g" "nginx 設定" "語法錯誤" "sudo nginx -t"; fi
-  local via=(--resolve "$P_HOSTNAME:443:127.0.0.1" --resolve "$P_HOSTNAME:80:127.0.0.1")
+  # X-Rallydrs-Doctor：本機的檢查請求，直接訪問的閘門照常轉走但不記「疑似異常連線」（只有來源是本機時才算數）
+  local via=(--resolve "$P_HOSTNAME:443:127.0.0.1" --resolve "$P_HOSTNAME:80:127.0.0.1" -H "X-Rallydrs-Doctor: 1")
   body="$(curl --noproxy "*" -sk -m 10 "${via[@]}" "https://$P_HOSTNAME/healthz" 2>/dev/null || true)"
   if [[ -n "$body" ]] && healthz_ok "$body"; then item ok "$g" "經由 nginx" "https://$P_HOSTNAME/healthz 正常"
   else item fail "$g" "經由 nginx" "https://$P_HOSTNAME/healthz 沒有正常回應" "sudo nginx -t；確認 $P_NGINX 的 proxy_pass 是 127.0.0.1:$PORT"; fi
   if [[ "$mode" == portal ]]; then
-    # 入口登入：/login 轉到 /portal/start；/portal/enter 只接受 POST
+    # 入口登入：沒有登入的直接訪問一律 303 到入口 /go/<專案>（state 在本專案的 session）；
+    # /portal/enter 沒有入口簽發的票或通行證 → 同樣轉到入口；靜態檔沒有本專案 cookie 也轉走
     local loc
-    loc="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
-    if [[ "$loc" == 30[23]*"/portal/start"* ]]; then item ok "$g" "登入頁" "https://$P_HOSTNAME/login 轉到入口（HTTP ${loc%% *}）"
-    else item fail "$g" "登入頁" "https://$P_HOSTNAME/login 應轉到 /portal/start，實際 HTTP ${loc}" "sudo rallydrs $RP restart；確認 app.env 的 AUTH_MODE=portal"; fi
-    code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$P_HOSTNAME/portal/enter" 2>/dev/null || echo 000)"
-    if [[ "$code" == 405 ]]; then item ok "$g" "入口進入點" "/portal/enter 只接受 POST（HTTP 405）"
-    else item fail "$g" "入口進入點" "/portal/enter（GET）回應 HTTP $code，應為 405" "sudo nginx -t；sudo rallydrs $RP install"; fi
+    loc="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "https://$P_HOSTNAME/reports" 2>/dev/null || echo 000)"
+    if [[ "$loc" == "303 https://$DOMAIN/go/$P?n="* ]]; then item ok "$g" "直接訪問" "https://$P_HOSTNAME/reports 轉到入口（HTTP 303）"
+    else item fail "$g" "直接訪問" "https://$P_HOSTNAME/reports 應 303 轉到 https://$DOMAIN/go/$P?n=…，實際 HTTP ${loc}" "sudo rallydrs $RP restart；確認 app.env 的 AUTH_MODE=portal 與 DR_PORTAL_URL"; fi
+    loc="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "https://$P_HOSTNAME/portal/enter" 2>/dev/null || echo 000)"
+    if [[ "$loc" == "303 https://$DOMAIN/"* ]]; then item ok "$g" "入口進入點" "/portal/enter 沒有進入票時轉到入口（HTTP 303）"
+    else item fail "$g" "入口進入點" "/portal/enter（GET）回應 HTTP $loc，應 303 轉到 https://$DOMAIN/" "sudo nginx -t；sudo rallydrs $RP upgrade"; fi
+    code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$P_HOSTNAME/static/style.css" 2>/dev/null || echo 000)"
+    if [[ "$code" == 303 ]]; then item ok "$g" "靜態檔" "沒有本專案 cookie 時轉到入口（HTTP 303）"
+    else item fail "$g" "靜態檔" "/static/style.css（沒有 cookie）回應 HTTP $code，應為 303" "sudo rallydrs $RP upgrade（重新產生 nginx 設定：靜態檔改由網頁服務回應）"; fi
   else
     code="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code}' "${via[@]}" "https://$P_HOSTNAME/login" 2>/dev/null || echo 000)"
     if [[ "$code" == 200 ]]; then item ok "$g" "登入頁" "https://$P_HOSTNAME/login（HTTP $code）"
@@ -3155,6 +3279,34 @@ for x in json.load(sys.stdin):
   summary_doctor
 }
 
+doctor_unknown_hosts() {  # 未知子網域：轉到入口（HTTPS 與 HTTP）、連線紀錄的權限
+  local g="主機：未知子網域" h="zz-doctor.$DOMAIN" loc grp=root want perm own
+  local via=(--resolve "$h:443:127.0.0.1" --resolve "$h:80:127.0.0.1" -H "X-Rallydrs-Doctor: 1")
+  loc="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "https://$h/x" 2>/dev/null || echo 000)"
+  [[ "$loc" == "303 https://$DOMAIN/login" ]] && item ok "$g" "HTTPS" "https://$h/x 轉到 https://$DOMAIN/login" \
+    || item fail "$g" "HTTPS" "https://$h/x 回應 $loc（應 303 轉到 https://$DOMAIN/login）" "sudo rallydrs host-setup"
+  loc="$(curl --noproxy "*" -sk -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "https://$h/admin/x" 2>/dev/null || echo 000)"
+  [[ "$loc" == "303 https://$DOMAIN/admin" ]] && item ok "$g" "HTTPS /admin" "https://$h/admin/x 轉到 https://$DOMAIN/admin" \
+    || item fail "$g" "HTTPS /admin" "https://$h/admin/x 回應 $loc（應 303 轉到 https://$DOMAIN/admin）" "sudo rallydrs host-setup"
+  loc="$(curl --noproxy "*" -s -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "${via[@]}" "http://$h/" 2>/dev/null || echo 000)"
+  [[ "$loc" == "303 https://$DOMAIN/login" ]] && item ok "$g" "HTTP" "http://$h/ 轉到 https://$DOMAIN/login" \
+    || item fail "$g" "HTTP" "http://$h/ 回應 $loc（應 303 轉到 https://$DOMAIN/login）" "sudo rallydrs host-setup"
+  getent group "rallydrs_$PORTAL_CODE" >/dev/null 2>&1 && grp="rallydrs_$PORTAL_CODE"
+  perm_item "$g" "紀錄資料夾" "$LOG_DIR" "751" "root:$grp" "sudo rallydrs host-setup"
+  if [[ -f "$UNKNOWN_LOG" ]]; then
+    # 輪替後由 logrotate（create 0640 www-data <群組>）或 nginx 重新開檔：擁有者可以是 root 或 www-data，群組必須是入口
+    perm="$(stat -c %a "$UNKNOWN_LOG")"; own="$(stat -c %U:%G "$UNKNOWN_LOG")"
+    want="root:$grp|www-data:$grp"
+    if [[ "$perm" == 640 && "|$want|" == *"|$own|"* ]]; then item ok "$g" "紀錄檔" "$perm $own"
+    else item fail "$g" "紀錄檔" "$UNKNOWN_LOG 權限 $perm $own（應為 640，群組 $grp）" "sudo rallydrs host-setup"; fi
+  else item warn "$g" "紀錄檔" "$UNKNOWN_LOG 不存在" "sudo rallydrs host-setup"; fi
+  if [[ ! -f "$LOGROTATE_FILE" ]]; then
+    item warn "$g" "輪替" "$LOGROTATE_FILE 不存在（紀錄檔會一直變大）" "sudo rallydrs host-setup"
+  elif ! command -v logrotate >/dev/null 2>&1; then
+    item warn "$g" "輪替" "沒有安裝 logrotate（$LOGROTATE_FILE 不會執行，紀錄檔會一直變大）" "sudo apt-get install -y logrotate"
+  else item ok "$g" "輪替" "$LOGROTATE_FILE"; fi
+}
+
 doctor_host() {  # 主機層與平台入口（rallydrs doctor 不指定專案時，最先檢查）
   N_OK=0; N_EVENT=0; N_WARN=0; N_FAIL=0; LAST_GROUP=""; ABNORMAL=()
   echo "${B}Rally_DailyReportSys 健檢：主機與平台入口${N}  $(date '+%Y-%m-%d %H:%M:%S')  $(hostname)"
@@ -3165,7 +3317,12 @@ doctor_host() {  # 主機層與平台入口（rallydrs doctor 不指定專案時
     if [[ -z "$out" ]]; then item ok "$g" "入口用戶端群組" "$PORTAL_CLIENT_GROUP（沒有成員；專案服務在 unit 中取得）"
     else item danger "$g" "入口用戶端群組" "$PORTAL_CLIENT_GROUP 有成員 $out（任何成員都能連到入口內部 API）" "sudo gpasswd -d <帳號> $PORTAL_CLIENT_GROUP"; fi
   else item fail "$g" "入口用戶端群組" "$PORTAL_CLIENT_GROUP 不存在（專案的網頁與維護服務無法啟動）" "sudo rallydrs host-setup"; fi
-  n="$(cat "$NGINX_DIR"/sites-enabled/* 2>/dev/null | grep -cE "^[[:space:]]*server_name[[:space:]]+${DOMAIN//./\\.};" || true)"
+  # 只數 HTTPS（listen 443）的 server：$DOMAIN 的 HTTP 轉 HTTPS 在主機層設定
+  n="$(cat "$NGINX_DIR"/sites-enabled/* 2>/dev/null | awk -v d="$DOMAIN" '
+    /^[[:space:]]*server[[:space:]]*\{/ { tls = 0 }
+    /^[[:space:]]*listen[[:space:]].*443/ { tls = 1 }
+    $1 == "server_name" && $2 == d ";" && NF == 2 && tls { n++ }
+    END { print n + 0 }')"
   if [[ "$n" == 1 ]]; then item ok "$g" "nginx：$DOMAIN" "只有一個 HTTPS 站台"
   else item fail "$g" "nginx：$DOMAIN" "HTTPS 站台 $n 個（應為 1：平台入口或靜態入口頁）" "sudo rallydrs host-setup"; fi
   if [[ -f "$TLS_CERT" ]]; then
@@ -3174,7 +3331,10 @@ doctor_host() {  # 主機層與平台入口（rallydrs doctor 不指定專案時
     for p in $(projects); do cert_covers "$TLS_CERT" "$p.$DOMAIN" || bad+=("$p.$DOMAIN"); done
     if ((${#bad[@]} == 0)); then item ok "$g" "憑證涵蓋" "$DOMAIN 與所有專案網址"
     else item fail "$g" "憑證涵蓋" "不包含 ${bad[*]}" "sudo rallydrs host-tls --cert <涵蓋 $DOMAIN 與 *.$DOMAIN 的憑證> --key <私鑰>"; fi
+    if cert_covers "$TLS_CERT" "$WILDCARD_PROBE.$DOMAIN"; then item ok "$g" "憑證涵蓋未知子網域" "*.$DOMAIN"
+    else item warn "$g" "憑證涵蓋未知子網域" "不涵蓋 *.$DOMAIN：打錯的專案網址會出現憑證錯誤，無法轉到入口與記錄" "sudo rallydrs host-tls --cert <涵蓋 *.$DOMAIN 的憑證> --key <私鑰>"; fi
   else item fail "$g" "憑證" "沒有主機憑證" "sudo rallydrs host-setup"; fi
+  doctor_unknown_hosts
   if ! portal_installed; then
     item event "平台入口" "安裝" "尚未安裝（各專案使用自己的登入）" "sudo rallydrs portal install --platform-group \"<平台管理員 AD 群組 DN>\""
     summary_doctor

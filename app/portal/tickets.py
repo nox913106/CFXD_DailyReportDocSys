@@ -51,6 +51,16 @@ CLAIMS = {
 AMR = ("ad", "local")
 MAX_GRACE = 1800
 
+# 進入通行證（typ=start，入口卡片與 Teams 連結 → 專案 GET /portal/enter?g=）：只帶身分種類與要去的頁面，
+# 不帶任何身分資料；入口簽 60 秒，專案最多接受 120 秒，一次性（專案 entry_ticket 以 "s:" + jti 記錄）
+START_CLAIMS = {"typ": str, "iss": str, "aud": str, "iid": str, "iat": int, "exp": int, "jti": str, "bo": bool,
+                "next": str}
+START_LIFETIME = 60
+START_MAX_LIFETIME = 120
+MAX_NEXT = 512
+SCHEMAS = {"enter": CLAIMS, "start": START_CLAIMS}
+LIFETIMES = {"enter": MAX_LIFETIME, "start": START_MAX_LIFETIME}
+
 # 拒絕原因代碼（稽核 portal_reject 與記錄用）
 CODES = ("format", "kid", "sig", "claims", "typ", "iss", "aud", "iid", "exp", "state", "nonce", "role", "bo",
          "replay")
@@ -115,6 +125,13 @@ def new_jti():
     return b64url(secrets.token_bytes(16))  # 128 位元，22 字元
 
 
+def start_claims(iss, aud, iid, bo, nxt="", now=None):
+    """進入通行證的 claims（入口 /go/<專案> 沒有 nonce 時簽發）。"""
+    now = int(time.time()) if now is None else int(now)
+    return {"typ": "start", "iss": iss, "aud": aud, "iid": iid, "iat": now, "exp": now + START_LIFETIME,
+            "jti": new_jti(), "bo": bool(bo), "next": nxt or ""}
+
+
 def new_state():
     """專案 /portal/start 存在瀏覽器工作階段中的隨機值；票上只有它的雜湊（nonce）。"""
     return secrets.token_urlsafe(32)
@@ -158,7 +175,10 @@ def _reject_constant(name):
     raise ValueError(f"不接受 {name}")
 
 
-def _parse_claims(payload):
+def _parse_claims(payload, typ="enter"):
+    schema = SCHEMAS.get(typ)
+    if schema is None:
+        raise TicketError("typ", typ)
     try:
         text = payload.decode("utf-8")
         claims = json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant,
@@ -167,17 +187,23 @@ def _parse_claims(payload):
         raise TicketError("claims", f"JSON：{e}") from None
     if not isinstance(claims, dict):
         raise TicketError("claims", "不是物件")
+    other = claims.get("typ")
+    if isinstance(other, str) and other != typ and other in SCHEMAS:
+        # 另一種票（例如把進入票當成進入通行證）是 typ 錯誤，不是欄位錯誤
+        raise TicketError("typ", other)
     keys = set(claims)
-    if keys != set(CLAIMS):
-        extra, missing = sorted(keys - set(CLAIMS)), sorted(set(CLAIMS) - keys)
+    if keys != set(schema):
+        extra, missing = sorted(keys - set(schema)), sorted(set(schema) - keys)
         raise TicketError("claims", f"多出 {extra}、缺少 {missing}")
-    for k, typ in CLAIMS.items():
+    for k, kind in schema.items():
         v = claims[k]
-        if typ is int:
+        if kind is int:
             if type(v) is not int or not 0 <= v <= INT_MAX:
                 raise TicketError("claims", f"{k} 必須是非負整數")
-        elif type(v) is not typ:
+        elif type(v) is not kind:
             raise TicketError("claims", f"{k} 型別不正確")
+    if typ == "start":
+        return _check_start(claims)
     checks = (
         ("jti", JTI_RE.match(claims["jti"])),
         ("nonce", NONCE_RE.match(claims["nonce"])),
@@ -193,6 +219,23 @@ def _parse_claims(payload):
         ("iss", len(claims["iss"]) <= 256),
         ("aud", len(claims["aud"]) <= 64),
         ("iid", len(claims["iid"]) <= 256),
+    )
+    for k, ok in checks:
+        if not ok:
+            raise TicketError("claims", f"{k} 格式不正確")
+    return claims
+
+
+def _check_start(claims):
+    from ..security import safe_next
+
+    checks = (
+        ("jti", JTI_RE.match(claims["jti"])),
+        ("typ", len(claims["typ"]) <= 16),
+        ("iss", len(claims["iss"]) <= 256),
+        ("aud", len(claims["aud"]) <= 64),
+        ("iid", len(claims["iid"]) <= 256),
+        ("next", claims["next"] == "" or (len(claims["next"]) <= MAX_NEXT and safe_next(claims["next"]) is not None)),
     )
     for k, ok in checks:
         if not ok:
@@ -226,8 +269,8 @@ def verify(token, pubkeys, now=None, *, iss, aud, iid, typ="enter"):
         key.verify(sig, _signing_input(kid, payload_b64))
     except InvalidSignature:
         raise TicketError("sig") from None
-    # 4. 欄位
-    claims = _parse_claims(payload)
+    # 4. 欄位（依票的種類）
+    claims = _parse_claims(payload, typ)
     # 5. 對象
     if claims["typ"] != typ:
         raise TicketError("typ", claims["typ"])
@@ -244,7 +287,7 @@ def verify(token, pubkeys, now=None, *, iss, aud, iid, typ="enter"):
         raise TicketError("exp", "iat 在未來")
     if exp < now - LEEWAY:
         raise TicketError("exp", "已過期")
-    if not 0 < exp - iat <= MAX_LIFETIME:
+    if not 0 < exp - iat <= LIFETIMES.get(typ, MAX_LIFETIME):
         raise TicketError("exp", "有效期超過上限")
     return claims
 

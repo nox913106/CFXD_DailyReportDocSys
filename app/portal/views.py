@@ -1,7 +1,12 @@
 """入口端頁面：專案卡片（登入後的第一頁）、進入專案（/go/<專案>）、帳號管理、專案、代理權限總覽。
 
-進入專案（SPEC §7.1）：專案的 /portal/start 產生這個瀏覽器的 state，轉到 /go/<專案>?n=<sha256(state)>&bo=；
+進入專案（SPEC §7.1）：專案（app/access_gate.py）產生這個瀏覽器的 state，轉到 /go/<專案>?n=<sha256(state)>&bo=；
 入口確認登入與權限後簽發一次性的進入票，用自動送出的表單（POST）送到專案的 /portal/enter。票不出現在網址中。
+入口的卡片、後台連結與 Teams 連結是 /go/<專案>?bo=[&to=<專案內的路徑>]（沒有 n）：入口簽發 60 秒內有效、一次性的
+進入通行證，轉到專案的 /portal/enter?g=<通行證>，專案建立 state 後再轉回 /go/<專案>?n=…。
+
+沒有登入時 /go 記住要去的專案（login_return，只記專案代號、nonce 與專案內的路徑，不記任何網址），轉到乾淨的
+/login 或 /admin；登入後回到 /go（auth.py）。入口不保存也不回傳任何絕對網址：專案網址一律來自登記資料。
 """
 
 import secrets
@@ -24,6 +29,10 @@ NO_ACCESS = "你沒有此專案的權限，請洽平台管理員。"
 NO_BO = "你在此專案沒有後台權限。"
 NOT_PORTAL = "此專案尚未改用入口登入"
 INCOMPATIBLE = "此專案版本與入口不相容，請洽平台管理員。"
+RETURN_KEY = "login_return"  # 登入後要回去的地方（{k: go|path, …}），見 auth._take_return
+RETURN_MAX_AGE = 540  # 秒：比專案 state 的 10 分鐘短，過期後登入落在卡片頁
+MAX_TO = 512
+PASS_AUDIT_KEY = "pass_at"  # {專案: 時間}：剛簽發進入通行證時，接著的 /go?n= 不再重複寫 project_enter
 
 
 def new_psid():
@@ -35,6 +44,13 @@ def _notice(title, message, button=None, status=400):
     return render_template("notice.html", title=title, message=message, button=button), status
 
 
+def remember_path(path):
+    """登入後回到入口的這一頁（只接受站內相對路徑）。"""
+    nxt = security.safe_next(path or "")
+    if nxt:
+        session[RETURN_KEY] = {"k": "path", "path": nxt, "at": int(time.time())}
+
+
 def _is_platform_admin():
     return bool(getattr(current_user, "is_authenticated", False) and current_user.is_admin)
 
@@ -42,7 +58,8 @@ def _is_platform_admin():
 def _require_platform_admin():
     """入口後台頁：平台管理員（以後台身分登入）；未登入到後台登入頁，其他人 403。"""
     if not current_user.is_authenticated:
-        return redirect(url_for("auth.admin_login", next=request.full_path.rstrip("?")))
+        remember_path(request.full_path.rstrip("?"))
+        return redirect(url_for("auth.admin_login"), 303)
     if not current_user.is_admin or session.get(FRONT_ONLY):
         abort(403)
     return None
@@ -79,8 +96,8 @@ def _cards(user):
             continue
         role, sa, _gver = entry
         out.append({"p": proj, "role": proj.role_label(role) + ("・系統管理員" if sa else ""), "bo": proj.bo_ok(role, sa),
-                    "state": card_state(proj), "enter": f"{proj.url}/portal/start?bo=0",
-                    "backoffice": f"{proj.url}/portal/start?bo=1"})
+                    "state": card_state(proj), "enter": url_for("portal.go", code=proj.code, bo="0"),
+                    "backoffice": url_for("portal.go", code=proj.code, bo="1")})
     return out
 
 
@@ -107,9 +124,25 @@ def cards():
 # ---------------------------------------------------------------- 進入專案
 
 
-def _go_login(bo):
-    nxt = request.full_path.rstrip("?")
-    return redirect(url_for("auth.admin_login" if bo else "auth.login", next=nxt), 303)
+def clean_to(to):
+    """/go 的 to：專案內的相對路徑（safe_next，最多 512 字元）；不合格時 None。"""
+    if not to or len(to) > MAX_TO:
+        return None
+    return security.safe_next(to)
+
+
+def _go_login(bo, code=None, nonce=None, to=None):
+    """還沒登入（或需要以後台身分重新登入）：記住要進入的專案（只限登記的專案），轉到乾淨的登入頁。"""
+    if code and registry.get(code) is not None:
+        ret = {"k": "go", "code": code, "bo": bool(bo), "at": int(time.time())}
+        if nonce:
+            ret["n"] = nonce
+        if to:
+            ret["to"] = to
+        session[RETURN_KEY] = ret
+    else:
+        session.pop(RETURN_KEY, None)
+    return redirect(url_for("auth.admin_login" if bo else "auth.login"), 303)
 
 
 def _portal_session():
@@ -142,16 +175,24 @@ def mint(user, proj, role, sa, bo, gver, nonce, srow):
     return token
 
 
+def mint_pass(proj, bo, to):
+    """進入通行證（typ=start）：60 秒內有效、一次性，只帶身分種類與要去的頁面。"""
+    kid, key = tickets.load_private(current_app.config.get("DR_PORTAL_KEYS_DIR"), proj.code)
+    claims = tickets.start_claims(naming.portal_url(), proj.code, proj.install_id, bo, to or "")
+    return tickets.sign(key, kid, claims)
+
+
 @bp.get("/go/<code>")
 def go(code):
     bo = request.args.get("bo") == "1"
-    nonce = request.args.get("n") or ""
-    if not tickets.NONCE_RE.match(nonce):
+    nonce = request.args.get("n")
+    if nonce is not None and not tickets.NONCE_RE.match(nonce):
         return _notice("無法進入專案", "進入連結不完整，請從入口首頁的專案卡片進入。", ("回入口", url_for("portal.cards")))
+    to = clean_to(request.args.get("to")) if nonce is None else None
     if not current_user.is_authenticated:
-        return _go_login(bo)
+        return _go_login(bo, code, nonce, to)
     if bo and session.get(FRONT_ONLY):  # 一般身分登入的入口工作階段不能以後台身分進入專案（重新以後台登入）
-        return _go_login(True)
+        return _go_login(True, code, nonce, to)
     home = ("回入口", url_for("portal.cards"))
     proj = registry.get(code)
     if proj is None:
@@ -168,11 +209,36 @@ def go(code):
         return _notice("無法進入專案", NO_ACCESS, home, 403)
     role, sa, gver = entry
     if bo and not proj.bo_ok(role, sa):
-        again = url_for("portal.go", code=proj.code, n=nonce, bo="0")
+        again = (url_for("portal.go", code=proj.code, n=nonce, bo="0") if nonce
+                 else url_for("portal.go", code=proj.code, bo="0", **({"to": to} if to else {})))
         return _notice("無法以後台身分進入", NO_BO, ("以一般身分進入", again), 403)
     srow = _portal_session()
     if srow is None or srow.user_id != current_user.id:
-        return _go_login(bo)
+        return _go_login(bo, code, nonce, to)
+    enter_detail = (f"{proj.name}：{proj.role_label(role)}{'・系統管理員' if sa else ''}；"
+                    f"{'後台' if bo else '一般'}；來源 {security.client_ip()}")[:500]
+    if nonce is None and not proj.start_pass:
+        # v5.2 的專案（入口先升級、專案還沒升級）：沒有進入通行證，用專案的 /portal/start 建立 state 再回到 /go?n=
+        # （進入紀錄在簽發進入票那一步寫）
+        resp = redirect(f"{proj.url}/portal/start?{urlencode({'bo': '1' if bo else '0', **({'next': to} if to else {})})}",
+                        303)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    if nonce is None:  # 卡片、後台連結、Teams 連結：進入通行證 → 專案建立 state → 回到 /go?n=
+        try:
+            token = mint_pass(proj, bo, to)
+        except tickets.KeyFileError as e:
+            current_app.logger.error("專案 %s 的進入票金鑰無法使用：%s", proj.code, e)
+            return _notice("無法進入專案", "此專案的金鑰無法使用，請洽平台管理員。", home, 503)
+        passes = dict(session.get(PASS_AUDIT_KEY) or {})
+        passes[proj.code] = int(time.time())
+        session[PASS_AUDIT_KEY] = passes
+        db.session.add(AuditLog(action="project_enter", actor_id=current_user.id, target=proj.code, detail=enter_detail))
+        db.session.commit()
+        resp = redirect(f"{proj.url}/portal/enter?{urlencode({'g': token})}", 303)
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        return resp
     try:
         token = mint(current_user, proj, role, sa, bo, gver, nonce, srow)
     except tickets.KeyFileError as e:
@@ -180,9 +246,11 @@ def go(code):
         current_app.logger.error("專案 %s 的進入票金鑰無法使用：%s", proj.code, e)
         return _notice("無法進入專案", "此專案的金鑰無法使用，請洽平台管理員。", home, 503)
     srow.last_seen = datetime.now()
-    db.session.add(AuditLog(action="project_enter", actor_id=current_user.id, target=proj.code,
-                            detail=(f"{proj.name}：{proj.role_label(role)}{'・系統管理員' if sa else ''}；"
-                                    f"{'後台' if bo else '一般'}；來源 {security.client_ip()}")[:500]))
+    passes = dict(session.get(PASS_AUDIT_KEY) or {})
+    if time.time() - int(passes.pop(proj.code, 0) or 0) > tickets.START_MAX_LIFETIME:  # 通行證那一步已經記過
+        db.session.add(AuditLog(action="project_enter", actor_id=current_user.id, target=proj.code, detail=enter_detail))
+    if PASS_AUDIT_KEY in session:
+        session[PASS_AUDIT_KEY] = passes
     db.session.commit()
     resp = make_response(render_template("handoff.html", proj=proj, action=f"{proj.url}/portal/enter", token=token))
     g.csp_override = (f"default-src 'none'; script-src 'nonce-{current_app.jinja_env.globals['csp_nonce']()}'; "
@@ -471,10 +539,3 @@ def delegations_overview():
     if deny:
         return deny
     return render_template("delegations_overview.html", tab="delegations", projects=registry.projects())
-
-
-def start_url(proj, bo, nxt=None):
-    q = {"bo": "1" if bo else "0"}
-    if nxt:
-        q["next"] = nxt
-    return f"{proj.url}/portal/start?{urlencode(q)}"

@@ -25,6 +25,7 @@ MAX_MATRIX_ROWS = 120
 CODE_RE = re.compile(r"^[a-z][a-z0-9]{1,15}$")
 ROLE_RE = re.compile(r"^[a-z_]{2,16}$")
 KID_RE = re.compile(r"^[0-9a-f]{16}$")
+FEATURE_RE = re.compile(r"^[a-z_]{2,24}$")
 AUTH_MODES = ("ldap", "portal", "dev")
 MARKS = frozenset("ynd")
 
@@ -38,6 +39,7 @@ class Project:
     install_id: str = ""
     version: str = ""
     protocols: tuple = ()
+    features: tuple = ()
     auth_mode: str = "ldap"
     role_labels: dict = field(default_factory=dict)
     assignable_roles: tuple = ()
@@ -65,6 +67,11 @@ class Project:
         from .client import PROTOCOLS
 
         return bool(set(self.protocols) & set(PROTOCOLS))
+
+    @property
+    def start_pass(self):
+        """專案接受入口的進入通行證（GET /portal/enter?g=，v5.3 起）；v5.2 的專案用 /portal/start。"""
+        return "start_pass" in self.features
 
     @property
     def grant_roles(self):
@@ -150,6 +157,10 @@ def parse(code, data):
     if not isinstance(protocols, list) or len(protocols) > 8 or not all(
             isinstance(p, int) and not isinstance(p, bool) and 0 < p < 1000 for p in protocols):
         raise RegistryError("protocols 格式不正確")
+    features = data.get("features", [])
+    if not isinstance(features, list) or len(features) > 16 or not all(
+            isinstance(f, str) and FEATURE_RE.match(f) for f in features):
+        raise RegistryError("features 格式不正確")
     auth_mode = data.get("auth_mode", "ldap")
     if auth_mode not in AUTH_MODES:
         raise RegistryError("auth_mode 格式不正確")
@@ -173,7 +184,7 @@ def parse(code, data):
     return Project(
         code=code, name=_text(data.get("name"), "name", 128) or code.upper(), url=url, kid=kid,
         install_id=_text(data.get("install_id"), "install_id", 64), version=_text(data.get("version"), "version", 32),
-        protocols=tuple(protocols), auth_mode=auth_mode, role_labels=labels, assignable_roles=assignable,
+        protocols=tuple(protocols), features=tuple(dict.fromkeys(features)), auth_mode=auth_mode, role_labels=labels, assignable_roles=assignable,
         reviewer_roles=reviewer, admin_eligible_roles=eligible,
         matrix=_matrix(data.get("PERMISSION_MATRIX", d["PERMISSION_MATRIX"]), len(mroles)), matrix_roles=mroles,
         matrix_notes=tuple(_text(n, "MATRIX_NOTES", 400) for n in notes))

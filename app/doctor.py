@@ -175,6 +175,10 @@ def _portal_items(out, g):
     if r.get("conflicts"):
         _item(out, g, "帳號連結衝突", "alert", "；".join(r["conflicts"])[:400],
               "在入口確認帳號名稱；本專案同名的舊帳號可由主機管理員改名後再同步")
+    # 直接訪問（沒有登入就開專案網址）：疑似異常連線
+    from . import access_gate
+
+    access_gate.health_item(out, g, "疑似異常連線")
     # 入口授權異動
     n = AuditLog.query.filter(AuditLog.action == "portal_privilege", AuditLog.created_at >= now - timedelta(hours=24)).count()
     if n:
@@ -425,6 +429,12 @@ def _portal_kind_items(out):
     n = grants.pending_query().count()
     if n:
         _item(out, g, "等待開通", "event", f"{n} 個帳號等待平台管理員授權專案", "入口後台 → 帳號管理 → 等待開通")
+    # 未知子網域（打錯或掃描 *.<網域>）：nginx 轉到入口並記錄，維護服務讀入入口的稽核紀錄
+    from . import access_gate
+    from .portal import unknown_hosts
+
+    access_gate.health_item(out, g, "疑似異常連線（未知子網域）")
+    unknown_hosts.health(out, g)
 
 
 QUEUE_STALE = timedelta(minutes=15)

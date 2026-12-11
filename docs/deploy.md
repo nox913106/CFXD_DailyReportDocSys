@@ -15,13 +15,15 @@ v5.2.0 起，所有專案共用**平台入口** `https://drs.rallytech.com.tw/`�
 | 備份 | `/var/backups/rallydrs/<p>`（700；備份內記錄專案代號與系統實例，不會還原到別的專案） |
 | 資料庫 | PostgreSQL 資料庫與角色 `rallydrs_<p>`（peer 驗證，`REVOKE CONNECT … FROM PUBLIC`，C 定序） |
 | 服務 | `rallydrs@<p>.target` → `rallydrs-web@<p>`、`-ocr@<p>`、`-ai@<p>`、`-maint@<p>`；網頁升級 `rallydrs-upgrade@<p>.path` |
-| nginx | `/etc/nginx/sites-available/rallydrs-<p>.conf`（600 root；自己的登入限流區 `rallydrs_<p>_login`） |
+| nginx | `/etc/nginx/sites-available/rallydrs-<p>.conf`（600 root；自己的登入限流區 `rallydrs_<p>_login`、沒有本專案 cookie 的請求的防洪限流區 `rallydrs_<p>_anon`（每個來源每分鐘 120 次）與帶 cookie 的請求的 `rallydrs_<p>_ck`（每個來源每分鐘 1800 次）、自己的 HTTP 轉 HTTPS；靜態檔與 `/healthz` 由網頁服務回應，與 `AUTH_MODE` 無關；有版本參數的靜態檔與 `vendor/` 套件由瀏覽器快取 7 天，之後的頁面不再經過網頁服務） |
 | 網頁服務 | gunicorn 聽 `127.0.0.1:<連接埠>`，只接受 nginx 帶著這個專案代理權杖（app.env 的 `DR_PROXY_TOKEN`）的請求：主機上其他帳號（包括其他專案的服務帳號）直接連線一律 403，不能繞過 nginx 限速或偽造來源 IP |
 | 外部服務 | Microsoft 365 寄信 / SharePoint、Teams、AI 金鑰都在各專案自己的系統設定頁設定，不共用 |
 | 登入（v5.2.0） | `app.env` 的 `AUTH_MODE`：`portal` = 從平台入口進入（`DR_PORTAL_URL`、`DR_PORTAL_PUBKEY_FILE=/etc/rallydrs/<p>/portal.pub`、`DR_PORTAL_SOCKET`）；`ldap` = 專案自己的登入（v5.1.0 的方式，切換前與退回時使用） |
 
 主機層（所有專案共用，只有主機管理員以 root 執行）：`/etc/rallydrs/host.conf`、憑證 `/etc/rallydrs/tls/`、
-預設站台 `/etc/nginx/sites-available/00-rallydrs-host.conf`（不認得的網址一律 444；平台入口沒有安裝或已停止時，
+預設站台 `/etc/nginx/sites-available/00-rallydrs-host.conf`（直接用 IP、沒有 SNI 或其他網域一律拒絕：HTTP 444、HTTPS 拒絕交握；
+`*.drs.rallytech.com.tw` 中不是專案也不是入口的名稱（打錯的專案代號）完成 HTTPS 後轉到入口的 `/login`（`/admin` 開頭到 `/admin`）
+並記錄在 `/var/log/rallydrs/unknown-host.log`，見下方「未知子網域紀錄」；平台入口沒有安裝或已停止時，
 `drs.rallytech.com.tw` 顯示靜態頁）、主機層程式來源 `/opt/rallydrs/_src`、`/usr/local/sbin/rallydrs` 指令、
 系統群組 `rallydrs_portalc`（沒有成員；專案的網頁與維護服務以 `SupplementaryGroups=` 取得連到入口內部 API 的權限，寫在每個專案的 drop-in `40-rallydrs-portal-client.conf`，不在服務範本）。
 
@@ -100,9 +102,14 @@ DNS：`drs.rallytech.com.tw` 與 `*.drs.rallytech.com.tw` 指向這台主機。�
 專案加入新的舊網址時自動重新產生自簽憑證，公司 CA 憑證不會變更，不包含舊網址時只提醒）。公司 CA 簽發的萬用憑證：
 
 ```bash
-sudo rallydrs host-tls --cert wildcard.pem --key wildcard.key   # 檢查配對、期限、涵蓋入口與每個專案網址；只有 CA 憑證才加 HSTS
+sudo rallydrs host-tls --cert wildcard.pem --key wildcard.key   # 檢查配對、期限、涵蓋入口、每個專案網址與 *.網域；只有 CA 憑證才加 HSTS
 sudo rallydrs host-tls --self-signed                             # 改回自簽
 ```
+
+憑證必須涵蓋 `*.drs.rallytech.com.tw`：未知子網域（打錯的專案代號）也要完成 HTTPS 才能轉到入口並記錄。
+不涵蓋時 `host-tls` 拒絕「憑證必須涵蓋 *.drs.rallytech.com.tw（未知子網域也要完成 HTTPS 後導向入口）」，確定不需要時加
+`--allow-no-wildcard`（健康檢查「憑證涵蓋未知子網域」列為注意）；入口後台的憑證上傳一律檢查，沒有例外。
+萬用憑證只涵蓋一層：`a.b.drs.rallytech.com.tw` 一樣會轉到入口，但瀏覽器會先出現憑證警告。
 
 入口已安裝時，憑證一定要涵蓋 `drs.rallytech.com.tw`（不涵蓋時拒絕，`--force` 例外）。平台管理員也可以在入口後台「HTTPS 憑證」上傳：
 入口檢查格式、配對、期限與涵蓋的網址後寫入要求檔，`rallydrs-tls.path` 以 root 執行 `rallydrs host-tls --from-request`
@@ -261,9 +268,15 @@ cd / && rm -rf $W
 能連到內部 API、兩邊有共同的進入票版本、入口有人能管理這個專案（系統管理員授權或平台緊急帳號）、入口至少有一位平台管理員。
 切換：`AUTH_MODE=portal` → 更新登記 → 重新啟動 → 清除所有登入中的工作階段 → 排入成員同步 → 健康檢查。
 
-**第 7 步確認清單**：卡片進入；直接開專案的網址（深層連結）；以後台身分進入與前台降級提示；全部登出；
+**第 7 步確認清單**：卡片進入；直接開專案的網址（深層連結，例如 `https://cfxd.drs.rallytech.com.tw/reports/1`）：
+網址列停在 `https://drs.rallytech.com.tw/login`，登入後回到那一份日報；`/admin/…` 停在入口的 `/admin`，登入後回到原頁面；
+打錯的專案網址（`https://xxx.drs.rallytech.com.tw/`）轉到入口登入頁，入口的稽核紀錄有「疑似異常連線」；
+以後台身分進入與前台降級提示；全部登出（停在入口登入頁並顯示「已登出所有專案。」）；
 刪除正式文件與下載備份前的確認身分；在入口變更角色後 2 秒內專案的權限跟著變；停用帳號；入口重新啟動時在寬限內仍可使用；
-`rescue-link` 救援連結。
+`rescue-link` 救援連結（確認頁有樣式；用過的連結轉到入口）。
+
+`portal-enable` / `portal-disable` 只改 `app.env` 並重新啟動：專案的 nginx 設定與登入方式無關，不需要重新產生。
+切換後第一次開專案網址的瀏覽器若有「登入標記」cookie，記「工作階段過期」而不是「疑似異常連線」。
 
 ### 退回
 
@@ -293,8 +306,36 @@ TE 的維護服務 5 分鐘內同步成員，核准人與 Teams @提及在任何
   沒有超級使用者）；每個登記專案的私鑰可讀、公鑰在 `portal.pub` 裡、專案目錄下沒有私鑰；登記資料與已安裝的專案相符；
   nginx 443 只有一個 `drs.rallytech.com.tw`；入口 healthz（直接與經過 nginx）與 `/login`；憑證涵蓋入口與每個專案；
   每個入口登入的專案帳號都能連到內部 API、`nobody` 被拒絕；進入票版本相容；`audit-reconcile` 7 天；入口程式本身的健康檢查。
-- 專案（入口登入）：`/login` 轉到 `/portal/start`、`/portal/enter` 的 GET 回 405；專案自己的「入口金鑰」「入口連線」「成員同步」
-  「系統管理員」「入口網域」等項目（網頁「系統狀態」也有）。
+- 主機：未知子網域 `https://zz-doctor.drs.rallytech.com.tw/x` 303 到入口 `/login`、`/admin/x` 到 `/admin`、HTTP 也 303；
+  `/var/log/rallydrs`（0751 root:rallydrs_portal）與 `unknown-host.log`（0640，群組 rallydrs_portal）、logrotate 設定；
+  「憑證涵蓋未知子網域」。
+- 專案（入口登入）：沒有 cookie 的 `GET /reports` 303 到 `https://drs.rallytech.com.tw/go/<p>?n=…`、`GET /portal/enter`
+  （沒有票）303 到入口、`/static/style.css`（沒有 cookie）303；專案自己的「入口金鑰」「入口連線」「成員同步」
+  「系統管理員」「入口網域」「疑似異常連線」等項目（網頁「系統狀態」也有）。入口的系統狀態另有「疑似異常連線（未知子網域）」
+  與「未知子網域紀錄」。
+- doctor 對專案與未知子網域的每一個請求都帶 `X-Rallydrs-Doctor: 1`：來源是本機時閘門照常轉址但不記「疑似異常連線」。
+
+### 未知子網域紀錄
+
+萬用 DNS 讓 `*.drs.rallytech.com.tw` 的任何名稱都連到這台主機。主機層 nginx 的萬用 server（`server_name *.drs.rallytech.com.tw`，
+HTTP 與 HTTPS）一律 303 到入口，並以 JSON 一行一筆（時間、來源 IP、主機名稱、SNI、方法、網址、瀏覽器、狀態、是否 doctor 檢查）
+寫入 `/var/log/rallydrs/unknown-host.log`：
+
+- 權限：資料夾 `0751 root:rallydrs_portal`、檔案 `0640`（群組 `rallydrs_portal`；還沒安裝入口時是 `root`，`portal install` 重新設定）。
+  資料夾讓其他帳號「只能進入、不能列出」：nginx 收到 USR1（這個輪替與發行版每天的 nginx 輪替）時由 worker（www-data）自己重新開檔，
+  進不了資料夾就會一直寫在輪替掉的舊檔（error.log 出現 `open() "/var/log/rallydrs/unknown-host.log" failed (13: Permission denied)`）。
+  專案帳號不在 `rallydrs_portal` 群組，讀不到。`host-setup`、`portal install` / `upgrade` 會建立並修正。
+- 輪替：`/etc/logrotate.d/rallydrs` 每天一次、保留 60 份、壓縮，輪替後通知 nginx 重新開檔（`host-setup` 安裝 `logrotate`；
+  沒有安裝時 doctor 的「輪替」列為注意）。
+- 限速：每個來源每分鐘 120 次、可突發 60 次；超過的回 429 且不寫入這個檔案（只在 nginx 的 error.log），
+  檔案大小與入口要讀入的量都有上限。
+- 讀入：入口的維護服務每輪讀新增的部分（每輪最多 1 MB、5000 行；位置記在入口的系統設定 `unknown_host_log`，
+  輪替後 `.1` 剩下的部分在之後幾輪繼續讀完再讀新檔），只認 `*.drs.rallytech.com.tw` 的名稱、略過登記的專案名稱、本機的
+  doctor 檢查，以及沒有收到 HTTP 請求的連線（只完成 TLS 交握就關閉，例如憑證監控；nginx 記成 400、主機是 `*.drs.rallytech.com.tw`
+  字面、方法是空的，與其他 nginx 層的拒絕一樣只留在檔案裡），以「疑似異常連線：未知子網域 <名稱>」寫入入口的稽核紀錄（同一來源在一輪中合併成一次寫入，10 分鐘合併
+  一筆）。含非 UTF-8 位元組或格式不正確的行只要讀得到來源與主機也記錄。入口後台「稽核紀錄」篩選「疑似異常連線」可以看到
+  來源 IP 與路徑。
+- 不需要以 root 執行任何 Python；檔案讀不到或落後超過 10 MB 時入口的系統狀態「未知子網域紀錄」列為注意（`sudo rallydrs host-setup`）。
 
 ## 舊版（v4，/opt/dailyreport）轉換
 
@@ -341,7 +382,8 @@ v5.0.0 時放到舊版主機上的 `rallydrs` 指令還不會自動更新（沒�
 7. `flask db upgrade` + `flask seed` → nginx（舊網址轉到新網址）→ 新服務 → healthz 與 doctor。
    最後列出要確認的事項：DNS、憑證、通知使用者新網址、舊網址會自動轉到新網址。
    只有舊版 install.conf 的 `HOST` 會轉址：舊版接受任何名稱與 IP，v5 只接受專案網址與 `LEGACY_HOSTS`，
-   用 IP 或其他名稱（例如完整網域名稱）連線會被拒絕（HTTP 444、HTTPS 拒絕交握），不會轉址。
+   用 IP 或其他網域的名稱連線會被拒絕（HTTP 444、HTTPS 拒絕交握），不會轉址；
+   `*.drs.rallytech.com.tw` 中其他的名稱轉到入口的登入頁並記錄（見「未知子網域紀錄」）。
    其他舊名稱可加到 `/etc/rallydrs/cfxd/install.conf` 的 `LEGACY_HOSTS`（逗號分隔）後執行 `sudo rallydrs --project cfxd install`
    （nginx 轉址與自簽憑證一併更新）。
 

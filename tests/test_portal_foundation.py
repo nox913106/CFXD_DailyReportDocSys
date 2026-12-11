@@ -1,4 +1,4 @@
-"""v5.2.0 基礎：Alembic 版本 v5_2_0_portal（升級、降級、再升級）、命名與保留代號、EXTRA_DEFAULTS、
+"""v5.2.0 基礎：Alembic 版本 v5_2_0_portal 與之後的 v5_3_0_access_gate（升級、降級、再升級）、命名與保留代號、EXTRA_DEFAULTS、
 還原備份後清除登入中的工作階段（網頁還原、主機指令 restore-backup、SQLite 轉入）。"""
 
 import os
@@ -32,7 +32,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("DATABASE_URL", url)
     app = create_app({"TESTING": True, "DR_SKIP_DB_CHECK": True})
-    assert head_revision() == "v5_2_0_portal"
+    assert head_revision() == "v5_3_0_access_gate"
 
     def state():
         db.session.remove()
@@ -46,7 +46,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     with app.app_context():
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_2_0_portal" and PORTAL_TABLES <= tables
+        assert rev == "v5_3_0_access_gate" and PORTAL_TABLES <= tables and "gate_hit" in tables
         assert SESSION_COLS <= cols["user_session"] and USER_COLS <= cols["user"]
         # v5.1.0 的程式（不認得新欄位）寫入的工作階段：預設值由資料庫補上
         db.session.execute(text("INSERT INTO \"user\" (username, role) VALUES ('wang.xiaoming', 'first_line')"))
@@ -59,14 +59,14 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
 
         flask_migrate.downgrade(revision="v5_0_0_baseline")
         tables, cols, rev = state()
-        assert rev == "v5_0_0_baseline" and not (PORTAL_TABLES & tables)
+        assert rev == "v5_0_0_baseline" and not (PORTAL_TABLES & tables) and "gate_hit" not in tables
         assert not (SESSION_COLS & cols["user_session"]) and not (USER_COLS & cols["user"])
         assert db.session.execute(text("SELECT count(*) FROM user_session")).scalar() == 1  # 原有資料保留
         db.session.remove()
 
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_2_0_portal" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
+        assert rev == "v5_3_0_access_gate" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
         db.session.remove()
         db.engine.dispose()
 

@@ -287,8 +287,16 @@ def mention_list():
 
 
 def report_link(report):
+    """通知中的日報連結。入口登入（AUTH_MODE=portal）時經由入口（/go/<專案>?bo=0&to=/reports/<id>）：
+    沒有登入的人先在入口登入，登入後回到這份日報；不會直接打開專案網址（直接訪問一律轉到入口並記錄）。"""
+    if report is None:
+        return None
+    from .naming import portal_auth, portal_url, project
+
+    if portal_auth() and portal_url():
+        return f"{portal_url()}/go/{project()}?bo=0&to=/reports/{report.id}"
     base = (current_app.config.get("PUBLIC_URL") or "").rstrip("/")
-    return f"{base}/reports/{report.id}" if base and report is not None else None
+    return f"{base}/reports/{report.id}" if base else None
 
 
 def portal_link():

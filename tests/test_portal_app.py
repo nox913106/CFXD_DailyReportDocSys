@@ -238,7 +238,7 @@ def test_front_login_creates_member_and_pending_page(portal_app):
         assert User.query.filter_by(username="wang.xiaoming").one().role_label == "平台帳號"
     # 登出：入口登入頁顯示「已登出所有專案。」
     r = b.post("/logout")
-    assert r.status_code == 302 and "bye=1" in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"] == "/login"  # 乾淨網址；提示用 flash
     assert "已登出所有專案。" in b.page(r.headers["Location"])
 
 
@@ -320,7 +320,7 @@ def test_platform_group_sets_sys_admin(portal_app, monkeypatch):
     assert not _user(portal_app, "li.dahua").sys_admin
     with _ctx(portal_app):
         assert UserSession.query.filter_by(user_id=_user(portal_app, "li.dahua").id).count() == 1
-    assert a.c.get("/admin/settings/").status_code == 302  # 舊的後台工作階段已失效
+    assert a.c.get("/admin/settings/").status_code == 303  # 舊的後台工作階段已失效
 
 
 def test_platform_group_cleared_or_changed_removes_ad_admins(portal_app, monkeypatch):
@@ -346,7 +346,7 @@ def test_platform_group_cleared_or_changed_removes_ad_admins(portal_app, monkeyp
     r = e.post("/admin/settings/ldap", {**form, **e.reauth("platform-admin")})
     assert r.status_code == 302
     assert not _user(portal_app, "li.dahua").sys_admin and not _user(portal_app, "wang.xiaoming").sys_admin
-    assert li.c.get("/admin/settings/").status_code == 302 and wang.c.get("/admin/settings/").status_code == 302
+    assert li.c.get("/admin/settings/").status_code == 303 and wang.c.get("/admin/settings/").status_code == 303
     assert any("2 位 AD 平台管理員需重新登入" in d for _, d in _audits(portal_app, "platform_group"))
     assert "你沒有後台權限。" in P(portal_app).login("li.dahua").get_data(as_text=True)
     assert P(portal_app).login("wang.xiaoming").headers["Location"].endswith("/admin/settings/")
@@ -445,7 +445,9 @@ def test_back_office_pages_need_platform_admin(portal_app):
     assert "你以一般身分登入入口" in f.page("/")
     anon = portal_app.test_client()
     r = anon.get("/admin/accounts")
-    assert r.status_code == 302 and "/admin?next=" in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"] == "/admin"
+    with anon.session_transaction() as sess:
+        assert sess["login_return"]["k"] == "path" and sess["login_return"]["path"] == "/admin/accounts"
 
 
 # ---------------------------------------------------------------- 卡片
@@ -458,8 +460,9 @@ def test_cards_per_grant_and_state(portal_app):
     html = b.page("/")
     assert "我的專案" in html and "專案T1" in html and "專案T2" in html
     assert "一線使用者" in html and "二線管理員・系統管理員" in html
-    assert "https://t1.drs.test/portal/start?bo=0" in html and "https://t2.drs.test/portal/start?bo=1" in html
-    assert "https://t1.drs.test/portal/start?bo=1" not in html  # 一線使用者沒有「後台」
+    assert 'href="/go/t1?bo=0"' in html and 'href="/go/t2?bo=1"' in html
+    assert 'href="/go/t1?bo=1"' not in html  # 一線使用者沒有「後台」
+    assert "/portal/start" not in html
     assert html.count("狀態未知") == 2  # 還沒有任何專案連線
     _touch(portal_app, "t1")
     _touch(portal_app, "t2")
@@ -498,16 +501,16 @@ def test_go_redirects_and_refusals(portal_app):
 
     anon = portal_app.test_client()
     r = anon.get(f"/go/t1?n={N}&bo=0")
-    assert r.status_code == 303 and "/login?next=" in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"] == "/login"
     r = anon.get(f"/go/t1?n={N}&bo=1")
-    assert r.status_code == 303 and "/admin?next=" in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"] == "/admin"
     assert anon.get("/go/t1?n=short").status_code == 400
 
     _mk(portal_app, "wang.xiaoming", grants={"t1": ("first_line", False)})
     b = P(portal_app)
     b.login("wang.xiaoming", front=True)
     r = b.c.get(f"/go/t1?n={N}&bo=1")  # 一般身分登入的入口工作階段：以後台身分進入要重新登入後台
-    assert r.status_code == 303 and "/admin?next=" in r.headers["Location"]
+    assert r.status_code == 303 and r.headers["Location"] == "/admin"
     r = b.c.get(f"/go/t2?n={N}&bo=0")
     assert r.status_code == 403 and "你沒有此專案的權限，請洽平台管理員。" in r.get_data(as_text=True)
     assert _audits(portal_app, "project_enter_denied")[-1][0] == "t2"
@@ -617,7 +620,7 @@ def test_end_to_end_ticket_accepted_by_t1_rejected_by_t2(portal_app, project_por
     portal.login("wang.xiaoming")
 
     def hand_off(project_client, code, bo):
-        r = project_client.get("/portal/start", query_string={"bo": "1" if bo else "0", "next": "/admin/settings/"})
+        r = project_client.get("/admin/settings/" if bo else "/")  # 沒有登入：閘門轉到入口
         assert r.status_code == 303
         loc = urlsplit(r.headers["Location"])
         assert f"{loc.scheme}://{loc.netloc}" == PORTAL_TEST_URL and loc.path == f"/go/{code}"
@@ -634,13 +637,13 @@ def test_end_to_end_ticket_accepted_by_t1_rejected_by_t2(portal_app, project_por
     assert p1.get("/admin/settings/").status_code == 200
     # 同一張票再送一次（另一個瀏覽器也不行：state 綁定這個瀏覽器）
     r = p1.post("/portal/enter", data={"t": token}, headers={"Origin": PORTAL_TEST_URL})
-    assert r.status_code == 400
+    assert r.status_code == 303 and r.headers["Location"] == f"{PORTAL_TEST_URL}/login?m=fail"
     # 專案 t2：同一張票被拒絕
     t2 = make_project_portal_app(monkeypatch, tmp_path, make_database(), portal_keys, "t2")
     p2 = t2.test_client()
-    p2.get("/portal/start", query_string={"bo": "0"})
+    p2.get("/")
     r = p2.post("/portal/enter", data={"t": token}, headers={"Origin": PORTAL_TEST_URL})
-    assert r.status_code == 400 and "登入連結無效或已過期" in r.get_data(as_text=True)
+    assert r.status_code == 303 and r.headers["Location"] == f"{PORTAL_TEST_URL}/login?m=fail"
     with t2.app_context():
         assert User.query.filter_by(username="wang.xiaoming").first() is None
     # t2 自己的票：一般身分進入
@@ -1051,7 +1054,7 @@ def test_s5_pages_need_platform_admin(portal_app):
     anon = portal_app.test_client()
     for url in S5_PAGES:
         r = anon.get(url)
-        assert r.status_code == 302 and "/admin?next=" in r.headers["Location"], url
+        assert r.status_code == 303 and r.headers["Location"] == "/admin", url
 
 
 # ---------------------------------------------------------------- 通知（NTF）
@@ -1320,7 +1323,7 @@ def test_tls_upload_checks_and_request(portal_app, admin, tls_dirs):
     from app import tls
 
     with _ctx(portal_app):
-        assert tls.required_hosts() == ["drs.test", "t1.drs.test", "t2.drs.test"]
+        assert tls.required_hosts() == ["drs.test", "t1.drs.test", "t2.drs.test", "zz-probe.drs.test"]
         req = tls.request_dir()
     html = admin.page("/admin/settings/tls")
     assert "更換憑證" in html and "t2.drs.test" in html and "改回自簽憑證" in html
@@ -1441,7 +1444,7 @@ def test_portal_backup_excludes_keys_and_restore_wipes_sessions(portal_app, admi
     assert _rev(portal_app, "t1") == 3 and _rev(portal_app, "t2") == 2  # 沒有紀錄的專案也一定改變
     assert _audits(portal_app, "restore")
     r = admin.c.get("/admin/settings/backup")
-    assert r.status_code == 302 and "/admin" in r.headers["Location"]  # 工作階段已清除
+    assert r.status_code == 303 and r.headers["Location"] == "/admin"  # 工作階段已清除
 
 
 # ---------------------------------------------------------------- 系統資訊、版本紀錄
@@ -1473,10 +1476,10 @@ def test_projects_tab_and_delegations_overview(portal_app, admin):
     html = admin.page("/admin/settings/projects")
     assert "專案T1" in html and "名單版本" in html and 'data-label="金鑰"' in html
     assert portal_app.portal_keys["t1"].kid in html
-    assert '/admin/accounts?project=t1">1</a>' in html and "https://t1.drs.test/portal/start?bo=1" in html
+    assert '/admin/accounts?project=t1">1</a>' in html and 'href="/go/t1?bo=1"' in html
     html = admin.page("/admin/settings/delegations-overview")
     assert "代理權限屬於各專案的簽核流程，請到各專案設定。" in html
-    assert "https://t1.drs.test/portal/start?bo=1&amp;next=%2Fdelegations" in html
+    assert 'href="/go/t1?bo=1&amp;to=/delegations"' in html
 
 
 def test_mobile_layout(portal_app, admin):
@@ -1523,3 +1526,233 @@ def test_project_login_security_has_no_portal_fields(app):
 
     with app.app_context():
         assert security.settings_table() is security.SETTINGS
+
+
+# ---------------------------------------------------------------- 直接訪問轉到入口：乾淨的登入網址與登入後回原頁面
+
+
+def _ret(client):
+    with client.session_transaction() as sess:
+        return sess.get("login_return")
+
+
+def _follow(client, url, limit=10):
+    """跟著同一個入口內的轉址走；回傳 (最後的回應, 經過的 Location)。"""
+    seen = []
+    r = client.get(url)
+    while r.status_code in (301, 302, 303) and limit:
+        loc = r.headers["Location"]
+        seen.append(loc)
+        if loc.startswith("http") and not loc.startswith(PORTAL_TEST_URL):
+            break
+        r = client.get(loc[len(PORTAL_TEST_URL):] if loc.startswith(PORTAL_TEST_URL) else loc)
+        limit -= 1
+    return r, seen
+
+
+def test_go_not_logged_in_remembers_registered_project(portal_app):
+    anon = P(portal_app)
+    r = anon.c.get(f"/go/t1?n={N}&bo=0")
+    assert r.status_code == 303 and r.headers["Location"] == "/login"
+    ret = _ret(anon.c)
+    assert ret["k"] == "go" and ret["code"] == "t1" and ret["n"] == N and ret["bo"] is False
+    r = anon.c.get(f"/go/t1?n={N}&bo=1")
+    assert r.status_code == 303 and r.headers["Location"] == "/admin" and _ret(anon.c)["bo"] is True
+    other = P(portal_app)
+    assert other.c.get(f"/go/nosuch?n={N}&bo=0").status_code in (303, 404)
+    assert _ret(other.c) is None  # 沒有登記的專案：什麼都不記
+    # 卡片、Teams 連結（沒有 n）：to 只接受站內路徑
+    for to, kept in (("/reports/1", "/reports/1"), ("//evil.example", None), ("https://x.example/", None),
+                     ("/" + "a" * 600, None)):
+        c = P(portal_app)
+        r = c.c.get("/go/t1", query_string={"bo": "0", "to": to})
+        assert r.status_code == 303 and r.headers["Location"] == "/login"
+        assert _ret(c.c).get("to") == kept and "n" not in _ret(c.c)
+
+
+def test_go_login_return_after_login(portal_app):
+    _mk(portal_app, "wang.xiaoming", grants={"t1": ("second_line", False)})
+    b = P(portal_app)
+    b.c.get(f"/go/t1?n={N}&bo=0")
+    r = b.login("wang.xiaoming", front=True)
+    assert r.status_code == 302 and r.headers["Location"] in (f"/go/t1?n={N}&bo=0", f"/go/t1?bo=0&n={N}")
+    html = b.page(r.headers["Location"])
+    assert 'action="https://t1.drs.test/portal/enter"' in html and 'name="t"' in html
+    assert _ret(b.c) is None
+    # 登入失敗時保留，之後成功再回去
+    _mk(portal_app, "stopped", disabled=True)
+    b2 = P(portal_app)
+    b2.c.get(f"/go/t1?n={N}&bo=0")
+    assert b2.login("stopped", front=True).status_code == 200
+    assert _ret(b2.c) is not None
+    r = b2.login("wang.xiaoming", front=True)
+    assert r.status_code == 302 and r.headers["Location"].startswith("/go/t1?")
+
+
+def test_go_login_return_too_old_goes_to_cards(portal_app):
+    _mk(portal_app, "wang.xiaoming", grants={"t1": ("second_line", False)})
+    b = P(portal_app)
+    b.c.get(f"/go/t1?n={N}&bo=0")
+    with b.c.session_transaction() as sess:
+        ret = sess["login_return"]
+        ret["at"] -= 541
+        sess["login_return"] = ret
+    r = b.login("wang.xiaoming", front=True)
+    assert r.status_code == 302 and r.headers["Location"] == "/"
+
+
+def test_go_login_return_revalidated(portal_app):
+    """session 中的 login_return 被改成未登記的專案或外部路徑：一律不採用。"""
+    _mk(portal_app, "wang.xiaoming", grants={"t1": ("second_line", False)})
+    for ret, home in (({"k": "go", "code": "evil", "bo": False}, "/"),
+                      ({"k": "go", "code": "t1", "n": "short", "bo": False}, "/"),
+                      ({"k": "go", "code": "t1", "bo": False, "to": "//evil.example"}, "/go/t1?bo=0"),  # to 丟掉
+                      ({"k": "path", "path": "https://evil.example/"}, "/"),
+                      ({"k": "path", "path": "//evil.example"}, "/")):
+        b = P(portal_app)
+        b.page("/login")
+        with b.c.session_transaction() as sess:
+            sess["login_return"] = {**ret, "at": int(datetime.now().timestamp())}
+        r = b.login("wang.xiaoming", front=True)
+        assert r.status_code == 302 and r.headers["Location"] == home, ret
+
+
+def test_legacy_next_and_notice_codes(portal_app):
+    _mk(portal_app, "li.dahua", sa=True)
+    a = P(portal_app)
+    r = a.c.get("/admin?next=/portal/accounts")
+    assert r.status_code == 303 and r.headers["Location"] == "/admin"
+    assert _ret(a.c) == {"k": "path", "path": "/portal/accounts", "at": _ret(a.c)["at"]}
+    r = a.login("li.dahua")
+    assert r.status_code == 302 and r.headers["Location"] == "/portal/accounts"
+    c = P(portal_app)
+    r = c.c.get("/admin?next=https://evil.example/")
+    assert r.status_code == 303 and r.headers["Location"] == "/admin" and _ret(c.c) is None
+    for url, text in (("/login?bye=1", "已登出所有專案。"), ("/login?m=bye", "已登出所有專案。"),
+                      ("/login?m=fail", "登入連結無效或已過期，請重新進入。"),
+                      ("/admin?m=fail", "登入連結無效或已過期，請重新進入。")):
+        c = P(portal_app)
+        r = c.c.get(url)
+        bare = url.split("?")[0]
+        assert r.status_code == 303 and r.headers["Location"] == bare, url
+        assert text in c.page(bare)
+    # 不認得的代碼：照常顯示登入頁（不轉址、不顯示任何提示）
+    c = P(portal_app)
+    html = c.page("/login?m=https://evil.example/")
+    assert "已登出所有專案。" not in html and "登入連結無效" not in html
+    # 已登入：提示後到卡片
+    r = a.c.get("/login?m=bye")
+    assert r.status_code == 303 and r.headers["Location"] == "/"
+
+
+def test_login_forms_post_to_bare_url(portal_app):
+    c = P(portal_app)
+    c.c.get(f"/go/t1?n={N}&bo=0")
+    assert 'action="/login"' in c.page("/login")
+    assert 'action="/admin"' in c.page("/admin")
+
+
+def test_deep_link_chain_ends_on_clean_login(portal_app, project_portal_app):
+    """專案網址（沒有登入）→ 入口 /go → 入口登入頁：網址列最後是乾淨的 https://<網域>/login；登入後回到原頁面。"""
+    from urllib.parse import urlsplit
+
+    _mk(portal_app, "wang.xiaoming", grants={"t1": ("second_line", False)})
+    proj = project_portal_app.test_client()
+    r = proj.get("/reports/5?x=1")
+    assert r.status_code == 303
+    portal = P(portal_app)
+    last, seen = _follow(portal.c, r.headers["Location"][len(PORTAL_TEST_URL):])
+    assert last.status_code == 200 and seen[-1] == "/login"
+    assert f"{PORTAL_TEST_URL}{seen[-1]}" == f"{PORTAL_TEST_URL}/login"
+    r = portal.login("wang.xiaoming", front=True)
+    html = portal.page(r.headers["Location"])
+    token = re.search(r'name="t" value="([^"]+)"', html).group(1)
+    r = proj.post("/portal/enter", data={"t": token}, headers={"Origin": PORTAL_TEST_URL})
+    assert r.status_code == 303 and urlsplit(r.headers["Location"]).path == "/reports/5"
+    assert r.headers["Location"].endswith("/reports/5?x=1")
+    # /admin 開頭：停在乾淨的 /admin
+    proj2 = project_portal_app.test_client()
+    r = proj2.get("/admin/settings/backup")
+    last, seen = _follow(P(portal_app).c, r.headers["Location"][len(PORTAL_TEST_URL):])
+    assert last.status_code == 200 and seen[-1] == "/admin"
+
+
+def test_go_without_nonce_mints_start_pass(portal_app, project_portal_app):
+    """入口卡片 /go/<p>?bo=… → 專案 /portal/enter?g=<進入通行證> → 入口 /go?n=… → 進入票 → 專案首頁。"""
+    import base64
+    from urllib.parse import parse_qs, urlsplit
+
+    _mk(portal_app, "wang.xiaoming", grants={"t1": ("second_line", True)})
+    b = P(portal_app)
+    b.login("wang.xiaoming", front=True)
+    r = b.c.get("/go/t1", query_string={"bo": "0", "to": "/reports/1"})
+    assert r.status_code == 303 and r.headers["Location"].startswith("https://t1.drs.test/portal/enter?g=")
+    assert r.headers["Cache-Control"] == "no-store"
+    g = parse_qs(urlsplit(r.headers["Location"]).query)["g"][0]
+    payload = g.split(".")[2]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert set(claims) == {"typ", "iss", "aud", "iid", "iat", "exp", "jti", "bo", "next"}
+    assert claims["typ"] == "start" and claims["aud"] == "t1" and claims["iss"] == PORTAL_TEST_URL
+    assert claims["iid"] == PORTAL_TEST_IID and claims["exp"] - claims["iat"] <= 60
+    assert claims["bo"] is False and claims["next"] == "/reports/1"
+    assert len(_audits(portal_app, "project_enter")) == 1
+    # 專案接受通行證 → 回入口 /go?n= → 進入票（不再重複記錄 project_enter）
+    proj = project_portal_app.test_client()
+    r = proj.get(r.headers["Location"][len("https://t1.drs.test"):])
+    assert r.status_code == 303 and r.headers["Location"].startswith(f"{PORTAL_TEST_URL}/go/t1?n=")
+    html = b.page(r.headers["Location"][len(PORTAL_TEST_URL):])
+    token = re.search(r'name="t" value="([^"]+)"', html).group(1)
+    assert len(_audits(portal_app, "project_enter")) == 1
+    r = proj.post("/portal/enter", data={"t": token}, headers={"Origin": PORTAL_TEST_URL})
+    assert r.status_code == 303 and r.headers["Location"].endswith("/reports/1")
+    with project_portal_app.app_context():
+        from app.models import AuditLog
+
+        assert AuditLog.query.filter_by(action="suspicious_access").count() == 0
+    # 後台卡片：bo=1
+    r = b.c.get("/go/t1", query_string={"bo": "1"})
+    assert r.status_code == 303  # 一般身分登入入口：以後台身分要重新登入後台
+    assert r.headers["Location"] == "/admin"
+
+
+def test_go_falls_back_to_start_for_v52_project(portal_app):
+    """入口先升級（文件的順序）、專案還是 v5.2（沒有回報 start_pass）：卡片與後台連結用專案的 /portal/start，
+    不送專案不認得的進入通行證（v5.2 的 GET /portal/enter 回 405）。"""
+    reg, keys = portal_app.registry_dir, portal_app.portal_keys
+    write_fragment(reg, "t1", registry_fragment("t1", keys["t1"].kid, version="5.2.3", features=[]))
+    _mk(portal_app, "wang.xiaoming", grants={"t1": ("second_line", True)})
+    b = P(portal_app)
+    b.login("wang.xiaoming")
+    r = b.c.get("/go/t1", query_string={"bo": "1", "to": "/delegations"})
+    assert r.status_code == 303
+    assert r.headers["Location"] == "https://t1.drs.test/portal/start?bo=1&next=%2Fdelegations"
+    assert _audits(portal_app, "project_enter") == []  # 進入紀錄在簽發進入票那一步
+    r = b.c.get("/go/t1", query_string={"bo": "0"})
+    assert r.headers["Location"] == "https://t1.drs.test/portal/start?bo=0"
+    # 回報 start_pass 的專案（v5.3 起）：進入通行證
+    write_fragment(reg, "t1", registry_fragment("t1", keys["t1"].kid))
+    r = b.c.get("/go/t1", query_string={"bo": "0"})
+    assert r.headers["Location"].startswith("https://t1.drs.test/portal/enter?g=")
+
+
+def test_portal_info_reports_start_pass(project_portal_app):
+    from app.portal import registry
+
+    r = project_portal_app.test_cli_runner().invoke(args=["portal-info"])
+    data = json.loads(r.output.strip().splitlines()[-1])
+    assert data["features"] == ["start_pass"]
+    assert registry.parse("t1", {**data, "code": "t1", "url": "https://t1.drs.test"}).start_pass
+    with pytest.raises(registry.RegistryError):
+        registry.parse("t1", {**data, "code": "t1", "url": "https://t1.drs.test", "features": ["Bad-Feature"]})
+
+
+def test_login_pages_csp_allow_project_redirect(portal_app):
+    """登入表單送出 → /go/<專案>?bo=&to=（沒有 n）→ 303 專案的 /portal/enter?g=：瀏覽器對表單送出後的轉址也檢查
+    form-action，所以入口的頁面允許 https://*.<入口網域>（只有這個網域）；交接頁仍由 /go 自己指定只允許該專案。"""
+    from conftest import PORTAL_TEST_DOMAIN
+
+    for url in ("/login", "/admin"):
+        r = P(portal_app).c.get(url)
+        assert r.status_code == 200
+        fa = r.headers["Content-Security-Policy"].split("form-action", 1)[1].split(";", 1)[0].split()
+        assert fa == ["'self'", f"https://*.{PORTAL_TEST_DOMAIN}"]

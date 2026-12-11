@@ -59,6 +59,9 @@
   {% if per_day|length > 1 %}
   <p class="hint">每天筆數：{% for d, n in per_day %}<a href="{{ url_for('views.audit', date_from=d.isoformat(), date_to=d.isoformat(), action=f.action, actor=f.actor, target=f.target, q=f.q) }}">{{ d.strftime('%m-%d') }}（{{ n }}）</a>{{ '、' if not loop.last }}{% endfor %}</p>
   {% endif %}
+  {% if f.action == 'suspicious_access' %}
+  <p class="hint">來源 IP 為 nginx 看到的連線位址；經過 NAT/負載平衡時是該設備的位址。</p>
+  {% endif %}
   <div class="table-scroll"><table class="list audit">
     <colgroup><col class="c-time"><col class="c-act"><col class="c-who"><col class="c-target"><col></colgroup>
     <tr><th>時間</th><th>動作</th><th>操作者</th><th>對象</th><th>內容</th></tr>

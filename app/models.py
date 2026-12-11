@@ -565,6 +565,24 @@ class RescueToken(db.Model):
     issued_by = db.Column(db.String(64))
 
 
+class GateHit(db.Model):
+    """直接訪問的記錄節流（app/access_gate.py）：同一來源（IPv4 位址；IPv6 的 /64）、同一種紀錄每 10 分鐘只寫一筆稽核，
+    其餘次數累計在 suppressed、不同的路徑記在 sample，維護服務在視窗結束後補一筆「合併記錄」。ip="*" 是超過每分鐘
+    上限的總計（sample 是部分來源與路徑）。action="entry_ok" 是「這個來源 30 天內曾正常進入」（不是稽核紀錄，
+    用來區分重送登入標記的來源）。專案與入口的資料庫都有（入口記錄未知子網域）。"""
+
+    id = db.Column(db.Integer, primary_key=True)
+    ip = db.Column(db.String(64), nullable=False)
+    action = db.Column(db.String(24), nullable=False)
+    window_start = db.Column(db.DateTime, nullable=False)
+    last_at = db.Column(db.DateTime, nullable=False)
+    suppressed = db.Column(db.Integer, default=0, server_default="0", nullable=False)
+    flushed = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)
+    sample = db.Column(db.String(500), default="", server_default="", nullable=False)
+
+    __table_args__ = (db.Index("ix_gate_hit_ip_action_window", "ip", "action", "window_start"),)
+
+
 class AuditLog(db.Model):
     """不隨日報刪除的稽核紀錄：刪除日報、角色變更。"""
 
