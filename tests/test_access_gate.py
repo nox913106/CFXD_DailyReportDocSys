@@ -249,7 +249,7 @@ def test_throttle_and_flush(papp):
         assert access_gate.flush(datetime.now() + timedelta(minutes=11)) == 1
         assert access_gate.flush(datetime.now() + timedelta(minutes=12)) == 0  # 只補一次
     summary = _audits(papp, "suspicious_access")[-1]
-    assert summary[0] == IP and "另有 4 次（合併記錄）" in summary[1]
+    assert summary[0] == IP and "（合併記錄）：來源 " in summary[1] and "另有 4 次" in summary[1]
     # 每分鐘上限：30 個不同來源各一筆，其餘只計數，合併時補一筆
     with _ctx(papp):
         GateHit.query.delete()
@@ -949,3 +949,22 @@ def test_static_vendor_cache_and_cheap_favicon(papp, portal_browser):
     finally:
         event.remove(engine, "before_cursor_execute", listener)
     assert r.status_code == 200 and stmts == []
+
+
+def test_self_source_is_marked(papp):
+    """來源是本主機（IP 備援網址的 IP 或本機迴路）時，紀錄加註「（本主機）」；合併記錄寫明「來源」。"""
+    from app import access_gate
+
+    papp.config["DR_IP_URL"] = "https://192.0.2.10:11443"
+    papp.test_client().get("/reports", environ_base={"REMOTE_ADDR": "192.0.2.10"})
+    papp.test_client().get("/reports", environ_base={"REMOTE_ADDR": "198.51.100.20"})
+    rows = dict(_audits(papp, "suspicious_access"))
+    assert "來源 192.0.2.10（本主機）" in rows["192.0.2.10"]
+    assert "來源 198.51.100.20；" in rows["198.51.100.20"] and "本主機" not in rows["198.51.100.20"]
+    for _ in range(3):
+        papp.test_client().get("/reports", environ_base={"REMOTE_ADDR": "192.0.2.10"})
+    with _ctx(papp):
+        assert access_gate.flush(datetime.now() + timedelta(minutes=11)) == 1
+    t, d = _audits(papp, "suspicious_access")[-1]
+    assert t == "192.0.2.10" and d.startswith("疑似異常連線（合併記錄）：來源 192.0.2.10（本主機） 在 ")
+    assert "另有 3 次" in d

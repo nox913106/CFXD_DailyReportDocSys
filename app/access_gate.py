@@ -345,7 +345,7 @@ def request_detail(action, reason, host=None):
     ua = clean(request.headers.get("User-Agent") or "", 120) or "—"
     q = "（含查詢字串）" if request.query_string else ""
     text = (f"{LABELS[action]}：{reason}；{clean(request.method, 16)} {clean_path(request.path)}{q}；"
-            f"來源 {security.client_ip()}；瀏覽器 {ua}；來自 {ref}")
+            f"來源 {security.client_ip()}{self_note(security.client_ip())}；瀏覽器 {ua}；來自 {ref}")
     if host:
         text += f"；主機 {clean(host, 100)}"
     if naming.via_ip():  # DNS 失效時的 IP 備援入口（https://<IP>:<連接埠>/）
@@ -482,6 +482,29 @@ def known_source(ip, now=None):
         return False
 
 
+def self_ips():
+    """本主機自己的位址（IP 備援網址的 IP、本機迴路）：驗收腳本、健康檢查等從主機本身送出的請求。"""
+    from urllib.parse import urlsplit
+
+    out = {"127.0.0.1", "::1"}
+    for u in (naming.ip_url(), naming.portal_ip_url()):
+        try:
+            h = urlsplit(u).hostname if u else None
+        except ValueError:
+            h = None
+        if h:
+            out.add(h)
+    return out
+
+
+def self_note(ip):
+    """來源是本主機時加註（例如驗收腳本、健康檢查），避免誤以為沒有記到真正的來源。"""
+    try:
+        return "（本主機）" if ip in self_ips() else ""
+    except Exception:  # noqa: BLE001 — 只是加註
+        return ""
+
+
 def flush(now=None):
     """維護服務每輪：視窗已結束、有累計次數的補一筆合併紀錄（列出合併期間不同的路徑或來源）；
     清除 2 天前的節流資料（正常進入的來源保留 30 天）。回傳寫入筆數。"""
@@ -500,7 +523,7 @@ def flush(now=None):
             if sample:
                 detail += f"；來源與路徑（部分）：{sample}"
         else:
-            detail = f"{label}：{r.ip} 在 {span} 另有 {r.suppressed} 次（合併記錄）"
+            detail = f"{label}（合併記錄）：來源 {r.ip}{self_note(r.ip)} 在 {span} 另有 {r.suppressed} 次"
             if sample:
                 detail += f"；路徑：{sample}"
         db.session.add(AuditLog(action=r.action, actor_id=None, target=r.ip, detail=detail[:500], created_at=now))

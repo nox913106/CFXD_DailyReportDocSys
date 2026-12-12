@@ -113,7 +113,7 @@ def test_throttled_like_projects(portal_app, ulog):
     with portal_app.app_context():
         assert GateHit.query.filter_by(ip="203.0.113.7").one().suppressed == 19
         access_gate.flush(datetime.now() + timedelta(minutes=11))
-    assert "203.0.113.7 在" in _rows(portal_app)[-1][1] and "另有 19 次（合併記錄）" in _rows(portal_app)[-1][1]
+    assert "203.0.113.7 在" in _rows(portal_app)[-1][1] and "（合併記錄）：來源 203.0.113.7 在" in _rows(portal_app)[-1][1] and "另有 19 次" in _rows(portal_app)[-1][1]
 
 
 def test_missing_file_and_limits(portal_app, ulog):

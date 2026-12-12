@@ -78,7 +78,7 @@ def _detail(d, host, note=""):
     ua = access_gate.clean(str(d.get("ua") or ""), 120) or "—"
     method = access_gate.clean(str(d.get("m") or "?"), 16)
     text = (f"{access_gate.LABELS[access_gate.SUSPICIOUS]}：未知子網域 {host}{note}；{method} "
-            f"{access_gate.clean_path(path) or '?'}{'（含查詢字串）' if query else ''}；來源 {ip}；瀏覽器 {ua}；來自 —；"
+            f"{access_gate.clean_path(path) or '?'}{'（含查詢字串）' if query else ''}；來源 {ip}{access_gate.self_note(ip)}；瀏覽器 {ua}；來自 —；"
             f"主機 {host}")
     what = f"{method} {host}{access_gate.clean_path(path)}"[:120]
     return ip, text[:500], what

@@ -34,7 +34,7 @@
           {% for u in actors %}
           <option value="{{ u.id }}" {{ 'selected' if f.actor == u.id|string }}>{{ u.name }}（{{ u.username }}）</option>
           {% endfor %}
-          <option value="{{ cmd }}" {{ 'selected' if f.actor == cmd }}>指令（主機上執行）</option>
+          <option value="{{ cmd }}" {{ 'selected' if f.actor == cmd }}>系統（主機指令、排程、未登入的連線）</option>
         </select></label>
       <label>對象（包含）<input name="target" value="{{ f.target }}" placeholder="文件編號、帳號…"></label>
       <label>內容（包含）<input name="q" value="{{ f.q }}" placeholder="關鍵字"></label>
@@ -72,7 +72,7 @@
     {% endif %}
     <tr><td>{{ l.created_at.strftime('%H:%M:%S') }}</td>
       <td>{{ audit_labels.get(l.action, l.action) }}</td>
-      <td>{{ l.actor.name if l.actor else ('（未登入）' if l.action == 'login_fail' else '指令') }}</td><td>{{ l.target }}</td><td>{{ l.detail }}</td></tr>
+      <td>{{ l.actor.name if l.actor else ('（未登入）' if l.action in ('login_fail', 'suspicious_access', 'session_expired') else '系統') }}</td><td>{{ l.target }}</td><td>{{ l.detail }}</td></tr>
     {% else %}<tr><td colspan="5" class="hint">這個條件沒有稽核紀錄。</td></tr>{% endfor %}
   </table></div>
   {% if pages > 1 %}

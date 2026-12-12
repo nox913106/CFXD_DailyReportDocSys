@@ -5,6 +5,7 @@ CSRF 保持開啟，從頁面抓 token，順便驗證每個表單都有帶 token
 """
 
 import io
+import os
 import re
 from datetime import date
 
@@ -589,6 +590,16 @@ def test_local_admin(app):
     assert "000777" in html and "erin" not in html.split("共 ")[1]
     html = b.get(f"/admin/audit?date_from={today - _td(days=60)}&date_to={today}&actor=__cmd__")
     assert "zed" in html and "000777" not in html
+    assert "<td>系統</td><td>zed</td>" in html  # 沒有登入帳號的紀錄（主機指令、排程）
+    with app.app_context():
+        db.session.add(AuditLog(action="suspicious_access", actor_id=None, target="198.51.100.9",
+                                detail="疑似異常連線：沒有 cookie；GET /；來源 198.51.100.9"))
+        db.session.commit()
+    assert "<td>（未登入）</td><td>198.51.100.9</td>" in b.get("/admin/audit?action=suspicious_access")
+    # 動作欄可以換行，不會蓋到操作者欄（例如「平台管理員（個別指定）」）
+    css = open(os.path.join(app.static_folder, "style.css"), encoding="utf-8").read()
+    assert "table.audit td:nth-child(2) { white-space: nowrap" not in css
+    assert "table.audit td:first-child, table.audit td:nth-child(2)" not in css
     html = b.get(f"/admin/audit?date_from={today - _td(days=60)}&date_to={today}&actor={sid}")
     assert "zed" not in html.split("共 ")[1] and "000777" in html
     assert "日期格式不正確" in b.get("/admin/audit?date_from=2026-13-01")
