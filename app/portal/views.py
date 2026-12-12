@@ -364,7 +364,8 @@ def accounts():
 
     projs = registry.projects()
     f = {"project": request.args.get("project") or "", "role": request.args.get("role") or "",
-         "pending": request.args.get("pending") == "1", "disabled": request.args.get("disabled") == "1"}
+         "pending": request.args.get("pending") == "1", "disabled": request.args.get("disabled") == "1",
+         "platform": request.args.get("platform") == "1"}
     all_grants = {}
     for gr in PortalGrant.query.all():
         all_grants.setdefault(gr.user_id, {})[gr.project] = gr
@@ -376,12 +377,18 @@ def accounts():
             continue
         if f["disabled"] and u.disabled_at is None:
             continue
+        platform, cell = grants.platform_admin_label(u), _platform_cell(u)
+        # 平台管理員（任何來源）；與專案的角色無關，可以和其他條件同時使用。依「平台管理員」欄判斷，與畫面一致
+        # （舊版留下的保留 admin 列即使殘留 platform_admin 也是唯讀的「—」，與 grants.platform_admins() 相同不算）
+        if f["platform"] and cell not in ("emergency", "admin"):
+            continue
         if f["project"] and f["project"] not in ug and not grants.is_emergency(u):
             continue
         if f["role"] and not any(gr.role == f["role"] for gr in ug.values()) and not (f["role"] == "admin" and grants.is_emergency(u)):
             continue
         rows.append({"u": u, "grants": ug, "pending": u.id in pending_ids, "emergency": grants.is_emergency(u),
-                     "platform": grants.platform_admin_label(u)})
+                     "platform": platform, "platform_cell": cell,
+                     "platform_off": _disabled_platform_note(u)})
     rows.sort(key=lambda r: not r["pending"])
     pending = [r for r in rows if r["pending"]]
     roles = {}
@@ -391,6 +398,25 @@ def accounts():
     return render_template("accounts.html", tab="users", rows=rows, projects=projs, f=f, pending=pending,
                            pending_total=len(pending_ids), roles=roles, local_accounts=local_accounts(),
                            min_pw=MIN_PASSWORD)
+
+
+def _platform_cell(u):
+    """帳號管理清單「平台管理員」欄的顯示方式（與專案欄的「系統管理員」相同的做法）：
+    emergency（平台緊急帳號，純文字）、readonly（停用或保留的帳號，不能設定）、
+    admin（平台管理員：連到帳號頁的設定）、assign（可以指派：連到帳號頁的設定）。
+    平台管理員與任何專案的權限無關：沒有專案權限、預先建立、還沒登入過的 AD 帳號都可以指派。"""
+    if grants.is_emergency(u):
+        return "emergency"
+    if u.disabled_at is not None or u.password_hash or u.kind == "local" or u.role == "admin":
+        return "readonly"
+    return "admin" if grants.is_platform_admin(u) else "assign"
+
+
+def _disabled_platform_note(u):
+    """停用的帳號仍保留的平台管理員來源（啟用後恢復個別指定；群組來源在下次 AD 登入重新判斷）。"""
+    if u.disabled_at is None:
+        return ""
+    return "個別指定（已停用）" if u.platform_admin else "AD 群組（已停用）" if u.sys_admin else ""
 
 
 @bp.get("/admin/accounts/<int:uid>")
@@ -413,7 +439,14 @@ def account(uid):
     return render_template("account_detail.html", tab="users", u=u, projects=projs, grants=ug, sessions=sessions,
                            last=last, audits=audits, ref=security.session_ref, my_sid=session.get(SID),
                            emergency=grants.is_emergency(u), platform=grants.platform_admin_label(u),
-                           sources=grants.platform_admin_sources(u))
+                           sources=grants.platform_admin_sources(u), open_sec=_open_section(projs))
+
+
+def _open_section(projs):
+    """帳號管理清單的連結（?open=platform 或 ?open=p-<專案>）：直接展開那一區的設定表單（伺服器端，不用頁內腳本）。"""
+    want = request.args.get("open") or ""
+    allowed = {"platform"} | {f"p-{p.code}" for p in projs}
+    return want if want in allowed else ""
 
 
 SELF_REMOVE = ("不能取消自己的個別指定（避免把自己鎖在入口後台外面）。請由另一位平台管理員操作，"
@@ -435,21 +468,23 @@ def account_platform_admin(uid):
         abort(400)
     on = request.form.get("on") == "1"
     back = redirect(url_for("portal.account", uid=u.id) + "#platform")
+    # 失敗時回到帳號頁並保持設定表單展開（例如身分確認的密碼打錯），成功或沒有變更時收合
+    fail = redirect(url_for("portal.account", uid=u.id, open="platform") + "#platform")
     if bool(u.platform_admin) == on:
         flash(f"{u.name} {'已經是' if on else '不是'}個別指定的平台管理員。", "success")
         return back
     if not on and u.id == current_user.id:
         flash(SELF_REMOVE, "error")
-        return back
+        return fail
     try:
         grants.check_platform_admin(u, on)
     except grants.GrantError as e:
         flash(str(e), "error")
-        return back
+        return fail
     err = _reauth("設為平台管理員" if on else "取消平台管理員")
     if err:
         flash(err, "error")
-        return back
+        return fail
     text = grants.set_platform_admin(u, on, current_user)
     db.session.commit()
     flash(f"{u.name}：{text}。", "success")
@@ -471,26 +506,28 @@ def grant_set():
         gr = PortalGrant.query.filter_by(user_id=user.id, project=proj.code).first()
         sa = bool(gr and gr.sys_admin)
     anchor = f"#p-{proj.code}"
+    # 失敗時回到帳號頁並保持這個專案的設定表單展開（例如身分確認的密碼打錯）；成功時收合
+    fail = redirect(url_for("portal.account", uid=user.id, open=f"p-{proj.code}") + anchor)
     try:
         old, new = grants.check_change(user, proj, role, sa)
     except grants.GrantError as e:
         flash(str(e), "error")
-        return _back(user if "sa" in request.form else None, anchor)
+        return fail if "sa" in request.form else _back(None, anchor)
     if old == new:
         return _back(None if "sa" not in request.form else user, anchor)
     if grants.sa_changed(old, new):
         if "auth_password" not in request.form:
             flash("變更系統管理員需要再次確認身分，請在帳號頁面操作。", "error")
-            return redirect(url_for("portal.account", uid=user.id) + anchor)
+            return fail
         err = _reauth("變更系統管理員")
         if err:
             flash(err, "error")
-            return redirect(url_for("portal.account", uid=user.id) + anchor)
+            return fail
     if (grants.sa_removed(old, new) and proj.portal_mode and grants.other_sys_admins(proj, user.id) == 0
             and request.form.get("confirm_no_sa") != "1"):
         flash(f"這是 {proj.name} 最後一位系統管理員。確定要移除時，請勾選「我了解 {proj.name} 將沒有系統管理員"
               "（只能由平台緊急帳號或主機指令管理）」。", "error")
-        return redirect(url_for("portal.account", uid=user.id) + anchor)
+        return fail
     text = grants.apply(user, proj, new, current_user)
     db.session.commit()
     if text:

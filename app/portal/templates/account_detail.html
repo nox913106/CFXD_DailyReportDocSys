@@ -38,9 +38,10 @@
 
 <section class="card" id="platform">
   <h3>平台管理員</h3>
-  <p class="hint">平台管理員可以使用入口後台（帳號管理、AD 驗證等）。來源有三種，任一種成立就是平台管理員：
+  <p class="hint">平台管理員可以使用入口後台（帳號管理、AD 驗證等）；帳號的權限只由平台管理員管理。來源有三種，任一種成立就是平台管理員：
     平台緊急帳號（本機帳號）、平台管理員群組（AD，每次 AD 登入時依群組判斷）、個別指定（在這裡或主機指令設定，群組的判斷不會清除）。
-    平台管理員身分不影響各專案的權限。</p>
+    平台管理員與各專案的角色、系統管理員互相獨立、不會衝突：指派或取消平台管理員不改變任何專案的權限，
+    沒有專案權限的帳號也可以指派；同一個帳號可以同時是平台管理員並在多個專案各有角色或是系統管理員。</p>
   <table class="list kv">
     <tr><th>目前</th><td>{{ platform or '不是平台管理員' }}</td></tr>
     {% if emergency or u.password_hash %}
@@ -60,7 +61,7 @@
     {% elif u.disabled_at and not u.platform_admin %}
     <p class="hint">帳號已停用，請先啟用帳號再設為平台管理員。</p>
     {% else %}
-    <details><summary>{{ '取消平台管理員（個別指定）' if u.platform_admin else '設為平台管理員' }}</summary>
+    <details {{ 'open' if open_sec == 'platform' }}><summary>{{ '取消平台管理員（個別指定）' if u.platform_admin else '設為平台管理員' }}</summary>
       <form method="post" action="{{ url_for('portal.account_platform_admin', uid=u.id) }}" class="stack">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="on" value="{{ '0' if u.platform_admin else '1' }}">
@@ -79,6 +80,7 @@
   <h3>專案權限</h3>
   {% if emergency %}<p>平台緊急帳號以系統管理員（本機緊急帳號）身分進入每個專案，不需要設定。</p>
   {% else %}
+  <p class="hint">每個專案各自設定角色與系統管理員（規則相同），與平台管理員互不影響。</p>
   <table class="list">
     <tr><th>專案</th><th>角色</th><th>系統管理員</th><th>最後進入</th></tr>
     {% for p in projects %}{% set gr = grants.get(p.code) %}{% set sa = gr and p.effective_sa(gr.role, gr.sys_admin) %}
@@ -96,7 +98,7 @@
           <noscript><button type="submit" class="secondary small">儲存</button></noscript>
         </form>{% endif %}</td>
       <td>{% if gr and gr.role in p.admin_eligible_roles and not u.disabled_at %}
-        <details><summary>{{ '✔ 系統管理員（移除）' if sa else '指派系統管理員' }}</summary>
+        <details {{ 'open' if open_sec == 'p-' ~ p.code }}><summary>{{ '✔ 系統管理員（移除）' if sa else '指派系統管理員' }}</summary>
           <form method="post" action="{{ url_for('portal.grant_set') }}" class="stack">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="user_id" value="{{ u.id }}"><input type="hidden" name="project" value="{{ p.code }}">

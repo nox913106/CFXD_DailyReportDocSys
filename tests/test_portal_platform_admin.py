@@ -4,11 +4,14 @@
 (c) 個別指定（platform_admin，群組的判斷永遠不清除）。這裡測：權限判斷與來源標示、AD 登入與群組變更不清除 (c)、
 取消 (c) 撤銷入口工作階段、帳號管理的設定 / 取消（身分確認、防自鎖、緊急帳號與停用帳號、預先建立的帳號）、
 主機指令 platform-admin add / remove / list（專案拒絕）、健康檢查、「只限平台管理員」說明頁。
+v5.6.0：帳號管理清單的「平台管理員」欄（與專案欄的系統管理員相同做法）、篩選、平台管理員與專案權限互不衝突。
 """
+
+import re
 
 import pytest
 
-from test_portal_app import G1, G2, P, _audits, _ctx, _enable, _fake_ad, _mk, _queued, _user
+from test_portal_app import G1, G2, P, _audits, _ctx, _enable, _fake_ad, _grant, _mk, _queued, _rev, _user
 
 ADD_CMD = "sudo rallydrs portal platform-admin add &lt;帳號&gt;"
 
@@ -624,3 +627,274 @@ def test_cli_add_precreate_race_is_a_clear_error(portal_app, monkeypatch):
     assert "Traceback" not in r.output and not _user(portal_app, "wang.xiaoming").platform_admin
     r = portal_app.test_cli_runner().invoke(args=["platform-admin", "add", "wang.xiaoming"])
     assert r.exit_code == 0 and _user(portal_app, "wang.xiaoming").platform_admin
+
+
+# ---------------------------------------------------------------- v5.6.0 帳號管理清單的「平台管理員」欄、身分互不衝突
+
+
+def _cell(html, uid, col="platform"):
+    m = re.search(r'id="c-%d-%s">(.*?)</td>' % (uid, col), html, re.S)
+    assert m, (uid, col)
+    return m.group(1)
+
+
+def _link(uid, sec="platform"):
+    return f'href="/admin/accounts/{uid}?open={sec}#{sec}"'
+
+
+def test_list_platform_column_per_account_type(portal_app, ind_admin):
+    em = _mk(portal_app, "platform-admin", local=True)
+    grp = _mk(portal_app, "grp.only", sa=True)
+    both = _mk(portal_app, "both", sa=True)
+    _set_flag(portal_app, "both")
+    me = _user(portal_app, "chen.yi").id
+    member = _mk(portal_app, "wang.xiaoming", grants={"t1": ("first_line", False)})
+    nobody = _mk(portal_app, "nobody")
+    dis = _mk(portal_app, "ind.disabled", disabled=True)
+    _set_flag(portal_app, "ind.disabled")
+    dis2 = _mk(portal_app, "old.user", disabled=True, grants={"t1": ("viewer", False)})
+    reserved = _mk(portal_app, "rowadmin", role="admin")
+    ind_admin.page("/admin/accounts")
+    ind_admin.post("/admin/accounts/precreate", {"username": "li.dahua", "display_name": "李大華"})
+    pre = _user(portal_app, "li.dahua").id
+    html = ind_admin.page("/admin/accounts")
+    # 平台緊急帳號：純文字
+    c = _cell(html, em)
+    assert "平台緊急帳號" in c and "href" not in c
+    # 停用的帳號、保留的 admin 列：唯讀，沒有連結
+    c = _cell(html, dis)
+    assert "個別指定（已停用）" in c and "href" not in c
+    for uid in (dis2, reserved):
+        c = _cell(html, uid)
+        assert "—" in c and "href" not in c, uid
+    # AD 帳號是平台管理員：與專案欄相同的「系統管理員」標籤樣式，連到帳號頁的設定，附來源
+    for uid, src in ((grp, "AD 群組"), (me, "個別指定"), (both, "AD 群組、個別指定")):
+        c = _cell(html, uid)
+        assert f'<a class="sev sev-info" {_link(uid)}>平台管理員</a>' in c and f">{src}<" in c, uid
+        assert "指派平台管理員" not in c
+    # 其他 AD 帳號（有專案權限、沒有任何專案權限 = 等待開通、預先建立還沒登入過）：「指派平台管理員」
+    for uid in (member, nobody, pre):
+        c = _cell(html, uid)
+        assert f'<a class="hint small" {_link(uid)}>指派平台管理員</a>' in c and "sev-info" not in c, uid
+    # 專案欄的標籤 / 連結也直接展開那一區
+    assert _link(member, "p-t1") not in html  # 一線使用者不能擔任系統管理員：沒有連結
+    # 說明文字
+    assert "帳號的權限統一由平台管理員在這裡管理" in html and "互相獨立、不會衝突" in html
+    assert "身分互不衝突" in html and "之後新增的專案" in html
+
+
+def test_list_link_opens_platform_form(portal_app, ind_admin):
+    uid = _mk(portal_app, "wang.xiaoming", name="王小明")  # 沒有任何專案權限
+    html = ind_admin.page("/admin/accounts")
+    assert _link(uid) in _cell(html, uid)
+    # 從清單的連結開啟：設定表單直接展開（伺服器端，不用頁內腳本）
+    html = ind_admin.page(f"/admin/accounts/{uid}?open=platform")
+    m = re.search(r'<details([^>]*)><summary>設為平台管理員</summary>\s*<form method="post" action="([^"]+)"', html)
+    assert m and m.group(1).strip() == "open" and m.group(2) == f"/admin/accounts/{uid}/platform-admin"
+    assert "沒有專案權限的帳號也可以指派" in html
+    # 一般開啟帳號頁、不認得的值：維持收合
+    for url in (f"/admin/accounts/{uid}", f"/admin/accounts/{uid}?open=bogus"):
+        m = re.search(r'<details([^>]*)><summary>設為平台管理員</summary>', ind_admin.page(url))
+        assert m and m.group(1).strip() == "", url
+    ind_admin.post(f"/admin/accounts/{uid}/platform-admin", {"on": "1", **ind_admin.reauth("chen.yi")})
+    assert _user(portal_app, "wang.xiaoming").platform_admin
+    html = ind_admin.page("/admin/accounts")
+    assert "平台管理員</a>" in _cell(html, uid)
+    # 取消也從同一個連結：表單展開
+    html = ind_admin.page(f"/admin/accounts/{uid}?open=platform")
+    assert re.search(r'<details open><summary>取消平台管理員（個別指定）</summary>', html)
+    # 專案的系統管理員連結：展開那個專案的表單
+    sid = _mk(portal_app, "li.dahua", grants={"t1": ("file_manager", True), "t2": ("second_line", False)})
+    html = ind_admin.page("/admin/accounts")
+    assert f'<a class="sev sev-info" {_link(sid, "p-t1")}>系統管理員</a>' in _cell(html, sid, "t1")
+    assert f'<a class="hint small" {_link(sid, "p-t2")}>指派系統管理員</a>' in _cell(html, sid, "t2")
+    html = ind_admin.page(f"/admin/accounts/{sid}?open=p-t2")
+    assert re.search(r'<details open><summary>指派系統管理員</summary>', html)
+    assert re.search(r'<details ><summary>✔ 系統管理員（移除）</summary>', html)
+
+
+def test_list_platform_filter(portal_app, ind_admin):
+    em = _mk(portal_app, "platform-admin", local=True)
+    grp = _mk(portal_app, "grp.only", sa=True, grants={"t1": ("viewer", False)})
+    me = _user(portal_app, "chen.yi").id
+    member = _mk(portal_app, "wang.xiaoming", grants={"t1": ("viewer", False)})
+    nobody = _mk(portal_app, "nobody")
+    dis = _mk(portal_app, "ind.disabled", disabled=True)
+    _set_flag(portal_app, "ind.disabled")
+    html = ind_admin.page("/admin/accounts?platform=1")
+    assert 'name="platform" value="1" checked' in html
+    shown = {int(x) for x in re.findall(r'id="c-(\d+)-platform"', html)}
+    assert shown == {em, grp, me}
+    assert member not in shown and nobody not in shown and dis not in shown
+    # 與其他篩選同時使用
+    html = ind_admin.page("/admin/accounts?platform=1&project=t1&role=viewer")
+    assert {int(x) for x in re.findall(r'id="c-(\d+)-platform"', html)} == {grp}
+    html = ind_admin.page("/admin/accounts?platform=1&role=admin")
+    assert {int(x) for x in re.findall(r'id="c-(\d+)-platform"', html)} == {em}
+    html = ind_admin.page("/admin/accounts")
+    assert 'name="platform" value="1" >' in html
+    assert {em, grp, me, member, nobody} <= {int(x) for x in re.findall(r'id="c-(\d+)-platform"', html)}
+
+
+def test_platform_admin_and_project_roles_coexist(portal_app, ind_admin):
+    """同一個帳號同時是平台管理員、t1 的系統管理員、t2 的其他角色：清單與帳號頁同時顯示，互不影響。"""
+    uid = _mk(portal_app, "wang.xiaoming", name="王小明", grants={"t1": ("file_manager", True), "t2": ("viewer", False)})
+    _set_flag(portal_app, "wang.xiaoming")
+    html = ind_admin.page("/admin/accounts")
+    assert "平台管理員</a>" in _cell(html, uid) and ">個別指定<" in _cell(html, uid)
+    t1 = _cell(html, uid, "t1")
+    assert re.search(r'<option value="file_manager" selected>', t1) and "系統管理員</a>" in t1
+    t2 = _cell(html, uid, "t2")
+    assert re.search(r'<option value="viewer" selected>', t2) and "系統管理員" not in t2.split("</select>")[1]
+    row = html.split(f'id="c-{uid}-platform"')[1].split("</tr>")[0]
+    assert "正常" in row and "等待開通" not in row
+    html = ind_admin.page(f"/admin/accounts/{uid}")
+    assert "<tr><th>目前</th><td>個別指定</td></tr>" in html
+    assert "✔ 系統管理員（移除）" in html and 'value="viewer" selected' in html
+    gid = _mk(portal_app, "grp.both", sa=True, grants={"t2": ("second_line", True)})  # AD 群組 + t2 系統管理員
+    html = ind_admin.page("/admin/accounts")
+    assert ">AD 群組<" in _cell(html, gid) and "系統管理員</a>" in _cell(html, gid, "t2")
+    assert re.search(r'<option value="" selected>無權限</option>', _cell(html, gid, "t1"))
+
+
+def test_platform_admin_without_project_role_is_not_pending_but_has_no_project_access(portal_app, ind_admin):
+    from app.portal import grants, registry
+
+    uid = _mk(portal_app, "wang.xiaoming")
+    nobody = _mk(portal_app, "nobody")
+    _set_flag(portal_app, "wang.xiaoming")
+    html = ind_admin.page("/admin/accounts")
+    pend = html.split('id="pending"')[1].split("</div>")[0]
+    assert "nobody" in pend and "wang.xiaoming" not in pend  # 等待開通：只列還沒有任何身分的帳號
+    for code in ("t1", "t2"):
+        assert re.search(r'<option value="" selected>無權限</option>', _cell(html, uid, code)), code
+        assert "系統管理員" not in _cell(html, uid, code).split("</select>")[1]
+    row = html.split(f'id="c-{uid}-platform"')[1].split("</tr>")[0]
+    assert "等待開通" not in row and "正常" in row
+    assert "等待開通" in html.split(f'id="c-{nobody}-platform"')[1].split("</tr>")[0]
+    with _ctx(portal_app):
+        from app import db
+        from app.models import User
+
+        u = db.session.get(User, uid)
+        assert all(grants.entry_for(u, p) is None for p in registry.projects())  # 平台管理員不給專案權限
+
+
+def test_platform_admin_and_grants_do_not_change_each_other(portal_app, ind_admin):
+    """指派 / 取消平台管理員不改變 portal_grant（列、gver、名單版本）；設定專案的角色與系統管理員不需要也不改變平台管理員。"""
+    uid = _mk(portal_app, "wang.xiaoming", grants={"t1": ("file_manager", True), "t2": ("viewer", False)})
+    before = {c: _grant(portal_app, uid, c) for c in ("t1", "t2")}
+    revs = {c: _rev(portal_app, c) for c in ("t1", "t2")}
+    ind_admin.page(f"/admin/accounts/{uid}?open=platform")
+    ind_admin.post(f"/admin/accounts/{uid}/platform-admin", {"on": "1", **ind_admin.reauth("chen.yi")})
+    assert _user(portal_app, "wang.xiaoming").platform_admin
+    assert {c: _grant(portal_app, uid, c) for c in ("t1", "t2")} == before
+    assert {c: _rev(portal_app, c) for c in ("t1", "t2")} == revs
+    assert not _audits(portal_app, "grant_set")
+    # 專案權限：改角色、指派 / 移除系統管理員、移除權限 → 平台管理員不變
+    ind_admin.post("/admin/accounts/grant", {"user_id": uid, "project": "t2", "role": "second_line"})
+    ind_admin.post("/admin/accounts/grant", {"user_id": uid, "project": "t2", "role": "second_line", "sa": "1",
+                                             **ind_admin.reauth("chen.yi")})
+    assert _grant(portal_app, uid, "t2")[:2] == ("second_line", True)
+    ind_admin.post("/admin/accounts/grant", {"user_id": uid, "project": "t1", "role": "file_manager", "sa": "0",
+                                             "confirm_no_sa": "1", **ind_admin.reauth("chen.yi")})
+    ind_admin.post("/admin/accounts/grant", {"user_id": uid, "project": "t1", "role": ""})
+    assert _grant(portal_app, uid, "t1") is None
+    u = _user(portal_app, "wang.xiaoming")
+    assert u.platform_admin and not u.sys_admin and u.role == "member"
+    assert len(_audits(portal_app, "platform_admin")) == 1
+    # 取消平台管理員：專案權限不變
+    after = {c: _grant(portal_app, uid, c) for c in ("t1", "t2")}
+    revs = {c: _rev(portal_app, c) for c in ("t1", "t2")}
+    ind_admin.post(f"/admin/accounts/{uid}/platform-admin", {"on": "0", **ind_admin.reauth("chen.yi")})
+    assert not _user(portal_app, "wang.xiaoming").platform_admin
+    assert {c: _grant(portal_app, uid, c) for c in ("t1", "t2")} == after
+    assert {c: _rev(portal_app, c) for c in ("t1", "t2")} == revs
+    # 不是平台管理員的帳號也可以是專案的系統管理員（不需要平台管理員）
+    oid = _mk(portal_app, "li.dahua", grants={"t1": ("second_line", False)})
+    ind_admin.post("/admin/accounts/grant", {"user_id": oid, "project": "t1", "role": "second_line", "sa": "1",
+                                             **ind_admin.reauth("chen.yi")})
+    assert _grant(portal_app, oid, "t1")[:2] == ("second_line", True)
+    o = _user(portal_app, "li.dahua")
+    assert not o.platform_admin and not o.sys_admin
+
+
+def test_failed_change_keeps_form_open(portal_app, ind_admin):
+    """從清單的連結開啟的設定表單：失敗（身分確認錯誤、防自鎖、規則不允許）回到帳號頁時表單保持展開；成功時收合。"""
+    uid = _mk(portal_app, "wang.xiaoming", grants={"t1": ("file_manager", False), "t2": ("viewer", False)})
+    me = _user(portal_app, "chen.yi").id
+    plat = f"/admin/accounts/{uid}?open=platform#platform"
+    ind_admin.page(f"/admin/accounts/{uid}?open=platform")
+    # 平台管理員：身分確認失敗（dev 登入接受任何密碼，用「不是本人」）→ 展開；成功 → 收合
+    r = ind_admin.post(f"/admin/accounts/{uid}/platform-admin", {"on": "1", **ind_admin.reauth("li.dahua")})
+    assert r.status_code == 302 and r.headers["Location"].endswith(plat), r.headers["Location"]
+    html = ind_admin.page(f"/admin/accounts/{uid}?open=platform")
+    assert "帳號必須是目前登入的您本人" in html and re.search(r'<details open><summary>設為平台管理員</summary>', html)
+    assert not _user(portal_app, "wang.xiaoming").platform_admin
+    r = ind_admin.post(f"/admin/accounts/{uid}/platform-admin", {"on": "1", **ind_admin.reauth("chen.yi")})
+    assert r.headers["Location"].endswith(f"/admin/accounts/{uid}#platform") and "open=" not in r.headers["Location"]
+    assert _user(portal_app, "wang.xiaoming").platform_admin
+    # 沒有變更：收合；取消自己的個別指定（防自鎖）：展開
+    r = ind_admin.post(f"/admin/accounts/{uid}/platform-admin", {"on": "1", **ind_admin.reauth("chen.yi")})
+    assert "open=" not in r.headers["Location"]
+    r = ind_admin.post(f"/admin/accounts/{me}/platform-admin", {"on": "0", **ind_admin.reauth("chen.yi")})
+    assert r.headers["Location"].endswith(f"/admin/accounts/{me}?open=platform#platform")
+    assert _user(portal_app, "chen.yi").platform_admin
+    # 規則不允許（停用的帳號）：展開
+    dis = _mk(portal_app, "old.user", disabled=True)
+    r = ind_admin.post(f"/admin/accounts/{dis}/platform-admin", {"on": "1", **ind_admin.reauth("chen.yi")})
+    assert r.headers["Location"].endswith(f"/admin/accounts/{dis}?open=platform#platform")
+    assert not _user(portal_app, "old.user").platform_admin
+    # 專案的系統管理員（帳號頁表單）：身分確認失敗、沒有身分確認、最後一位未勾選確認 → 展開那個專案；成功 → 收合
+    p1 = f"/admin/accounts/{uid}?open=p-t1#p-t1"
+    form = {"user_id": uid, "project": "t1", "role": "file_manager", "sa": "1",
+            "back": f"/admin/accounts/{uid}"}
+    r = ind_admin.post("/admin/accounts/grant", {**form, **ind_admin.reauth("li.dahua")})
+    assert r.headers["Location"].endswith(p1), r.headers["Location"]
+    assert re.search(r'<details open><summary>指派系統管理員</summary>', ind_admin.page(f"/admin/accounts/{uid}?open=p-t1"))
+    r = ind_admin.post("/admin/accounts/grant", form)
+    assert r.headers["Location"].endswith(p1)
+    assert _grant(portal_app, uid, "t1")[:2] == ("file_manager", False)
+    r = ind_admin.post("/admin/accounts/grant", {**form, **ind_admin.reauth("chen.yi")})
+    assert r.headers["Location"].endswith(f"/admin/accounts/{uid}#p-t1") and "open=" not in r.headers["Location"]
+    assert _grant(portal_app, uid, "t1")[:2] == ("file_manager", True)
+    r = ind_admin.post("/admin/accounts/grant", {**form, "sa": "0", **ind_admin.reauth("chen.yi")})
+    assert r.headers["Location"].endswith(p1)  # 最後一位系統管理員：要勾選確認
+    assert _grant(portal_app, uid, "t1")[:2] == ("file_manager", True)
+    # 規則不允許（專案沒有這個角色）：帳號頁展開；清單表格（沒有 sa）維持回到清單
+    r = ind_admin.post("/admin/accounts/grant", {**form, "project": "t2", "role": "bogus",
+                                                 **ind_admin.reauth("chen.yi")})
+    assert r.headers["Location"].endswith(f"/admin/accounts/{uid}?open=p-t2#p-t2"), r.headers["Location"]
+    assert _grant(portal_app, uid, "t2")[:2] == ("viewer", False)
+    r = ind_admin.post("/admin/accounts/grant", {"user_id": uid, "project": "t2", "role": "bogus"})
+    assert "open=" not in r.headers["Location"] and r.headers["Location"].endswith("/admin/accounts#p-t2")
+
+
+def test_platform_filter_matches_column_for_legacy_rows(portal_app, ind_admin):
+    """舊版留下的保留 admin 列（沒有密碼）殘留 platform_admin：欄位唯讀「—」，篩選也不列入（與 platform-admin list 相同）。"""
+    reserved = _mk(portal_app, "rowadmin", role="admin")
+    _set_flag(portal_app, "rowadmin")
+    me = _user(portal_app, "chen.yi").id
+    html = ind_admin.page("/admin/accounts")
+    c = _cell(html, reserved)
+    assert "—" in c and "href" not in c
+    shown = {int(x) for x in re.findall(r'id="c-(\d+)-platform"', ind_admin.page("/admin/accounts?platform=1"))}
+    assert me in shown and reserved not in shown
+    with _ctx(portal_app):
+        from app.portal import grants
+
+        assert "rowadmin" not in {u.username for u, _ in grants.platform_admins()}
+
+
+def test_list_disabled_group_admin_note(portal_app, ind_admin):
+    """停用的 AD 群組成員：唯讀「AD 群組（已停用）」；兩種來源都有時顯示個別指定（啟用時恢復的那個）。"""
+    grp = _mk(portal_app, "grp.disabled", sa=True, disabled=True)
+    both = _mk(portal_app, "both.disabled", sa=True, disabled=True)
+    _set_flag(portal_app, "both.disabled")
+    html = ind_admin.page("/admin/accounts")
+    c = _cell(html, grp)
+    assert "AD 群組（已停用）" in c and "href" not in c and "個別指定" not in c
+    c = _cell(html, both)
+    assert "個別指定（已停用）" in c and "href" not in c
+    shown = {int(x) for x in re.findall(r'id="c-(\d+)-platform"', ind_admin.page("/admin/accounts?platform=1"))}
+    assert grp not in shown and both not in shown

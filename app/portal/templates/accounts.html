@@ -4,16 +4,17 @@
 {% include "_admin_nav.html" %}
 <section class="card">
   <h3>帳號管理</h3>
-  <p class="hint">同一個帳號在各專案的角色與系統管理員在這裡設定，變更後各專案的工作階段在下一個請求就以新角色重新進入。
-    AD 帳號首次登入後出現在「等待開通」。系統管理員只能指派給可擔任的角色；變更系統管理員請開啟帳號頁面（需要再次確認身分）。
-    「平台管理員」欄是入口後台的使用資格與來源：平台緊急帳號、AD 群組（平台管理員群組）、個別指定；
-    個別指定在帳號頁面的「平台管理員」設定。</p>
+  <p class="hint">帳號的權限統一由平台管理員在這裡管理：「平台管理員」欄指派入口後台的平台管理員，各專案欄設定該專案的角色與系統管理員。
+    這些身分互相獨立、不會衝突，同一個帳號可以同時是平台管理員、又在多個專案各有角色或是系統管理員；每個專案（含之後新增的專案）都各自設定、規則相同。
+    角色變更後各專案的工作階段在下一個請求就以新角色重新進入；指派或移除平台管理員、系統管理員在帳號頁面操作（需要再次確認身分）。
+    平台管理員的來源：平台緊急帳號、AD 群組（平台管理員群組）、個別指定。AD 帳號（首次登入或預先建立）還沒有任何權限時出現在「等待開通」。</p>
   {% if pending %}<div class="flash" id="pending">等待開通（{{ pending|length }}）：{% for r in pending %}<a href="{{ url_for('portal.account', uid=r.u.id) }}"><strong>{{ r.u.name }}</strong></a>（{{ r.u.username }}）{{ '、' if not loop.last }}{% endfor %}。</div>{% endif %}
   <form method="get" class="filters">
     <label>專案<select name="project"><option value="">全部</option>{% for p in projects %}<option value="{{ p.code }}" {{ 'selected' if f.project == p.code }}>{{ p.name }}</option>{% endfor %}</select></label>
     <label>角色<select name="role"><option value="">全部</option>{% for k, v in roles.items() %}<option value="{{ k }}" {{ 'selected' if f.role == k }}>{{ v }}</option>{% endfor %}<option value="admin" {{ 'selected' if f.role == 'admin' }}>平台緊急帳號</option></select></label>
     <label class="inline"><input type="checkbox" name="pending" value="1" {{ 'checked' if f.pending }}> 等待開通（{{ pending_total }}）</label>
     <label class="inline"><input type="checkbox" name="disabled" value="1" {{ 'checked' if f.disabled }}> 已停用</label>
+    <label class="inline"><input type="checkbox" name="platform" value="1" {{ 'checked' if f.platform }}> 平台管理員</label>
     <button type="submit" class="secondary small">篩選</button>
   </form>
   <div class="table-scroll"><table class="list accounts-grid">
@@ -24,7 +25,13 @@
       <td data-label="帳號"><a href="{{ url_for('portal.account', uid=u.id) }}">{{ u.username }}</a></td>
       <td data-label="名稱">{{ u.display_name or '' }}</td><td data-label="Email">{{ u.email or '' }}</td>
       <td data-label="類型">{{ '平台緊急帳號' if r.emergency or u.password_hash else 'AD' }}</td>
-      <td data-label="平台管理員">{{ r.platform or '—' }}</td>
+      <td data-label="平台管理員" id="c-{{ u.id }}-platform">
+        {% if r.platform_cell == 'emergency' %}平台緊急帳號
+        {% elif r.platform_cell == 'readonly' %}<span class="hint">{{ r.platform_off or '—' }}</span>
+        {% elif r.platform_cell == 'admin' %}<a class="sev sev-info" href="{{ url_for('portal.account', uid=u.id, open='platform') }}#platform">平台管理員</a>
+          <span class="hint small">{{ r.platform }}</span>
+        {% else %}<a class="hint small" href="{{ url_for('portal.account', uid=u.id, open='platform') }}#platform">指派平台管理員</a>{% endif %}
+      </td>
       {% for p in projects %}{% set gr = r.grants.get(p.code) %}
       <td data-label="{{ p.name }}" id="c-{{ u.id }}-{{ p.code }}">
         {% if r.emergency %}<span class="hint">{{ p.role_label('admin') }}</span>
@@ -40,8 +47,8 @@
           </select>
           <noscript><button type="submit" class="secondary small">儲存</button></noscript>
         </form>
-        {% if gr and p.effective_sa(gr.role, gr.sys_admin) %}<a class="sev sev-info" href="{{ url_for('portal.account', uid=u.id) }}#p-{{ p.code }}">系統管理員</a>
-        {% elif gr and gr.role in p.admin_eligible_roles %}<a class="hint small" href="{{ url_for('portal.account', uid=u.id) }}#p-{{ p.code }}">指派系統管理員</a>{% endif %}
+        {% if gr and p.effective_sa(gr.role, gr.sys_admin) %}<a class="sev sev-info" href="{{ url_for('portal.account', uid=u.id, open='p-' ~ p.code) }}#p-{{ p.code }}">系統管理員</a>
+        {% elif gr and gr.role in p.admin_eligible_roles %}<a class="hint small" href="{{ url_for('portal.account', uid=u.id, open='p-' ~ p.code) }}#p-{{ p.code }}">指派系統管理員</a>{% endif %}
         {% endif %}
       </td>
       {% endfor %}
@@ -96,7 +103,13 @@
 
 <section class="card">
   <h3>權限說明</h3>
-  <p class="hint">各專案的角色與權限由專案決定（專案登記資料），這裡只負責指派。</p>
+  <p class="hint">帳號的權限只由平台管理員在帳號管理指派；各專案的角色能做什麼由專案決定（專案登記資料，下表）。</p>
+  <ul class="hint">
+    <li>平台管理員：使用入口後台（帳號管理、AD 驗證等）。這個身分不給任何專案的權限，也不影響專案的角色與系統管理員。</li>
+    <li>專案的角色與系統管理員：每個專案各自設定（目前與之後新增的專案規則相同），一個專案的設定不影響其他專案；
+      系統管理員只能指派給該專案可擔任的角色，不需要是平台管理員。</li>
+    <li>身分互不衝突：同一個帳號可以同時是平台管理員、某個專案的系統管理員、另一個專案的其他角色。平台緊急帳號是唯一例外：在每個專案都是本機緊急帳號，不需要設定。</li>
+  </ul>
   {% for p in projects %}{% include "_matrix.html" %}{% endfor %}
 </section>
 {% endblock %}
