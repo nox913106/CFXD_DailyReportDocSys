@@ -2,7 +2,7 @@
 
 尚未動工、等待決定或資料的項目。動工時移到對應版本的 CHANGELOG，並從這裡刪除。
 
-## 1. 導入 TotalEnergies 日報（預計 v5.7.0）
+## 1. 導入 TotalEnergies 日報（預計 v5.8.0）
 
 **狀態**：等待資料。v5.1.0 已完成文件格式設定檔（見 [docs/profiles.md](docs/profiles.md)），TE 的格式放在主機的
 `/etc/rallydrs/te/profile/`（不公開，不放進 repo）。
@@ -21,7 +21,7 @@
   - 是否有 Summary 工作表、是否有 Location 欄
 - 文件編號規則：基準日與序號、公司代碼
 - 封面與截圖的文字、PDF 檔名與 `/Title`、截圖章節清單與換頁
-- 檢查項目（由 TE 的 Excel 轉成 `seed/checklist.json` 的工具在 v5.7.0 製作）
+- 檢查項目（由 TE 的 Excel 轉成 `seed/checklist.json` 的工具在 v5.8.0 製作）
 - 幾張匿名的截圖樣本（OCR 讀取時鐘的位置與日期格式依此設定，不對會誤判「日期不符」擋住送審）
 - 核准人、SharePoint 資料夾、收件人與信件內容、是否使用追蹤表
 - TE 專用的 Microsoft 365 應用程式註冊、Teams Workflow 網址與 AI 金鑰（各專案不共用）

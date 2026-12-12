@@ -5,6 +5,7 @@
 取消 (c) 撤銷入口工作階段、帳號管理的設定 / 取消（身分確認、防自鎖、緊急帳號與停用帳號、預先建立的帳號）、
 主機指令 platform-admin add / remove / list（專案拒絕）、健康檢查、「只限平台管理員」說明頁。
 v5.6.0：帳號管理清單的「平台管理員」欄（與專案欄的系統管理員相同做法）、篩選、平台管理員與專案權限互不衝突。
+v5.7.0：清單改成勾選（平台管理員、系統管理員）＋角色下拉選單，按「套用變更」一次送出（套用本身見 test_portal_accounts_apply.py）。
 """
 
 import re
@@ -86,7 +87,8 @@ def test_sources_label_and_permission_checks(portal_app):
 
 def test_individual_admin_uses_back_office_and_front_login_is_downgraded(portal_app, ind_admin):
     html = ind_admin.page("/admin/accounts")
-    assert "陳一" in html and ">個別指定<" in html
+    me = _user(portal_app, "chen.yi").id
+    assert "陳一" in html and _pa(html, me) == {"checked": True, "disabled": True, "orig": None}  # 自己：不能取消
     # 以一般身分（前台）登入：與群組來源相同，轉到後台登入頁重新登入
     f = P(portal_app)
     f.login("chen.yi", front=True)
@@ -208,7 +210,8 @@ def test_set_and_remove_individual_admin_flow(portal_app, ind_admin):
     assert _audits(portal_app, "platform_admin")[-1] == ("wang.xiaoming", "個別指定為平台管理員")
     (_, v), = _queued(portal_app, "p_platform_admin")
     assert v == {**v, "username": "wang.xiaoming", "actor": "陳一", "detail": "wang.xiaoming：個別指定為平台管理員"}
-    assert "AD 群組、個別指定" not in ind_admin.page("/admin/accounts") and ">個別指定<" in ind_admin.page("/admin/accounts")
+    html = ind_admin.page("/admin/accounts")
+    assert _pa(html, uid) == {"checked": True, "disabled": False, "orig": "1"} and "AD 群組" not in _cell(html, uid)
     w2 = P(portal_app)
     assert w2.login("wang.xiaoming").headers["Location"].endswith("/admin/settings/")
     assert w.c.get("/").status_code == 200  # 設定（權限變大）不撤銷工作階段
@@ -633,13 +636,26 @@ def test_cli_add_precreate_race_is_a_clear_error(portal_app, monkeypatch):
 
 
 def _cell(html, uid, col="platform"):
-    m = re.search(r'id="c-%d-%s">(.*?)</td>' % (uid, col), html, re.S)
+    m = re.search(r'id="c-%d-%s"[^>]*>(.*?)</td>' % (uid, col), html, re.S)
     assert m, (uid, col)
     return m.group(1)
 
 
-def _link(uid, sec="platform"):
-    return f'href="/admin/accounts/{uid}?open={sec}#{sec}"'
+def _box(cell, name):
+    """清單中一個勾選框的狀態：{checked, disabled, orig（隱藏的原始值；沒有 = 不送出、不能變更）}；沒有勾選框時 None。"""
+    m = re.search(r'<input type="checkbox" name="%s"([^>]*)>' % re.escape(name), cell, re.S)
+    if not m:
+        return None
+    o = re.search(r'name="orig_%s" value="([01])"' % re.escape(name), cell)
+    return {"checked": " checked" in m.group(1), "disabled": " disabled" in m.group(1), "orig": o.group(1) if o else None}
+
+
+def _pa(html, uid):
+    return _box(_cell(html, uid), f"pa-{uid}")
+
+
+def _sa(html, uid, code):
+    return _box(_cell(html, uid, code), f"sa-{uid}-{code}")
 
 
 def test_list_platform_column_per_account_type(portal_app, ind_admin):
@@ -658,36 +674,45 @@ def test_list_platform_column_per_account_type(portal_app, ind_admin):
     ind_admin.post("/admin/accounts/precreate", {"username": "li.dahua", "display_name": "李大華"})
     pre = _user(portal_app, "li.dahua").id
     html = ind_admin.page("/admin/accounts")
-    # 平台緊急帳號：純文字
+    # 平台緊急帳號：純文字，沒有勾選框
     c = _cell(html, em)
-    assert "平台緊急帳號" in c and "href" not in c
-    # 停用的帳號、保留的 admin 列：唯讀，沒有連結
+    assert "平台緊急帳號" in c and "href" not in c and "<input" not in c
+    # 停用的帳號、保留的 admin 列：唯讀，沒有連結、沒有勾選框
     c = _cell(html, dis)
-    assert "個別指定（已停用）" in c and "href" not in c
+    assert "個別指定（已停用）" in c and "href" not in c and "<input" not in c
     for uid in (dis2, reserved):
         c = _cell(html, uid)
-        assert "—" in c and "href" not in c, uid
-    # AD 帳號是平台管理員：與專案欄相同的「系統管理員」標籤樣式，連到帳號頁的設定，附來源
-    for uid, src in ((grp, "AD 群組"), (me, "個別指定"), (both, "AD 群組、個別指定")):
-        c = _cell(html, uid)
-        assert f'<a class="sev sev-info" {_link(uid)}>平台管理員</a>' in c and f">{src}<" in c, uid
-        assert "指派平台管理員" not in c
-    # 其他 AD 帳號（有專案權限、沒有任何專案權限 = 等待開通、預先建立還沒登入過）：「指派平台管理員」
+        assert "—" in c and "href" not in c and "<input" not in c, uid
+    # AD 帳號：「平台管理員」勾選框是個別指定；AD 群組的成員另外標示「AD 群組」（群組在 AD 驗證設定，這裡不能變更）
+    assert _pa(html, grp) == {"checked": False, "disabled": False, "orig": "0"} and "AD 群組" in _cell(html, grp)
+    assert _pa(html, both) == {"checked": True, "disabled": False, "orig": "1"} and "AD 群組" in _cell(html, both)
+    assert _pa(html, me) == {"checked": True, "disabled": True, "orig": None}  # 自己：不能取消（不送出）
+    # 不能取消的原因直接顯示（停用的勾選框鍵盤與觸控都點不到，title 看不到），用詞與帳號頁相同（個別指定）
+    assert "不能取消自己的個別指定" in _cell(html, me) and f'aria-describedby="self-{me}"' in _cell(html, me)
+    assert f'<span class="self-note" id="self-{me}"' in _cell(html, me) and "自己，不能取消" in _cell(html, me)
+    # 勾選框只代表個別指定：標示「個別指定」；AD 群組的成員另外標示，確認視窗據此說明取消後仍是平台管理員
+    assert "> 個別指定</label>" in _cell(html, grp) and 'data-group="1"' in _cell(html, grp)
+    assert 'data-group="1"' not in _cell(html, member)
+    # 其他 AD 帳號（有專案權限、沒有任何專案權限 = 等待開通、預先建立還沒登入過）：可以勾選
     for uid in (member, nobody, pre):
         c = _cell(html, uid)
-        assert f'<a class="hint small" {_link(uid)}>指派平台管理員</a>' in c and "sev-info" not in c, uid
-    # 專案欄的標籤 / 連結也直接展開那一區
-    assert _link(member, "p-t1") not in html  # 一線使用者不能擔任系統管理員：沒有連結
+        assert _pa(html, uid) == {"checked": False, "disabled": False, "orig": "0"} and "AD 群組" not in c, uid
+    # 清單不再連到帳號頁的設定（v5.6.0 的「指派…」連結改成勾選）
+    lst = html.split('id="accounts-list"')[1].split("</form>")[0]
+    assert "指派平台管理員" not in lst and "指派系統管理員" not in lst and "open=" not in lst
+    assert "data-autosubmit" not in lst and "/admin/accounts/grant" not in html
+    # 一線使用者不能擔任系統管理員：勾選框停用
+    assert _sa(html, member, "t1") == {"checked": False, "disabled": True, "orig": "0"}
     # 說明文字
     assert "帳號的權限統一由平台管理員在這裡管理" in html and "互相獨立、不會衝突" in html
-    assert "身分互不衝突" in html and "之後新增的專案" in html
+    assert "身分互不衝突" in html and "之後新增的專案" in html and "<summary>權限規則</summary>" in html
 
 
-def test_list_link_opens_platform_form(portal_app, ind_admin):
+def test_list_checkbox_and_account_page_open_section(portal_app, ind_admin):
+    """清單用勾選；帳號頁的 ?open=platform / ?open=p-<專案>（伺服器端展開設定表單）仍可使用。"""
     uid = _mk(portal_app, "wang.xiaoming", name="王小明")  # 沒有任何專案權限
     html = ind_admin.page("/admin/accounts")
-    assert _link(uid) in _cell(html, uid)
-    # 從清單的連結開啟：設定表單直接展開（伺服器端，不用頁內腳本）
+    assert _pa(html, uid)["orig"] == "0"
     html = ind_admin.page(f"/admin/accounts/{uid}?open=platform")
     m = re.search(r'<details([^>]*)><summary>設為平台管理員</summary>\s*<form method="post" action="([^"]+)"', html)
     assert m and m.group(1).strip() == "open" and m.group(2) == f"/admin/accounts/{uid}/platform-admin"
@@ -699,15 +724,14 @@ def test_list_link_opens_platform_form(portal_app, ind_admin):
     ind_admin.post(f"/admin/accounts/{uid}/platform-admin", {"on": "1", **ind_admin.reauth("chen.yi")})
     assert _user(portal_app, "wang.xiaoming").platform_admin
     html = ind_admin.page("/admin/accounts")
-    assert "平台管理員</a>" in _cell(html, uid)
-    # 取消也從同一個連結：表單展開
+    assert _pa(html, uid) == {"checked": True, "disabled": False, "orig": "1"}
     html = ind_admin.page(f"/admin/accounts/{uid}?open=platform")
     assert re.search(r'<details open><summary>取消平台管理員（個別指定）</summary>', html)
-    # 專案的系統管理員連結：展開那個專案的表單
+    # 專案的系統管理員：清單的勾選與帳號頁的表單
     sid = _mk(portal_app, "li.dahua", grants={"t1": ("file_manager", True), "t2": ("second_line", False)})
     html = ind_admin.page("/admin/accounts")
-    assert f'<a class="sev sev-info" {_link(sid, "p-t1")}>系統管理員</a>' in _cell(html, sid, "t1")
-    assert f'<a class="hint small" {_link(sid, "p-t2")}>指派系統管理員</a>' in _cell(html, sid, "t2")
+    assert _sa(html, sid, "t1") == {"checked": True, "disabled": False, "orig": "1"}
+    assert _sa(html, sid, "t2") == {"checked": False, "disabled": False, "orig": "0"}
     html = ind_admin.page(f"/admin/accounts/{sid}?open=p-t2")
     assert re.search(r'<details open><summary>指派系統管理員</summary>', html)
     assert re.search(r'<details ><summary>✔ 系統管理員（移除）</summary>', html)
@@ -741,11 +765,12 @@ def test_platform_admin_and_project_roles_coexist(portal_app, ind_admin):
     uid = _mk(portal_app, "wang.xiaoming", name="王小明", grants={"t1": ("file_manager", True), "t2": ("viewer", False)})
     _set_flag(portal_app, "wang.xiaoming")
     html = ind_admin.page("/admin/accounts")
-    assert "平台管理員</a>" in _cell(html, uid) and ">個別指定<" in _cell(html, uid)
+    assert _pa(html, uid) == {"checked": True, "disabled": False, "orig": "1"}
     t1 = _cell(html, uid, "t1")
-    assert re.search(r'<option value="file_manager" selected>', t1) and "系統管理員</a>" in t1
+    assert re.search(r'<option value="file_manager" selected>', t1) and _sa(html, uid, "t1")["checked"]
     t2 = _cell(html, uid, "t2")
-    assert re.search(r'<option value="viewer" selected>', t2) and "系統管理員" not in t2.split("</select>")[1]
+    assert re.search(r'<option value="viewer" selected>', t2)
+    assert _sa(html, uid, "t2") == {"checked": False, "disabled": True, "orig": "0"}
     row = html.split(f'id="c-{uid}-platform"')[1].split("</tr>")[0]
     assert "正常" in row and "等待開通" not in row
     html = ind_admin.page(f"/admin/accounts/{uid}")
@@ -753,7 +778,7 @@ def test_platform_admin_and_project_roles_coexist(portal_app, ind_admin):
     assert "✔ 系統管理員（移除）" in html and 'value="viewer" selected' in html
     gid = _mk(portal_app, "grp.both", sa=True, grants={"t2": ("second_line", True)})  # AD 群組 + t2 系統管理員
     html = ind_admin.page("/admin/accounts")
-    assert ">AD 群組<" in _cell(html, gid) and "系統管理員</a>" in _cell(html, gid, "t2")
+    assert ">AD 群組<" in _cell(html, gid) and _sa(html, gid, "t2")["checked"]
     assert re.search(r'<option value="" selected>無權限</option>', _cell(html, gid, "t1"))
 
 
@@ -768,7 +793,7 @@ def test_platform_admin_without_project_role_is_not_pending_but_has_no_project_a
     assert "nobody" in pend and "wang.xiaoming" not in pend  # 等待開通：只列還沒有任何身分的帳號
     for code in ("t1", "t2"):
         assert re.search(r'<option value="" selected>無權限</option>', _cell(html, uid, code)), code
-        assert "系統管理員" not in _cell(html, uid, code).split("</select>")[1]
+        assert _sa(html, uid, code) == {"checked": False, "disabled": True, "orig": "0"}, code
     row = html.split(f'id="c-{uid}-platform"')[1].split("</tr>")[0]
     assert "等待開通" not in row and "正常" in row
     assert "等待開通" in html.split(f'id="c-{nobody}-platform"')[1].split("</tr>")[0]
@@ -877,7 +902,7 @@ def test_platform_filter_matches_column_for_legacy_rows(portal_app, ind_admin):
     me = _user(portal_app, "chen.yi").id
     html = ind_admin.page("/admin/accounts")
     c = _cell(html, reserved)
-    assert "—" in c and "href" not in c
+    assert "—" in c and "href" not in c and "<input" not in c
     shown = {int(x) for x in re.findall(r'id="c-(\d+)-platform"', ind_admin.page("/admin/accounts?platform=1"))}
     assert me in shown and reserved not in shown
     with _ctx(portal_app):
@@ -893,8 +918,8 @@ def test_list_disabled_group_admin_note(portal_app, ind_admin):
     _set_flag(portal_app, "both.disabled")
     html = ind_admin.page("/admin/accounts")
     c = _cell(html, grp)
-    assert "AD 群組（已停用）" in c and "href" not in c and "個別指定" not in c
+    assert "AD 群組（已停用）" in c and "href" not in c and "個別指定" not in c and "<input" not in c
     c = _cell(html, both)
-    assert "個別指定（已停用）" in c and "href" not in c
+    assert "個別指定（已停用）" in c and "href" not in c and "<input" not in c
     shown = {int(x) for x in re.findall(r'id="c-(\d+)-platform"', ind_admin.page("/admin/accounts?platform=1"))}
     assert grp not in shown and both not in shown

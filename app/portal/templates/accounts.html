@@ -1,13 +1,23 @@
 {% extends "base.html" %}
 {% block title %}帳號管理 - {{ SITE_TITLE }}{% endblock %}
+{% block body_class %}wide-page{% endblock %}
+{% block head %}<script defer src="{{ url_for('static', filename='accounts.js') }}"></script>{% endblock %}
 {% block content %}
 {% include "_admin_nav.html" %}
-<section class="card">
+<section class="card accounts-card">
   <h3>帳號管理</h3>
-  <p class="hint">帳號的權限統一由平台管理員在這裡管理：「平台管理員」欄指派入口後台的平台管理員，各專案欄設定該專案的角色與系統管理員。
-    這些身分互相獨立、不會衝突，同一個帳號可以同時是平台管理員、又在多個專案各有角色或是系統管理員；每個專案（含之後新增的專案）都各自設定、規則相同。
-    角色變更後各專案的工作階段在下一個請求就以新角色重新進入；指派或移除平台管理員、系統管理員在帳號頁面操作（需要再次確認身分）。
-    平台管理員的來源：平台緊急帳號、AD 群組（平台管理員群組）、個別指定。AD 帳號（首次登入或預先建立）還沒有任何權限時出現在「等待開通」。</p>
+  <p class="lead">帳號的權限統一由平台管理員在這裡管理：各專案的角色用下拉選單選擇，平台管理員與各專案的系統管理員用勾選，改完按下方「套用變更」才會生效。</p>
+  <details class="rules">
+    <summary>權限規則</summary>
+    <ul class="hint">
+      <li>平台管理員、各專案的角色與系統管理員互相獨立、不會衝突，可以同時存在：同一個帳號可以是平台管理員，又在多個專案各有角色或是系統管理員。</li>
+      <li>每個專案（含之後新增的專案）各自設定、規則相同；系統管理員只能勾選給該專案可擔任系統管理員的角色，角色改成其他角色時自動取消。</li>
+      <li>平台管理員的來源：平台緊急帳號、AD 群組（平台管理員群組，在「AD 驗證」設定，這裡不能變更）、個別指定（這裡的勾選）。不能取消自己的個別指定。</li>
+      <li>變更平台管理員或系統管理員（勾選或取消）需要再次確認身分；只改角色不需要。一次套用的變更全部成功才生效，任何一項不通過就全部不套用。</li>
+      <li>角色變更後各專案的工作階段在下一個請求就以新角色重新進入；取消平台管理員後他的入口工作階段立即失效。</li>
+      <li>等待開通：AD 帳號（首次登入或預先建立）還沒有任何專案權限、也不是平台管理員時，列在上方「等待開通」。</li>
+    </ul>
+  </details>
   {% if pending %}<div class="flash" id="pending">等待開通（{{ pending|length }}）：{% for r in pending %}<a href="{{ url_for('portal.account', uid=r.u.id) }}"><strong>{{ r.u.name }}</strong></a>（{{ r.u.username }}）{{ '、' if not loop.last }}{% endfor %}。</div>{% endif %}
   <form method="get" class="filters">
     <label>專案<select name="project"><option value="">全部</option>{% for p in projects %}<option value="{{ p.code }}" {{ 'selected' if f.project == p.code }}>{{ p.name }}</option>{% endfor %}</select></label>
@@ -17,48 +27,96 @@
     <label class="inline"><input type="checkbox" name="platform" value="1" {{ 'checked' if f.platform }}> 平台管理員</label>
     <button type="submit" class="secondary small">篩選</button>
   </form>
+  <form method="post" action="{{ url_for('portal.accounts_apply') }}" id="accounts-list" class="accounts-form" data-accounts-form
+        {% if restore %}data-restore="1"{% endif %}>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">
   <div class="table-scroll"><table class="list accounts-grid">
-    <tr><th>帳號</th><th>名稱</th><th>Email</th><th>類型</th><th>平台管理員</th>
-      {% for p in projects %}<th>{{ p.name }}</th>{% endfor %}<th>最後登入</th><th>狀態</th></tr>
+    <thead><tr><th>帳號</th><th>名稱 / Email</th><th>類型</th><th>平台管理員</th>
+      {% for p in projects %}<th data-code="{{ p.code }}" data-name="{{ p.name }}" data-sa-total="{{ sa_total[p.code] }}"
+        data-portal="{{ '1' if p.portal_mode else '0' }}">{{ p.name }}</th>{% endfor %}<th>最後登入</th><th>狀態</th></tr></thead>
+    <tbody>
     {% for r in rows %}{% set u = r.u %}
-    <tr class="{{ 'guest-row' if r.pending }}">
-      <td data-label="帳號"><a href="{{ url_for('portal.account', uid=u.id) }}">{{ u.username }}</a></td>
-      <td data-label="名稱">{{ u.display_name or '' }}</td><td data-label="Email">{{ u.email or '' }}</td>
-      <td data-label="類型">{{ '平台緊急帳號' if r.emergency or u.password_hash else 'AD' }}</td>
-      <td data-label="平台管理員" id="c-{{ u.id }}-platform">
-        {% if r.platform_cell == 'emergency' %}平台緊急帳號
+    <tr class="{{ 'guest-row' if r.pending }}" data-name="{{ u.name }}">
+      <td data-label="帳號" class="nw"><a href="{{ url_for('portal.account', uid=u.id) }}">{{ u.username }}</a></td>
+      <td data-label="名稱 / Email" class="who"><div><span class="who-name">{{ u.display_name or '' }}</span>{% if u.email %}{% set em = u.email.partition('@') %}<span class="who-mail"><span>{{ em[0] }}</span><span>{{ em[1] }}{{ em[2] }}</span></span>{% endif %}</div></td>
+      <td data-label="類型" class="nw">{% if r.emergency or u.password_hash %}<span title="平台緊急帳號（本機帳號）">緊急帳號</span>{% else %}AD{% endif %}</td>
+      <td data-label="平台管理員" id="c-{{ u.id }}-platform" class="pa-cell">
+        {% if r.platform_cell == 'emergency' %}<span class="sev sev-info">平台緊急帳號</span>
         {% elif r.platform_cell == 'readonly' %}<span class="hint">{{ r.platform_off or '—' }}</span>
-        {% elif r.platform_cell == 'admin' %}<a class="sev sev-info" href="{{ url_for('portal.account', uid=u.id, open='platform') }}#platform">平台管理員</a>
-          <span class="hint small">{{ r.platform }}</span>
-        {% else %}<a class="hint small" href="{{ url_for('portal.account', uid=u.id, open='platform') }}#platform">指派平台管理員</a>{% endif %}
-      </td>
-      {% for p in projects %}{% set gr = r.grants.get(p.code) %}
-      <td data-label="{{ p.name }}" id="c-{{ u.id }}-{{ p.code }}">
-        {% if r.emergency %}<span class="hint">{{ p.role_label('admin') }}</span>
-        {% elif u.disabled_at or u.password_hash %}{{ p.role_label(gr.role) if gr else '—' }}
         {% else %}
-        <form method="post" action="{{ url_for('portal.grant_set') }}" class="inline">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="user_id" value="{{ u.id }}"><input type="hidden" name="project" value="{{ p.code }}">
-          <input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}">
-          <select name="role" data-autosubmit aria-label="{{ u.username }} 在 {{ p.name }} 的角色">
+          {% if r.pa_edit %}<input type="hidden" name="orig_pa-{{ u.id }}" value="{{ '1' if u.platform_admin else '0' }}">{% endif %}
+          <div class="pcell"><label class="chk"{% if r.pa_self %} title="{{ self_remove_short }}"{% endif %}><input type="checkbox" name="pa-{{ u.id }}" value="1"
+            data-orig="{{ '1' if u.platform_admin else '0' }}" {{ 'checked' if u.platform_admin }} {{ 'disabled' if not r.pa_edit }}
+            {% if u.sys_admin %}data-group="1" {% endif %}aria-label="{{ u.username }} 個別指定為平台管理員"{% if r.pa_self %} aria-describedby="self-{{ u.id }}"{% endif %}> 個別指定</label>
+          {% if r.pa_self %}<span class="self-note" id="self-{{ u.id }}" title="{{ self_remove_short }}">自己，不能取消</span>{% endif %}
+          {% if u.sys_admin %}<span class="sev sev-info" title="AD 群組的成員（在「AD 驗證 → 平台管理員群組」設定，這裡不能變更）">AD 群組</span>{% endif %}</div>
+        {% endif %}
+      </td>
+      {% for p in projects %}{% set gr = r.grants.get(p.code) %}{% set sa = gr and p.effective_sa(gr.role, gr.sys_admin) %}
+      <td data-label="{{ p.name }}" id="c-{{ u.id }}-{{ p.code }}" class="proj-cell">
+        {% if r.emergency %}<span class="hint">{{ p.role_label('admin') }}</span>
+        {% elif not r.grants_edit %}<div>{{ p.role_label(gr.role) if gr else '—' }}{% if sa %} <span class="sev sev-info">系統管理員</span>{% endif %}</div>
+        {% else %}
+        <input type="hidden" name="orig_role-{{ u.id }}-{{ p.code }}" value="{{ gr.role if gr else '' }}">
+        <input type="hidden" name="orig_sa-{{ u.id }}-{{ p.code }}" value="{{ '1' if sa else '0' }}">
+        <div class="pcell">
+          <select name="role-{{ u.id }}-{{ p.code }}" data-orig="{{ gr.role if gr else '' }}" data-project="{{ p.code }}"
+                  data-eligible="{{ p.admin_eligible_roles|join(' ') }}" aria-label="{{ u.username }} 在 {{ p.name }} 的角色">
             <option value="" {{ 'selected' if not gr }}>無權限</option>
             {% for role in p.grant_roles %}<option value="{{ role }}" {{ 'selected' if gr and gr.role == role }}>{{ p.role_label(role) }}</option>{% endfor %}
+            {% if gr and gr.role not in p.grant_roles %}<option value="{{ gr.role }}" selected>{{ p.role_label(gr.role) }}（目前）</option>{% endif %}
           </select>
-          <noscript><button type="submit" class="secondary small">儲存</button></noscript>
-        </form>
-        {% if gr and p.effective_sa(gr.role, gr.sys_admin) %}<a class="sev sev-info" href="{{ url_for('portal.account', uid=u.id, open='p-' ~ p.code) }}#p-{{ p.code }}">系統管理員</a>
-        {% elif gr and gr.role in p.admin_eligible_roles %}<a class="hint small" href="{{ url_for('portal.account', uid=u.id, open='p-' ~ p.code) }}#p-{{ p.code }}">指派系統管理員</a>{% endif %}
+          <label class="chk" title="只有 {% for role in p.admin_eligible_roles %}{{ p.role_label(role) }}{{ '、' if not loop.last }}{% endfor %} 可以擔任系統管理員"><input type="checkbox" name="sa-{{ u.id }}-{{ p.code }}" value="1"
+            data-orig="{{ '1' if sa else '0' }}" {{ 'checked' if sa }} {{ 'disabled' if not (gr and gr.role in p.admin_eligible_roles) }}
+            aria-label="{{ u.username }} 在 {{ p.name }} 的系統管理員"> 系統管理員</label>
+        </div>
         {% endif %}
       </td>
       {% endfor %}
-      <td data-label="最後登入">{{ u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '從未' }}</td>
-      <td data-label="狀態">{% if u.disabled_at %}<span class="sev sev-warn">已停用</span>{% elif r.pending %}<span class="sev sev-info">等待開通</span>{% else %}正常{% endif %}</td>
+      <td data-label="最後登入" class="when">{% if u.last_login %}<span>{{ u.last_login.strftime('%Y-%m-%d') }}</span> <span>{{ u.last_login.strftime('%H:%M') }}</span>{% else %}從未{% endif %}</td>
+      <td data-label="狀態" class="nw">{% if u.disabled_at %}<span class="sev sev-warn">已停用</span>{% elif r.pending %}<span class="sev sev-info">等待開通</span>{% else %}<span class="sev sev-ok">正常</span>{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="{{ projects|length + 7 }}" class="hint">沒有符合的帳號。</td></tr>
+    <tr><td colspan="{{ projects|length + 6 }}" class="hint">沒有符合的帳號。</td></tr>
     {% endfor %}
+    </tbody>
   </table></div>
+
+  <dialog class="confirm-dlg apply-dlg" data-apply-dlg aria-labelledby="apply-dlg-title">
+    <h3 id="apply-dlg-title">確認套用變更</h3>
+    <p>將套用以下 <b data-dlg-count></b> 項變更：</p>
+    <ul class="op-list" data-dlg-list></ul>
+    {% for p in projects if p.portal_mode %}
+    <label class="inline dlg-nosa" data-dlg-nosa="{{ p.code }}" hidden><input type="checkbox" name="confirm_no_sa-{{ p.code }}" value="1" disabled>
+      我了解 {{ p.name }} 將沒有系統管理員（只能由平台緊急帳號或主機指令管理）</label>
+    {% endfor %}
+    <div data-dlg-auth hidden>
+      <p class="hint">包含平台管理員或系統管理員的變更，請輸入你本人的帳號與密碼確認（AD 帳號用 AD 密碼；平台緊急帳號用入口的本機密碼）。確認成功與失敗都記在稽核紀錄。</p>
+      <div class="form-grid">
+        <label>帳號<input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" disabled></label>
+        <label>密碼<input name="auth_password" type="password" autocomplete="current-password" disabled></label>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="submit" data-dlg-ok>確認套用</button>
+      <button type="button" class="secondary" data-dlg-cancel>取消</button>
+    </div>
+  </dialog>
+
+  <div class="apply-bar" data-apply-bar>
+    <span class="apply-count" data-apply-count>改完後按「套用變更」</span>
+    <noscript><div class="apply-auth">
+      <span class="hint">有平台管理員或系統管理員的變更時，請輸入你本人的帳號與密碼：</span>
+      <input name="auth_username" autocomplete="username" placeholder="{{ current_user.username }}" aria-label="你的帳號">
+      <input name="auth_password" type="password" autocomplete="current-password" placeholder="密碼" aria-label="你的密碼">
+      {% for p in projects if p.portal_mode %}<label class="inline"><input type="checkbox" name="confirm_no_sa-{{ p.code }}" value="1">
+        我了解 {{ p.name }} 將沒有系統管理員（移除最後一位時才需要）</label>{% endfor %}
+    </div></noscript>
+    <button type="reset" class="secondary" data-apply-revert>還原</button>
+    <button type="submit" data-apply-submit formnovalidate>套用變更</button>
+  </div>
+  </form>
 </section>
 
 <section class="card" id="precreate">

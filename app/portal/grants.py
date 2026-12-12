@@ -175,6 +175,21 @@ def other_sys_admins(proj, user_id):
     return n
 
 
+def sys_admins_after(proj, changes, lock=False):
+    """套用 changes（{帳號 id: (角色, 實際生效的系統管理員) 或 None}）之後，這個專案實際生效的系統管理員人數（沒有停用）。
+    帳號管理清單一次套用多項變更時判斷「最後一位系統管理員」（v5.7.0；單筆變更見 other_sys_admins）。
+    lock=True：重新讀取並鎖住這些列直到 commit（身分確認之後的再次檢查，別人不能在檢查與寫入之間取消）。"""
+    n = 0
+    q = (db.session.query(PortalGrant, User).join(User, User.id == PortalGrant.user_id)
+         .filter(PortalGrant.project == proj.code, PortalGrant.sys_admin.is_(True), User.disabled_at.is_(None)))
+    if lock:
+        q = q.order_by(PortalGrant.user_id).with_for_update().populate_existing()
+    for g, _u in q:
+        if g.user_id not in changes and proj.effective_sa(g.role, True):
+            n += 1
+    return n + sum(1 for new in changes.values() if new and new[1])
+
+
 class GrantError(ValueError):
     pass
 

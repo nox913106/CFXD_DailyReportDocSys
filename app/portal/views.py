@@ -9,6 +9,7 @@
 /login 或 /admin；登入後回到 /go（auth.py）。入口不保存也不回傳任何絕對網址：專案網址一律來自登記資料。
 """
 
+import re
 import secrets
 import time
 from datetime import datetime, timedelta
@@ -17,6 +18,7 @@ from urllib.parse import urlencode
 from flask import (Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, session,
                    url_for)
 from flask_login import current_user
+from sqlalchemy import text as sql_text
 
 from .. import db, naming, security, sysconf
 from ..models import FRONT_ONLY, AuditLog, PortalGrant, PortalProject, TicketIssue, User, UserSession
@@ -388,16 +390,20 @@ def accounts():
             continue
         rows.append({"u": u, "grants": ug, "pending": u.id in pending_ids, "emergency": grants.is_emergency(u),
                      "platform": platform, "platform_cell": cell,
-                     "platform_off": _disabled_platform_note(u)})
+                     "platform_off": _disabled_platform_note(u), "grants_edit": _grants_editable(u),
+                     "pa_edit": _platform_editable(u, cell), "pa_self": _platform_self_locked(u, cell)})
     rows.sort(key=lambda r: not r["pending"])
     pending = [r for r in rows if r["pending"]]
     roles = {}
     for p in projs:
         for r in p.grant_roles:
             roles.setdefault(r, p.role_label(r))
+    # 每個專案目前實際生效的系統管理員人數（含篩選掉的帳號）：清單的確認視窗用來提醒「移除最後一位系統管理員」
+    sa_total = {p.code: grants.sys_admins_after(p, {}) for p in projs}
     return render_template("accounts.html", tab="users", rows=rows, projects=projs, f=f, pending=pending,
                            pending_total=len(pending_ids), roles=roles, local_accounts=local_accounts(),
-                           min_pw=MIN_PASSWORD)
+                           min_pw=MIN_PASSWORD, sa_total=sa_total, restore=bool(session.pop(APPLY_RESTORE, None)),
+                           self_remove_short=SELF_REMOVE_SHORT)
 
 
 def _platform_cell(u):
@@ -410,6 +416,21 @@ def _platform_cell(u):
     if u.disabled_at is not None or u.password_hash or u.kind == "local" or u.role == "admin":
         return "readonly"
     return "admin" if grants.is_platform_admin(u) else "assign"
+
+
+def _grants_editable(u):
+    """清單中可以變更這個帳號的專案權限（與 grants.check_change 相同：平台緊急帳號、停用與本機帳號是唯讀的文字）。"""
+    return not (grants.is_emergency(u) or u.disabled_at is not None or u.password_hash or "#" in u.username)
+
+
+def _platform_editable(u, cell=None):
+    """清單中可以勾選這個帳號的個別指定（「平台管理員」欄 admin / assign；自己已是個別指定時不能取消，見 _platform_self_locked）。"""
+    return (cell or _platform_cell(u)) in ("admin", "assign") and not _platform_self_locked(u, cell)
+
+
+def _platform_self_locked(u, cell=None):
+    return ((cell or _platform_cell(u)) in ("admin", "assign") and bool(u.platform_admin)
+            and getattr(current_user, "id", None) == u.id)
 
 
 def _disabled_platform_note(u):
@@ -449,6 +470,7 @@ def _open_section(projs):
     return want if want in allowed else ""
 
 
+SELF_REMOVE_SHORT = "不能取消自己的個別指定（避免把自己鎖在入口後台外面），請由另一位平台管理員操作。"
 SELF_REMOVE = ("不能取消自己的個別指定（避免把自己鎖在入口後台外面）。請由另一位平台管理員操作，"
                "或由主機管理員執行 sudo rallydrs portal platform-admin remove <帳號>。")
 
@@ -533,6 +555,202 @@ def grant_set():
     if text:
         flash(f"{user.name}：{text}。", "success")
     return _back(user if "sa" in request.form else None, anchor)
+
+
+# ---------------------------------------------------------------- 帳號管理清單：一次套用（v5.7.0）
+
+APPLY_MAX_CHANGES = 200  # 一次最多套用幾項變更（每一格算一項）
+APPLY_MAX_CELLS = 20000  # 表單最多幾格（顯示的帳號 × 專案；頁面腳本只送出有變的格子）
+APPLY_MAX_ERRORS = 20  # 錯誤訊息最多列幾項（訊息存在 session cookie，不能太長）
+APPLY_LOCK_KEY = 0x52445341  # pg_advisory_xact_lock 的鍵（"RDSA"）：同時只有一個清單套用在做最後檢查與寫入
+APPLY_RESTORE = "accounts_restore"  # 套用失敗：回到清單時由頁面腳本放回剛才的選擇（瀏覽器的 sessionStorage）
+APPLY_STALE = "資料已被其他人變更，請重新整理後再套用"
+APPLY_FAIL = "沒有套用任何變更："
+_ORIG_RE = re.compile(r"^orig_(role|sa)-(\d{1,9})-([a-z][a-z0-9]{1,15})$")
+_ORIG_PA_RE = re.compile(r"^orig_pa-(\d{1,9})$")
+_ROLE_VALUE_RE = re.compile(r"^[a-z_]{0,16}$")
+
+
+class _ApplyTooLarge(Exception):
+    pass
+
+
+def _apply_cells():
+    """讀取清單表單：每一格的原始值（orig_*，畫面載入時的資料庫值）與新值。格式不對時 400。
+    回傳 (pairs, pas, cells)：pairs = {(uid, 專案): (原角色, 原系統管理員, 新角色, 新系統管理員)}，
+    pas = {uid: (原個別指定, 新個別指定)}，cells = 有變的格子數。沒有原始值的欄位（篩選掉、唯讀的帳號）一律忽略。
+    只讀表單、不查資料庫：太多格或太多變更時（_ApplyTooLarge）在查資料庫之前就拒絕。"""
+    form = request.form
+    raw, pas = {}, {}
+    for key in form:
+        if not key.startswith("orig_"):
+            continue
+        m, mp = _ORIG_RE.match(key), _ORIG_PA_RE.match(key)
+        if m:
+            raw.setdefault((int(m.group(2)), m.group(3)), {})[m.group(1)] = form.get(key)
+        elif mp:
+            pas[int(mp.group(1))] = form.get(key)
+        else:
+            abort(400)
+    if len(raw) + len(pas) > APPLY_MAX_CELLS:
+        raise _ApplyTooLarge(f"這一頁的格子太多（{len(raw) + len(pas)} 格），請用上方的篩選縮小範圍後再套用")
+    pairs, cells = {}, 0
+    for (uid, code), v in raw.items():
+        if set(v) != {"role", "sa"} or v["sa"] not in ("0", "1") or not _ROLE_VALUE_RE.match(v["role"] or ""):
+            abort(400)
+        new_role = form.get(f"role-{uid}-{code}", v["role"])
+        if not _ROLE_VALUE_RE.match(new_role or ""):
+            abort(400)
+        p = pairs[(uid, code)] = (v["role"], v["sa"] == "1", new_role, form.get(f"sa-{uid}-{code}") == "1")
+        cells += (p[0] != p[2]) + (p[1] != p[3])
+    out_pa = {}
+    for uid, orig in pas.items():
+        if orig not in ("0", "1"):
+            abort(400)
+        out_pa[uid] = (orig == "1", form.get(f"pa-{uid}") == "1")
+        cells += out_pa[uid][0] != out_pa[uid][1]
+    if cells > APPLY_MAX_CHANGES:
+        raise _ApplyTooLarge(f"一次最多套用 {APPLY_MAX_CHANGES} 項變更（這次 {cells} 項），請分批套用")
+    return pairs, out_pa, cells
+
+
+def _apply_lookup(pairs, pas):
+    """表單中的帳號與專案（不認得、保留的帳號或專案時 400）。"""
+    uids = {uid for uid, _ in pairs} | set(pas)
+    users = {u.id: u for u in User.query.filter(User.id.in_(uids))} if uids else {}
+    if len(users) != len(uids) or any("#" in u.username for u in users.values()):
+        abort(400)
+    projs = {}
+    for _, code in pairs:
+        if code not in projs:
+            projs[code] = registry.get(code) or abort(400)
+    return users, projs
+
+
+def _apply_check(users, projs, pairs, pas, lock=False):
+    """檢查有變的格子：資料庫仍是原始值（否則列在 stale）、與單筆相同的規則（列在 errors）、最後一位系統管理員。
+    回傳 (grant_changes, pa_changes, stale, errors)。
+    lock=True：身分確認之後再檢查一次，重新讀取並鎖住相關的列直到 commit（身分確認期間別人的變更也會發現，
+    檢查與寫入之間別人不能再改）。"""
+    if lock:
+        db.session.execute(sql_text("SELECT pg_advisory_xact_lock(:k)"), {"k": APPLY_LOCK_KEY})
+        ids = sorted({uid for (uid, _c), p in pairs.items() if p[:2] != p[2:]}
+                     | {uid for uid, p in pas.items() if p[0] != p[1]})
+        if ids:
+            User.query.filter(User.id.in_(ids)).order_by(User.id).with_for_update().populate_existing().all()
+    grant_changes, pa_changes, stale, errors = [], [], [], []
+    for (uid, code), (o_role, o_sa, n_role, n_sa) in sorted(pairs.items()):
+        if (o_role, o_sa) == (n_role, n_sa):
+            continue
+        u, proj = users[uid], projs[code]
+        q = PortalGrant.query.filter_by(user_id=uid, project=code)
+        gr = (q.with_for_update().populate_existing() if lock else q).first()
+        cur = (gr.role, proj.effective_sa(gr.role, gr.sys_admin)) if gr else ("", False)
+        if cur != (o_role, o_sa):
+            stale.append(f"{u.name}（{proj.name}）")
+            continue
+        try:
+            old, new = grants.check_change(u, proj, n_role or None, n_sa)
+        except grants.GrantError as e:
+            errors.append(f"{u.name}：{e}")
+            continue
+        if not _grants_editable(u):
+            errors.append(f"{u.name}：這個帳號的專案權限不能在清單中變更")
+            continue
+        if n_sa and n_role not in proj.admin_eligible_roles:
+            label = proj.role_label(n_role) if n_role else "無權限"
+            errors.append(f"{u.name}：{proj.name} 的「{label}」不能擔任系統管理員，請取消勾選")
+            continue
+        if old != new:
+            grant_changes.append((u, proj, old, new))
+    for uid, (o_on, n_on) in sorted(pas.items()):
+        if o_on == n_on:
+            continue
+        u = users[uid]
+        if bool(u.platform_admin) != o_on:
+            stale.append(f"{u.name}（平台管理員）")
+            continue
+        if not n_on and u.id == current_user.id:
+            errors.append(f"{u.name}：{SELF_REMOVE}")
+            continue
+        if not _platform_editable(u):
+            errors.append(f"{u.name}：平台管理員不能在清單中變更")
+            continue
+        try:
+            grants.check_platform_admin(u, n_on)
+        except grants.GrantError as e:
+            errors.append(f"{u.name}：{e}")
+            continue
+        pa_changes.append((u, n_on))
+    # 最後一位系統管理員（入口登入的專案）：與單筆相同，要勾選確認；以整批套用後的結果判斷
+    by_proj = {}
+    for u, proj, old, new in grant_changes:
+        by_proj.setdefault(proj.code, (proj, {}))[1][u.id] = (old, new)
+    for code, (proj, ch) in sorted(by_proj.items()):
+        if (proj.portal_mode and any(grants.sa_removed(o, n) for o, n in ch.values())
+                and grants.sys_admins_after(proj, {uid: n for uid, (o, n) in ch.items()}, lock=lock) == 0
+                and request.form.get(f"confirm_no_sa-{code}") != "1"):
+            errors.append(f"這次變更會移除 {proj.name} 最後一位系統管理員。確定要移除時，請勾選「我了解 {proj.name} "
+                          "將沒有系統管理員（只能由平台緊急帳號或主機指令管理）」")
+    return grant_changes, pa_changes, stale, errors
+
+
+def _apply_reject(stale, errors):
+    """整批拒絕的訊息（資料已變更，或列出每一項不通過的原因；最多列 APPLY_MAX_ERRORS 項）。"""
+    if stale:
+        more = "等" if len(stale) > APPLY_MAX_ERRORS else ""
+        flash(f"{APPLY_STALE}（沒有套用任何變更）：{'、'.join(stale[:APPLY_MAX_ERRORS])}{more}。", "error")
+        return
+    session[APPLY_RESTORE] = 1
+    items = [e.rstrip("。") for e in errors[:APPLY_MAX_ERRORS]]
+    more = f"；另有 {len(errors) - APPLY_MAX_ERRORS} 項" if len(errors) > APPLY_MAX_ERRORS else ""
+    flash(APPLY_FAIL + "；".join(items) + more + "。", "error")
+
+
+@bp.post("/admin/accounts/apply")
+def accounts_apply():
+    """帳號管理清單一次套用（v5.7.0）：角色（下拉選單）、各專案的系統管理員與個別指定的平台管理員（勾選）。
+    只處理新值與原始值不同的格子；每一格先確認資料庫仍是原始值（否則整批拒絕），再用與單筆相同的規則檢查
+    （grants.check_change、check_platform_admin、不能取消自己、最後一位系統管理員要勾選確認）。全部通過才套用，
+    任何一項不通過就全部不套用。有平台管理員或系統管理員的變更時需要再次確認身分；身分確認之後鎖住相關的列再檢查一次，
+    確認期間別人的變更同樣整批拒絕。
+    寫入用 grants.apply / grants.set_platform_admin：稽核（每項一筆）、Teams 通知、版本號與撤銷工作階段與單筆相同。"""
+    deny = _require_platform_admin()
+    if deny:
+        return deny
+    anchor = ""  # 回到清單的頁首：結果（成功或失敗的原因）顯示在最上方
+    try:
+        pairs, pas, cells = _apply_cells()
+    except _ApplyTooLarge as e:
+        flash(f"{APPLY_FAIL}{e}。", "error")
+        return _back(None, anchor)
+    users, projs = _apply_lookup(pairs, pas)
+    if not cells:
+        flash("沒有變更。")
+        return _back(None, anchor)
+    grant_changes, pa_changes, stale, errors = _apply_check(users, projs, pairs, pas)
+    if stale or errors:
+        _apply_reject(stale, errors)
+        return _back(None, anchor)
+    if pa_changes or any(grants.sa_changed(old, new) for _u, _p, old, new in grant_changes):
+        err = _reauth("套用管理員變更")
+        if err:
+            session[APPLY_RESTORE] = 1
+            flash(f"{APPLY_FAIL}{err}", "error")
+            return _back(None, anchor)
+    # 最後檢查（鎖住相關的列直到 commit）：身分確認可能要幾秒（AD），這段期間別人的變更也要整批拒絕
+    grant_changes, pa_changes, stale, errors = _apply_check(users, projs, pairs, pas, lock=True)
+    if stale or errors:
+        db.session.rollback()
+        _apply_reject(stale, errors)
+        return _back(None, anchor)
+    for u, proj, _old, new in grant_changes:
+        grants.apply(u, proj, new, current_user)
+    for u, on in pa_changes:
+        grants.set_platform_admin(u, on, current_user)
+    db.session.commit()
+    flash(f"已套用 {cells} 項變更。", "success")
+    return _back(None, anchor)
 
 
 @bp.post("/admin/accounts/<int:uid>/disable")

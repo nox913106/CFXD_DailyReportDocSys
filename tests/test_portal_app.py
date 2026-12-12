@@ -1505,8 +1505,10 @@ def test_mobile_layout(portal_app, admin):
     assert 'data-label="帳號"' in html and 'data-label="專案T1"' in html
     assert 'class="list cards"' in admin.page("/admin/settings/projects")
     css = open(os.path.join(portal_app.static_folder, "portal.css"), encoding="utf-8").read()
-    assert "(hover: none) and (pointer: coarse)" in css and ".accounts-grid td::before" in css
+    assert "(hover: none) and (pointer: coarse)" in css and "table.list.cards.accounts-grid td" in css
     assert "font-size: 16px" in css
+    mobile = css.split("(hover: none) and (pointer: coarse)")[1]
+    assert ".apply-bar { position: fixed;" in mobile  # 「套用變更」固定在畫面底部
 
 
 def test_login_security_grace_and_ticket_ttl(portal_app):
