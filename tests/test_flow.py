@@ -3334,3 +3334,37 @@ def test_upgrade_button(app, tmp_path, monkeypatch):
     alice = Browser(app)
     alice.login("alice")
     assert alice.c.post("/admin/settings/upgrade", data={"csrf_token": alice.tok}).status_code == 403
+
+
+def test_backup_list_pagination(app, monkeypatch):
+    """備份清單分頁：每頁 10 / 25 / 50 / 100 份或全部，預設 25；選過的每頁份數沿用；頁碼超出範圍時到最後一頁。"""
+    from datetime import datetime, timedelta
+
+    from app import admin_views
+
+    base = datetime(2026, 12, 14, 0, 30)
+    fake = [{"name": f"20261214-{i:06d}-T", "time": base - timedelta(hours=i), "kind": "incr", "legacy": False,
+             "readable": True, "db_name": "database.dump", "size": 1024, "meta": {"trigger": "schedule", "reports": 1}}
+            for i in range(43)]
+    monkeypatch.setattr(admin_views.bk, "list_backups", lambda: fake)
+    b = _admin_browser(app)
+
+    def names(html):
+        return re.findall(r'data-sel value="(20261214-\d{6}-T)"', html)
+
+    h = b.get("/admin/settings/backup")
+    assert "備份（43 份）" in h and len(names(h)) == 25 and names(h)[0] == fake[0]["name"]
+    assert "第 1 / 2 頁，顯示第 1–25 份" in h and 'option value="25" selected' in h
+    h = b.get("/admin/settings/backup?per=10&page=5")
+    assert names(h) == [f["name"] for f in fake[40:43]] and "第 5 / 5 頁，顯示第 41–43 份" in h
+    assert "較舊 →" not in h and "← 較新" in h
+    h = b.get("/admin/settings/backup")  # 沿用上次選的每頁 10 份
+    assert len(names(h)) == 10 and 'option value="10" selected' in h
+    h = b.get("/admin/settings/backup?per=10&page=99")
+    assert "第 5 / 5 頁" in h
+    h = b.get("/admin/settings/backup?per=all")
+    assert len(names(h)) == 43 and "backup-pages" not in h and "第 1 / 1 頁，顯示第 1–43 份" in h
+    h = b.get("/admin/settings/backup?per=7")  # 不在選項內：沿用上次的「全部」
+    assert len(names(h)) == 43
+    for per, n in (("50", 43), ("100", 43)):
+        assert len(names(b.get(f"/admin/settings/backup?per={per}"))) == n

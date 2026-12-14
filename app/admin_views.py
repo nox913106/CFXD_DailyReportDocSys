@@ -8,7 +8,7 @@ import re
 import shutil
 from datetime import datetime
 
-from flask import abort, current_app, flash, redirect, render_template, request, send_file, url_for
+from flask import abort, current_app, flash, redirect, render_template, request, send_file, session, url_for
 from flask_login import current_user
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -470,7 +470,10 @@ def backup():
     jobs = _jobs(15)
     busy = any(j.status in ("pending", "running") for j in jobs)
     root = sysconf.backup_dir()
-    return render_template("admin_backup.html", tab="backup", items=bk.list_backups(), jobs=jobs, busy=busy,
+    items = bk.list_backups()
+    pg = _backup_page(len(items))
+    return render_template("admin_backup.html", tab="backup", items=items[pg["start"]:pg["end"]], total=len(items),
+                           pg=pg, per_choices=BACKUP_PER_CHOICES, jobs=jobs, busy=busy,
                            skipped=bk.skipped_backups(), project=current_app.config.get("DR_PROJECT"),
                            root=root, dir_error=bk.check_dir(root), next_run=maint.next_backup(),
                            next_incr=maint.next_incr(), incr_mode=maint.incr_mode(), incr_hours=maint.incr_hours(),
@@ -481,6 +484,26 @@ def backup():
                                            "backup_incr_time", "backup_incr_keep", "backup_include_env")),
                            default_dir=sysconf.default_backup_dir(),
                            **_job_ctx())
+
+
+BACKUP_PER_CHOICES = ("10", "25", "50", "100", "all")
+BACKUP_PER_DEFAULT = "25"
+
+
+def _backup_page(total):
+    """備份清單分頁：每頁 10 / 25 / 50 / 100 份或全部（?per=），第幾頁（?page=）。
+    選過的每頁份數記在工作階段，下次開這一頁（例如還原、刪除後回到這頁）沿用。"""
+    per = request.args.get("per")
+    if per in BACKUP_PER_CHOICES:
+        session["backup_per"] = per
+    else:
+        per = session.get("backup_per") if session.get("backup_per") in BACKUP_PER_CHOICES else BACKUP_PER_DEFAULT
+    size = total if per == "all" else int(per)
+    pages = max(1, -(-total // size)) if size else 1
+    page = min(max(1, request.args.get("page", 1, type=int)), pages)
+    start = (page - 1) * size if size else 0
+    end = min(total, start + size) if size else 0
+    return {"per": per, "page": page, "pages": pages, "start": start, "end": end}
 
 
 INCR_HOURS = (1, 2, 3, 4, 6, 8, 12)

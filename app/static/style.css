@@ -561,3 +561,9 @@ dialog.confirm-dlg .op-list { max-height: 180px; overflow: auto; margin: 4px 0 8
 /* 系統名稱旁的專案名稱（Rally_DailyReportSys · 專案名稱） */
 .brand-project { font-weight: normal; opacity: .85; }
 .intro-project { font-size: 20px; font-weight: bold; color: #334155; margin: -6px 0 14px; letter-spacing: .5px; }
+
+/* 備份清單分頁（每頁 10 / 25 / 50 / 100 份或全部） */
+.backup-pager { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
+.backup-pager select { width: auto; }
+.backup-pages { margin-top: 10px; }
+.backup-pages a:not(.button), .backup-pages strong { padding: 2px 6px; }

@@ -89,7 +89,17 @@
 </script>
 
 <section class="card">
-  <h3>備份（{{ items|length }} 份）</h3>
+  <h3>備份（{{ total }} 份）</h3>
+  {% if total %}
+  <form method="get" class="backup-pager">
+    <label class="inline">每頁
+      <select name="per" data-autosubmit aria-label="每頁顯示幾份備份">
+        {% for c in per_choices %}<option value="{{ c }}" {{ 'selected' if pg.per == c }}>{{ '全部' if c == 'all' else c ~ ' 份' }}</option>{% endfor %}
+      </select></label>
+    <noscript><button type="submit" class="secondary small">套用</button></noscript>
+    <span class="hint">第 {{ pg.page }} / {{ pg.pages }} 頁，顯示第 {{ pg.start + 1 }}–{{ pg.end }} 份（新到舊）；勾選與「全選」只針對這一頁</span>
+  </form>
+  {% endif %}
   {% if items %}
   <div class="bulk-bar" data-bulk-bar>
     <span>已選 <b data-sel-count>0</b> 份</span>
@@ -133,6 +143,17 @@
     </tr>
     {% else %}<tr><td colspan="8" class="hint">還沒有備份。按右上角「立即備份」。</td></tr>{% endfor %}
   </table>
+  {% if pg.pages > 1 %}
+  <nav class="actions backup-pages" aria-label="備份清單分頁">
+    {% if pg.page > 1 %}<a class="button secondary small" href="{{ url_for('settings.backup', per=pg.per, page=1) }}">≪ 最新</a>
+    <a class="button secondary small" href="{{ url_for('settings.backup', per=pg.per, page=pg.page - 1) }}">← 較新</a>{% endif %}
+    {% for n in range(1, pg.pages + 1) %}{% if n == pg.page %}<strong aria-current="page">{{ n }}</strong>
+    {% elif n == 1 or n == pg.pages or (n - pg.page)|abs <= 2 %}<a href="{{ url_for('settings.backup', per=pg.per, page=n) }}">{{ n }}</a>
+    {% elif (n - pg.page)|abs == 3 %}<span class="hint">…</span>{% endif %}{% endfor %}
+    {% if pg.page < pg.pages %}<a class="button secondary small" href="{{ url_for('settings.backup', per=pg.per, page=pg.page + 1) }}">較舊 →</a>
+    <a class="button secondary small" href="{{ url_for('settings.backup', per=pg.per, page=pg.pages) }}">最舊 ≫</a>{% endif %}
+  </nav>
+  {% endif %}
   {% if skipped %}
   <details class="skipped-backups">
     <summary>其他專案的備份，已略過（{{ skipped|length }} 份）</summary>
