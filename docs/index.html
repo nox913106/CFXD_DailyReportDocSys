@@ -280,7 +280,9 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
       <tr><td>Guest</td><td>No access to the project; a first AD sign-in at the portal waits until a platform admin grants a role</td></tr>
     </table>
     </div>
+    <p class="note zh">身分互不衝突：平台管理員、各專案的角色與系統管理員彼此獨立，同一個帳號可以同時具備，每個專案依相同規則各自設定。</p>
     <p class="note zh">職責分離：撰寫人與送審人都不能核准自己的日報（系統管理員擁有所有權限，不受此限）。指派、代簽、刪除、設定變更全部寫入稽核紀錄。</p>
+    <p class="note en">Independent identities: platform admin, each project's role and each project's admin flag are separate, one account can hold several, and every project is set the same way.</p>
     <p class="note en">Separation of duties: neither the author nor the submitter can approve their own report. Assignments, delegations, deletions and settings changes are all audited.</p>
   </div>
 </section>
@@ -401,7 +403,7 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
       <tr><th>分頁</th><th>做什麼</th></tr>
       <tr><td>系統狀態</td><td>健康檢查（與 doctor 同一套），可定時自動檢查，失敗時每一頁上方提醒</td></tr>
       <tr><td>AD 驗證（入口）</td><td>網域控制站、群組、平台管理員群組、LDAPS CA 憑證；儲存前先測試</td></tr>
-      <tr><td>帳號管理（入口）</td><td>同一個帳號在各專案的角色、系統管理員指派、等待開通、平台緊急帳號；專案只顯示唯讀的專案成員</td></tr>
+      <tr><td>帳號管理（入口）</td><td>一份清單管理所有帳號：各專案的角色用下拉選單，平台管理員與各專案的系統管理員用勾選，改完按「套用變更」一次生效（管理者等級的變更需再次確認身分）；等待開通、平台緊急帳號；專案只顯示唯讀的專案成員</td></tr>
       <tr><td>備份還原</td><td>每日備份時間、保留份數、NAS 位置；立即備份、下載、還原</td></tr>
       <tr><td>PDF 與上傳</td><td>CheckList 範本、字型、上傳上限</td></tr>
       <tr><td>HTTPS 憑證</td><td>上傳公司 CA 憑證，檢查後自動套用到 nginx，失敗會還原</td></tr>
@@ -411,7 +413,7 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
       <tr><th>Tab</th><th>What it does</th></tr>
       <tr><td>System status</td><td>Health check (same checks as doctor), scheduled runs, banner on failure</td></tr>
       <tr><td>AD (portal)</td><td>Domain controller, groups, platform admin group, LDAPS CA certificate; test before saving</td></tr>
-      <tr><td>Accounts (portal)</td><td>One account with a role per project, admin grants, pending sign-ups, platform break-glass accounts; projects show a read-only member list</td></tr>
+      <tr><td>Accounts (portal)</td><td>One list for every account: project roles from drop-downs, platform admin and project admins as checkboxes, all applied together with one click (admin-level changes need your password again); pending sign-ups, platform break-glass accounts; projects show a read-only member list</td></tr>
       <tr><td>Backup</td><td>Daily time, retention, NAS target; back up now, download, restore</td></tr>
       <tr><td>PDF &amp; uploads</td><td>CheckList template, fonts, upload limit</td></tr>
       <tr><td>HTTPS</td><td>Upload a CA-signed certificate; applied to nginx after checks, rolled back on failure</td></tr>
@@ -449,6 +451,9 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
     <ul class="check zh">
       <li>AD（LDAPS）驗證，可限定群組；緊急帳號密碼雜湊保存</li>
       <li>平台入口轉到專案用一次性、30 秒內有效、只對該專案有效的 Ed25519 簽章票（綁定瀏覽器）；專案只有公鑰，不能簽發</li>
+      <li>只能從平台入口登入：沒有有效登入就直接開專案網址（或不存在的子網域），一律轉到入口的 /login 或 /admin，並以來源 IP 記錄「疑似異常連線」</li>
+      <li>IP 備援入口：DNS 失效時可用 https://&lt;IP&gt;/ 登入，專案各用一個連接埠，規則與網域相同；從 IP 登入另外記錄</li>
+      <li>帳號權限的管理者等級變更（平台管理員、系統管理員）需再次確認身分，整批全部生效或全部不生效</li>
       <li>強制 HTTPS、Secure / HttpOnly Cookie、CSRF 防護、安全標頭</li>
       <li>程式碼屬 root、應用程式以低權限帳號執行；.env 與備份只有 root 可讀</li>
       <li>AI 預設關閉、外部服務需明確允許；AI 回覆先跳脫 HTML 再顯示</li>
@@ -457,6 +462,9 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
     <ul class="check en">
       <li>AD (LDAPS) sign-in with optional group restriction; break-glass passwords are stored hashed</li>
       <li>The portal hands off to a project with a single-use, 30-second, project-bound Ed25519 ticket tied to the browser; projects hold only the public key</li>
+      <li>Sign-in only at the portal: opening a project URL (or an unknown subdomain) without a valid session always goes to the portal /login or /admin and is logged as a suspicious connection with its source IP</li>
+      <li>IP fallback entry: if DNS fails, sign in at https://&lt;IP&gt;/, with one port per project and the same rules; IP sign-ins are logged separately</li>
+      <li>Admin-level account changes (platform admin, project admin) need your password again, and a batch applies all or nothing</li>
       <li>HTTPS enforced, Secure / HttpOnly cookies, CSRF protection, security headers</li>
       <li>Code owned by root, app runs as an unprivileged account; .env and backups readable by root only</li>
       <li>AI off by default, external providers need explicit consent; AI output is HTML-escaped</li>
