@@ -10,6 +10,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from functools import lru_cache
 
 from . import db
 from .helpers import sheet_titles
@@ -86,8 +87,13 @@ def _norm(s):
     return re.sub(r"\s+", " ", (s or "").strip()).lower()
 
 
+_KEY_RE = re.compile(r"[^0-9a-z]")
+
+
+@lru_cache(maxsize=65536)
 def _key(s):
-    return re.sub(r"[^0-9a-z]", "", (s or "").lower())
+    # 戰情室與送審檢查會對同一批字串反覆比對（告警 × 異常項目）：結果只取決於字串本身，快取起來
+    return _KEY_RE.sub("", (s or "").lower())
 
 
 def _alarm_key(row):

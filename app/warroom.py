@@ -128,19 +128,36 @@ class Event:
 STATE_LABELS = {"not_launched": "未上線", "known": "已知狀態", "reported": "已通報", "": "未通報"}
 
 
-def _match(alarm, item):
+def _match(alarm, item, categories=None):
     from .checks import _match as m
 
     try:
-        return m(alarm, item)
+        return m(alarm, item, categories)
     except Exception:  # noqa: BLE001 - 比對不到就當成獨立告警
         return False
 
 
-def _best_match(alarm, abnormal):
+def _best_match(alarm, abnormal, categories=None, memo=None):
     """告警對應到哪一個 Warning / Failed 項目：同一設備同一項次有多列（例如 Disk 的 Space check 與 HA check）時，
-    以說明（Status Type / Description）相符的優先。"""
-    hits = [(res, it) for res, it in abnormal if _match(alarm, it)]
+    以說明（Status Type / Description）相符的優先。
+    abnormal 可以是 {告警分類鍵: [(結果, 項目)]}（_extract 先依分類分組，只比對同一分類的項目，結果相同但快很多）。"""
+    if isinstance(abnormal, dict):
+        from .checks import _key
+
+        abnormal = abnormal.get(_key(alarm.category), [])
+    if memo is None:
+        hits = [(res, it) for res, it in abnormal if _match(alarm, it, categories)]
+    else:
+        # 同一則告警通常連續好幾天出現、檢查項目各日報共用：比對結果只取決於告警的這四欄與項目，記下來重複使用
+        sig = (alarm.category, alarm.device_name, alarm.item, alarm.description)
+        hits = []
+        for res, it in abnormal:
+            k = (sig, it.id)
+            ok = memo.get(k)
+            if ok is None:
+                ok = memo[k] = _match(alarm, it, categories)
+            if ok:
+                hits.append((res, it))
     if len(hits) <= 1:
         return hits[0] if hits else None
     desc = _k(alarm.description)
@@ -162,6 +179,7 @@ def _extract(reports, types, known_re):
     want_alarm, want_check = "alarm" in types, "check" in types
     abnormal = {i: [] for i in ids}  # report_id -> [(res, item)]：Warning / Failed 或勾未上線的項目
     if want_alarm or want_check:
+        titles = {}
         q = (db.session.query(ChecklistResult, ChecklistItem).join(ChecklistItem)
              .filter(ChecklistResult.report_id.in_(ids),
                      ChecklistResult.result.in_(("W", "F")) | ChecklistResult.not_launched.is_(True)))
@@ -169,17 +187,35 @@ def _extract(reports, types, known_re):
             abnormal[res.report_id].append((res, it))
             if want_check:
                 key = ("check", it.id)
-                title = " ".join(x for x in (it.device_name, it.status_type) if x) or it.item_no
+                title = titles.get(it.id)
+                if title is None:  # 檢查項目各日報共用：標題只組一次
+                    title = titles[it.id] = " ".join(x for x in (it.device_name, it.status_type) if x) or it.item_no
                 ev = Event(key, "check", title, it.description or "", res.note or "", it.category or it.device_type or "",
                            severity=res.result if res.result in ("W", "F") else "", sources=["check"])
                 ev.state = "not_launched" if res.not_launched else ("reported" if res.reported else "")
                 out[res.report_id][key] = ev
     if want_alarm:
+        from .checks import _key
+        from .profile import current
+
+        try:
+            categories = current().alarm_categories()
+        except Exception:  # noqa: BLE001 - 沒有設定檔時沿用逐項比對（比對失敗就當成獨立告警）
+            categories = None
+        # 每份日報的異常項目依告警分類分組：告警只會對應到同一分類的項目（checks._match 的第一個條件）
+        by_cat = {}
+        if categories is not None:
+            for rid, pairs in abnormal.items():
+                g = by_cat[rid] = {}
+                for res, it in pairs:
+                    g.setdefault(_key(categories.get(it.sheet, "")), []).append((res, it))
+        memo = {}
         for a in (AlarmSummaryRow.query.filter(AlarmSummaryRow.report_id.in_(ids))
                   .order_by(AlarmSummaryRow.order, AlarmSummaryRow.id)):
             if (a.false_alarm or "").upper() == "Y":
                 continue
-            hit = _best_match(a, abnormal[a.report_id])
+            hit = (_best_match(a, by_cat[a.report_id], categories, memo) if categories is not None
+                   else _best_match(a, abnormal[a.report_id]))
             reason = _join(a.reason, a.note)
             if hit and want_check:  # 同一件事：併入檢查表那一件
                 ev = out[a.report_id][("check", hit[1].id)]
@@ -215,13 +251,17 @@ def _extract(reports, types, known_re):
             out[o.report_id][key] = Event(key, "onsite", o.title, o.personnel or "",
                                           _join(o.status, o.further_action), jira=o.jira or "", sources=["onsite"])
     if known_re is not None:
+        seen = {}  # 同一件事每天的文字通常相同：同樣的文字只比對一次
         for evs in out.values():
             for ev in evs.values():
                 if ev.state == "not_launched":
                     continue
-                m = known_re.search(" ".join((ev.title, ev.detail, ev.note)))
-                if m:
-                    ev.state, ev.known_by = "known", m.group(0)
+                k = (ev.title, ev.detail, ev.note)
+                if k not in seen:
+                    m = known_re.search(" ".join(k))
+                    seen[k] = m.group(0) if m else None
+                if seen[k] is not None:
+                    ev.state, ev.known_by = "known", seen[k]
     return out
 
 
@@ -236,7 +276,10 @@ def _source_reports(official_only):
 
 
 def _signature(official_only, types):
-    m = db.session.query(func.count(Report.id), func.max(Report.updated_at), func.max(Report.id)).one()
+    # 只看戰情室會採用的日報（草稿、退回不算）：有人在編輯草稿（自動儲存會更新 updated_at）時不必重算
+    statuses = ("approved", "closed") if official_only else ("approved", "closed", "submitted")
+    m = (db.session.query(func.count(Report.id), func.max(Report.updated_at), func.max(Report.id))
+         .filter(Report.status.in_(statuses)).one())
     return (str(db.engine.url), official_only, tuple(types), thresholds(), tuple(known_keywords()), tuple(m))
 
 

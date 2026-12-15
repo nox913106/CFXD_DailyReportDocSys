@@ -3368,3 +3368,71 @@ def test_backup_list_pagination(app, monkeypatch):
     assert len(names(h)) == 43
     for per, n in (("50", 43), ("100", 43)):
         assert len(names(b.get(f"/admin/settings/backup?per={per}"))) == n
+
+
+def test_warroom_cache_ignores_drafts(app, monkeypatch):
+    """戰情室快取只看會採用的日報：編輯草稿（自動儲存）不重算；草稿送審、正式日報變更時重算。
+    告警與檢查項目的比對結果與逐項比對相同（依分類分組、重複的比對記下來）。"""
+    from datetime import timedelta
+
+    from app import db, docno, warroom
+    from app.models import AlarmSummaryRow, ChecklistItem, ChecklistResult, Report, User
+
+    calls = []
+    real = warroom._build
+    monkeypatch.setattr(warroom, "_build", lambda *a: calls.append(a) or real(*a))
+    Browser(app).login("alice")
+    with app.test_request_context():
+        w = User.query.filter_by(username="alice").one()
+        d0 = date(2026, 10, 1)
+        items = ChecklistItem.query.order_by(ChecklistItem.id).limit(40).all()
+        from app.profile import current
+
+        cats = current().alarm_categories()
+        reports = []
+        for i in range(4):
+            d = d0 + timedelta(days=i)
+            r = Report(report_date=d, doc_no=docno.doc_no(d), contractor_doc_no=docno.contractor_doc_no(d),
+                       author_id=w.id, updated_by_id=w.id, status="closed" if i < 3 else "draft")
+            db.session.add(r)
+            db.session.flush()
+            reports.append(r)
+            for k, it in enumerate(items):
+                db.session.add(ChecklistResult(report_id=r.id, item_id=it.id, result="W" if k % 4 == 0 else "N"))
+                if k % 4 == 0:  # 一半對得到項目（同分類、同設備、同項次），一半是獨立告警
+                    db.session.add(AlarmSummaryRow(report_id=r.id, category=cats.get(it.sheet, "") if k % 8 == 0 else "OTHER",
+                                                   item=it.item_no, device_name=it.device_name or it.device_type or "",
+                                                   description=it.status_type or it.description or ""))
+        db.session.commit()
+        calls.clear()  # 登入後開的戰情室（還沒有日報）不算
+        data = warroom.build()
+        assert len(calls) == 1
+        merged = [e for e in data["events"] if e.type == "check" and "alarm" in e.sources]
+        alone = [e for e in data["events"] if e.type == "alarm"]
+        assert merged and alone
+        # 與逐項比對（沒有分組、沒有記憶）的結果相同
+        ab = [(res, it) for res, it in db.session.query(ChecklistResult, ChecklistItem).join(ChecklistItem)
+              .filter(ChecklistResult.report_id == reports[0].id, ChecklistResult.result == "W")]
+        for a in AlarmSummaryRow.query.filter_by(report_id=reports[0].id):
+            slow = warroom._best_match(a, ab)
+            groups = {}
+            from app.checks import _key
+
+            for res, it in ab:
+                groups.setdefault(_key(cats.get(it.sheet, "")), []).append((res, it))
+            fast = warroom._best_match(a, groups, cats, {})
+            assert (slow and slow[1].id) == (fast and fast[1].id)
+
+        draft = reports[3]
+        draft.review_comment = "編輯中"  # 草稿自動儲存會更新 updated_at
+        db.session.commit()
+        warroom.build()
+        assert len(calls) == 1  # 沒有重算
+        draft.status = "submitted"
+        db.session.commit()
+        warroom.build()
+        assert len(calls) == 2
+        reports[0].review_comment = "結案後修正"
+        db.session.commit()
+        warroom.build()
+        assert len(calls) == 3
