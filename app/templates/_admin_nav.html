@@ -13,6 +13,7 @@
       ('delivery', 'settings.delivery', '發送與通知'),
       ('ai', 'settings.ai', 'AI 建議'),
       ('warroom', 'settings.warroom', '戰情室'),
+      ('tutorials', 'settings.tutorials', '教學影片'),
       ('sysinfo', 'settings.sysinfo', '系統資訊'),
       ('versions', 'settings.versions', '版本紀錄')] %}
   {% if not (PORTAL_AUTH and key in ('ldap', 'security')) %}<a href="{{ url_for(endpoint) }}" class="{{ 'active' if tab == key }}">{{ label }}</a>{% endif %}

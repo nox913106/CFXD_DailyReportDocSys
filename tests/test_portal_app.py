@@ -477,6 +477,10 @@ def test_cards_per_grant_and_state(portal_app):
     assert "此專案尚未改用入口登入" in html and "到原網址登入" in html
     assert "此專案版本與入口不相容，請洽平台管理員。" in html
     assert "/portal/start" not in html
+    # 「教學」連結只給回報 tutorials 的專案（v5.9 起；入口先升級時，舊版專案沒有 /help）
+    assert "to=/help" not in html
+    write_fragment(reg, "t1", registry_fragment("t1", keys["t1"].kid, features=["start_pass", "tutorials"]))
+    assert 'href="/go/t1?bo=0&amp;to=/help"' in b.page("/")
     # 格式錯誤的登記資料：不出現在卡片
     write_fragment(reg, "t2", "{not json")
     assert "專案T2" not in b.page("/")
@@ -1751,8 +1755,9 @@ def test_portal_info_reports_start_pass(project_portal_app):
 
     r = project_portal_app.test_cli_runner().invoke(args=["portal-info"])
     data = json.loads(r.output.strip().splitlines()[-1])
-    assert data["features"] == ["start_pass"]
-    assert registry.parse("t1", {**data, "code": "t1", "url": "https://t1.drs.test"}).start_pass
+    assert data["features"] == ["start_pass", "tutorials"]
+    proj = registry.parse("t1", {**data, "code": "t1", "url": "https://t1.drs.test"})
+    assert proj.start_pass and proj.tutorials
     with pytest.raises(registry.RegistryError):
         registry.parse("t1", {**data, "code": "t1", "url": "https://t1.drs.test", "features": ["Bad-Feature"]})
 

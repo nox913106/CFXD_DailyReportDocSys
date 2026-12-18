@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}教學影片 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+<h2>教學影片</h2>
+{% if not videos %}
+  <div class="card"><p>目前還沒有教學影片。</p>
+    {% if current_user.is_admin %}<p class="hint">在 <a href="{{ url_for('settings.tutorials') }}">系統設定 → 教學影片</a> 上傳。</p>
+    {% else %}<p class="hint">有操作上的問題請洽系統管理員。</p>{% endif %}</div>
+{% else %}
+<div class="tutorial-layout">
+  <section class="card tutorial-player">
+    <h3>{{ selected.title }}</h3>
+    {% if selected.description %}<p class="hint">{{ selected.description }}</p>{% endif %}
+    <video data-tutorial controls preload="metadata" playsinline
+           src="{{ url_for('tutorials.media', vid=selected.id, kind='video') }}">
+      {% if selected.subs_file %}<track kind="subtitles" srclang="zh-TW" label="中文字幕" default
+             src="{{ url_for('tutorials.media', vid=selected.id, kind='subs') }}">{% endif %}
+      {% if selected.chapters_file %}<track kind="chapters" srclang="zh-TW" label="章節"
+             src="{{ url_for('tutorials.media', vid=selected.id, kind='chapters') }}">{% endif %}
+      你的瀏覽器無法播放影片。
+    </video>
+    <p class="hint">
+      {% if selected.duration %}長度 {{ clock(selected.duration) }} · {% endif %}對象：{{ audience_text(selected) }}
+      {% if selected.recorded_version %} · 錄製於 v{{ selected.recorded_version }}{% endif %}
+      {% if selected.subs_file %} · 播放器右下角可以開關字幕{% endif %}</p>
+    {% if selected.id in stale %}<p class="flash warn">這支影片是較舊版本錄製的，畫面可能和目前系統略有不同。</p>{% endif %}
+    {% if chapters %}
+    <h4>章節</h4>
+    <ol class="tutorial-chapters">
+      {% for c in chapters %}<li><a href="#" data-seek="{{ c.start }}"><span class="t">{{ c.label }}</span> {{ c.title }}</a></li>{% endfor %}
+    </ol>
+    {% endif %}
+  </section>
+  <aside class="card tutorial-list">
+    <h3>全部影片</h3>
+    <ul>
+      {% for v in videos %}
+      <li class="{{ 'active' if v.id == selected.id }}"><a href="{{ url_for('tutorials.index', v=v.id) }}">{{ v.title }}</a>
+        <small>{% if v.duration %}{{ clock(v.duration) }} · {% endif %}{{ audience_text(v) }}{% if v.id not in mine %} · 不是給你的角色（系統管理員可預覽）{% endif %}</small></li>
+      {% endfor %}
+    </ul>
+  </aside>
+</div>
+{% endif %}
+{% endblock %}

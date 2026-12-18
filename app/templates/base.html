@@ -20,6 +20,7 @@
     {% if current_user.role in ('admin', 'file_manager', 'second_line') %}
       {% set _ = nav.append((url_for('views.delegations'), '代理設定')) %}{% set _ = nav.append((url_for('items.index'), '檢查項目')) %}{% endif %}
     {% if current_user.role in ('admin', 'file_manager') or current_user.is_admin %}{% set _ = nav.append((url_for('imports.index'), '匯入歷史日報')) %}{% endif %}
+    {% if current_user.role != 'guest' %}{% set _ = nav.append((url_for('tutorials.index'), '教學')) %}{% endif %}
     {% if current_user.is_admin %}{% set _ = nav.append((url_for('settings.index'), '系統設定')) %}{% endif %}
       <span class="user">{{ current_user.name }}（{{ current_user.role_label }}{% if current_user.is_admin and not current_user.is_local_admin %}・系統管理員{% endif %}）
         {% for href, label in nav %}· <a href="{{ href }}">{{ label }}</a> {% endfor %}
@@ -54,6 +55,15 @@
       <div class="flash error">健康檢查有 {{ health_alert['items']|length }} 個需要處理的項目（{{ health_alert.at[5:16].replace('T', ' ') }}）：
         {% for it in health_alert['items'] %}{{ LEVEL_LABELS.get(it.status, '失敗') }} {{ it.name }}{{ '、' if not loop.last }}{% endfor %}。
         <a href="{{ url_for('settings.index') }}">查看與修正方式</a></div>
+    {% endif %}
+    {% if tutorial_hint %}
+      <div class="flash info tutorial-hint">
+        <form method="post" action="{{ url_for('tutorials.dismiss') }}" class="tutorial-hint-close">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+          <button type="submit" class="link" aria-label="不再提示">✕</button></form>
+        {% if tutorial_hint.first %}第一次使用？先看{% if tutorial_hint.minutes %} {{ tutorial_hint.minutes }} 分鐘{% endif %}教學影片{% else %}有新的教學影片{% endif %}：
+        <a href="{{ url_for('tutorials.index', v=tutorial_hint.id) }}">{{ tutorial_hint.title }}</a></div>
     {% endif %}
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}

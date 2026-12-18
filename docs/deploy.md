@@ -303,6 +303,7 @@ cd / && rm -rf $W
 | 移除入口 | `sudo rallydrs portal remove [--purge]` | 只有所有專案都已退回本機登入時可以；刪除金鑰與各專案的 `portal.pub`，`--purge` 另外刪除入口的資料庫、資料與程式（備份保留） |
 | 專案程式退回 v5.1.0 | 只限本機登入（入口登入時先 `portal-disable`）：以目前 v5.2.0 的程式執行 `sudo rallydrs --project cfxd flask db downgrade v5_0_0_baseline`，再換回 v5.1.0 的程式。順序不能顛倒：v5.1.0 的程式只接受自己的資料庫版本，在 v5.2.0 的結構上拒絕啟動 | 資料庫回到 v5.1.0 的結構 |
 | 程式從 v5.5.0 退回 v5.4.x | v5.5.0 的資料庫版本 `v5_5_0_platform_admin` 套用在入口與每一個專案，v5.4.x 的程式在這個結構上拒絕啟動。先記下個別指定的平台管理員（`sudo rallydrs portal platform-admin list`），再以目前 v5.5.0 的程式對入口與每個專案執行 `sudo rallydrs portal flask db downgrade v5_3_0_access_gate`、`sudo rallydrs --project <p> flask db downgrade v5_3_0_access_gate`，之後才換回 v5.4.x 的程式。順序不能顛倒 | 刪除 `user.platform_admin`：**個別指定的平台管理員全部取消**，入口只剩平台緊急帳號與平台管理員 AD 群組；沒有設定群組時只有平台緊急帳號能管理入口（退回前先設定群組，或之後用平台緊急帳號管理） |
+| 程式從 v5.9.0 退回 v5.8.x | v5.9.0 的資料庫版本 `v5_9_0_tutorials` 套用在入口與每一個專案。以目前 v5.9.0 的程式對入口與每個專案執行 `sudo rallydrs portal flask db downgrade v5_5_0_platform_admin`、`sudo rallydrs --project <p> flask db downgrade v5_5_0_platform_admin`，之後才換回 v5.8.x 的程式 | 刪除 `tutorial_video` 與 `user.tutorial_seen_at`：教學影片的設定消失（`instance/tutorials/` 的檔案留著，再升級後要重新上傳） |
 | 主機退回 v4 | `portal remove` 之後 `rollback-legacy` | 入口安裝時 `rollback-legacy` 拒絕 |
 
 v5.2.0 不刪除專案的密碼雜湊、專案的 AD 設定與登入失敗紀錄（退回用）；入口正式使用一段時間後再移除（見 TODO.md）。

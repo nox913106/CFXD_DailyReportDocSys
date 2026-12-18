@@ -44,11 +44,28 @@ class _Request(Request):
     def max_content_length(self):
         from . import sysconf
 
+        if self.path.startswith("/admin/settings/tutorials/") and _is_settings_admin():
+            return sysconf.UPLOAD_CEILING_MB * 1024 * 1024  # 教學影片：上限是 nginx 的上限（只有已登入的系統管理員）
         try:
             return sysconf.max_upload_bytes()
         except Exception:  # 資料庫還沒建立等情況
             db.session.rollback()  # PostgreSQL：失敗的查詢之後交易必須先回復才能再用
             return super().max_content_length
+
+
+def _is_settings_admin():
+    """在讀取上傳內容之前判斷：這次請求是不是已登入的系統管理員（前台登入的管理員不算）。"""
+    from flask import session
+    from flask_login import current_user
+
+    from .models import FRONT_ONLY
+
+    try:
+        return bool(session.get("_user_id")) and not session.get(FRONT_ONLY) and current_user.is_authenticated \
+            and current_user.is_admin
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        return False
 
 
 def _cli_command():
@@ -313,6 +330,9 @@ def create_app(config=None):
     app.register_blueprint(main_bp)
     app.register_blueprint(editors_bp)
     app.register_blueprint(images_bp)
+    from .tutorials import bp as tutorials_bp
+
+    app.register_blueprint(tutorials_bp)
     from .settings_views import bp as settings_bp
 
     app.register_blueprint(settings_bp)
@@ -355,7 +375,7 @@ def create_app(config=None):
                 return redirect(url_for("views.welcome"))
             abort(403)
         if ep in ("static", "views.archive", "views.final_pdf", "views.warroom", "views.pdf_view", "views.report_images",
-                  "views.report_images_zip", "images.show") or ep.startswith("auth."):
+                  "views.report_images_zip", "images.show") or ep.startswith(("auth.", "tutorials.")):
             return None
         if ep == "views.index":
             return redirect(url_for("views.warroom"))
@@ -414,6 +434,22 @@ def create_app(config=None):
             app.config["APP_VERSION"] = f"v{v}" if v else (c or "dev")
             app.config["APP_COMMIT"] = c
         return {"APP_VERSION": app.config["APP_VERSION"], "APP_COMMIT": app.config["APP_COMMIT"]}
+
+    @app.context_processor
+    def _tutorial_hint():
+        """第一次進入專案（或有新的教學影片）時，每一頁上方提示先看教學影片；關閉或打開教學頁後不再提示。"""
+        from flask_login import current_user
+
+        if kind == "portal" or not getattr(current_user, "is_authenticated", False) \
+                or (request.endpoint or "").startswith("tutorials.") or request.method != "GET":
+            return {}
+        try:
+            from .tutorials import hint
+
+            return {"tutorial_hint": hint(current_user)}
+        except Exception:  # noqa: BLE001  資料表還沒建立等情況：不提示
+            db.session.rollback()
+            return {}
 
     @app.context_processor
     def _admin_alert():

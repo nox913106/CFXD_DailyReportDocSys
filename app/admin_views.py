@@ -991,7 +991,9 @@ AUDIT_LABELS = {"delete_report": "刪除日報", "set_role": "變更角色", "se
                 # 直接訪問一律轉到入口（app/access_gate.py）
                 "suspicious_access": "疑似異常連線", "session_expired": "工作階段過期",
                 # IP 備援入口（DNS 無法使用時；主機 rallydrs ip-access）
-                "ip_login": "IP 備援入口登入", "ip_access": "IP 備援入口設定"}
+                "ip_login": "IP 備援入口登入", "ip_access": "IP 備援入口設定",
+                # v5.9.0 教學影片
+                "tutorial_upload": "上傳教學影片", "tutorial_edit": "修改教學影片", "tutorial_delete": "刪除教學影片"}
 
 
 def recent_audit(limit=50):

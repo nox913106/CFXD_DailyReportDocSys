@@ -867,6 +867,26 @@
     });
   });
 
+  // 教學影片：點章節跳到那一段；播放時標出目前章節
+  (function () {
+    var video = document.querySelector("video[data-tutorial]");
+    if (!video) return;
+    var items = Array.prototype.slice.call(document.querySelectorAll("[data-seek]"));
+    items.forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        e.preventDefault();
+        video.currentTime = parseFloat(a.getAttribute("data-seek")) || 0;
+        var p = video.play();
+        if (p && p.catch) p.catch(function () {});
+      });
+    });
+    video.addEventListener("timeupdate", function () {
+      var t = video.currentTime, cur = null;
+      items.forEach(function (a) { if (parseFloat(a.getAttribute("data-seek")) <= t + 0.5) cur = a; });
+      items.forEach(function (a) { a.classList.toggle("current", a === cur); });
+    });
+  })();
+
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-use-suggest]");
     if (!b) return;

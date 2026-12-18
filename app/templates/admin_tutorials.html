@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}教學影片 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_admin_nav.html" %}
+<div class="card">
+  <h3>教學影片</h3>
+  <p class="hint">使用者在上方選單「教學」觀看，只看得到對象包含自己角色的影片（系統管理員看得到全部）。
+    第一次進入專案、或有新影片時，每一頁上方會提示先看影片。影片只有登入的人能看，檔案存在這個專案的資料目錄，完整備份會包含。
+    <a href="{{ url_for('tutorials.index') }}">預覽教學頁</a></p>
+  {% if not videos %}<p>還沒有教學影片。</p>{% else %}
+  <table class="list tutorial-admin">
+    <thead><tr><th>順序</th><th>影片</th><th>對象</th><th>長度 / 大小</th><th>字幕 / 章節</th><th>錄製版本</th><th></th></tr></thead>
+    <tbody>
+    {% for v in videos %}
+    <tr id="t{{ v.id }}">
+      <td class="nowrap">
+        <form method="post" action="{{ url_for('settings.tutorial_move', vid=v.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" name="dir" value="up" class="link" {{ 'disabled' if loop.first }} aria-label="往前">▲</button>
+          <button type="submit" name="dir" value="down" class="link" {{ 'disabled' if loop.last }} aria-label="往後">▼</button></form></td>
+      <td><b>{{ v.title }}</b>{% if v.description %}<br><small class="hint">{{ v.description }}</small>{% endif %}
+        <br><small class="hint">{{ v.original_name }} · {{ v.created_at.strftime('%Y-%m-%d %H:%M') if v.created_at }}</small></td>
+      <td>{{ audience_text(v) }}</td>
+      <td class="nowrap">{{ clock(v.duration) if v.duration else '—' }}<br><small class="hint">{{ '%.1f'|format((v.size or 0) / 1048576) }} MB</small></td>
+      <td class="nowrap">{{ '字幕' if v.subs_file else '沒有字幕' }}<br>{{ '章節' if v.chapters_file else '沒有章節' }}</td>
+      <td class="nowrap">{{ 'v' ~ v.recorded_version if v.recorded_version else '未填' }}
+        {% if v.id in stale %}<br><span class="badge warn">可能和目前畫面不同</span>{% endif %}</td>
+      <td class="nowrap"><a href="{{ url_for('tutorials.index', v=v.id) }}">播放</a></td>
+    </tr>
+    <tr class="tutorial-edit-row"><td></td><td colspan="6">
+      <details>
+        <summary>修改設定、換字幕或刪除</summary>
+        <form method="post" action="{{ url_for('settings.tutorial_edit', vid=v.id) }}" enctype="multipart/form-data" class="form-grid">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label>標題<input name="title" maxlength="128" required value="{{ v.title }}"></label>
+          <label>錄製版本<input name="recorded_version" maxlength="16" placeholder="例如 {{ current }}" value="{{ v.recorded_version or '' }}"></label>
+          <label class="wide">說明（選填）<input name="description" maxlength="512" value="{{ v.description or '' }}"></label>
+          <fieldset class="wide"><legend>對象角色</legend>
+            {% set cur = (v.audience or '').split(',') %}
+            {% for code, label in audiences %}<label class="inline"><input type="checkbox" name="audience" value="{{ code }}" {{ 'checked' if code in cur }}> {{ label }}</label>{% endfor %}
+          </fieldset>
+          <label>換字幕（.vtt）<input type="file" name="subs" accept=".vtt,text/vtt"></label>
+          <label>換章節（.vtt）<input type="file" name="chapters" accept=".vtt,text/vtt"></label>
+          {% if v.subs_file %}<label class="inline"><input type="checkbox" name="drop_subs_file" value="1"> 移除字幕</label>{% endif %}
+          {% if v.chapters_file %}<label class="inline"><input type="checkbox" name="drop_chapters_file" value="1"> 移除章節</label>{% endif %}
+          <div class="wide"><button type="submit">儲存變更</button></div>
+        </form>
+        <form method="post" action="{{ url_for('settings.tutorial_delete', vid=v.id) }}" data-confirm="確定要刪除「{{ v.title }}」？使用者將看不到這支影片。">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="danger">刪除這支影片</button></form>
+      </details></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+<form method="post" action="{{ url_for('settings.tutorial_upload') }}" enctype="multipart/form-data" class="card tutorial-upload">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h3>上傳影片</h3>
+  <p class="hint">影片請用 mp4（H.264 視訊、AAC 音訊），最大 {{ limit_mb }} MB。字幕和章節是 WebVTT（.vtt，UTF-8）：
+    字幕用來在播放器顯示中文字幕；章節的每一段標題會列在影片下方，點一下就跳到那一段。錄影工具與做法見程式的 <code>tools/tutorial/README.md</code>。</p>
+  <div class="form-grid">
+    <label>標題<input name="title" maxlength="128" required placeholder="例如 一線人員：填寫與送出日報"></label>
+    <label>錄製版本<input name="recorded_version" maxlength="16" value="{{ current }}"></label>
+    <label class="wide">說明（選填）<input name="description" maxlength="512"></label>
+    <fieldset class="wide"><legend>對象角色（看得到這支影片的人）</legend>
+      {% for code, label in audiences %}<label class="inline"><input type="checkbox" name="audience" value="{{ code }}"> {{ label }}</label>{% endfor %}
+    </fieldset>
+    <label>影片（.mp4）<input type="file" name="video" accept="video/mp4,.mp4" required></label>
+    <label>字幕（.vtt，選填）<input type="file" name="subs" accept=".vtt,text/vtt"></label>
+    <label>章節（.vtt，選填）<input type="file" name="chapters" accept=".vtt,text/vtt"></label>
+  </div>
+  <button type="submit" style="margin-top:12px">上傳</button>
+</form>
+{% endblock %}

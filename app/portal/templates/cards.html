@@ -21,7 +21,8 @@
     {% else %}
       {% if it.state == 'unknown' %}<p><span class="sev sev-warn chip">狀態未知</span></p>{% endif %}
       <p class="actions"><a class="button" href="{{ it.enter }}">進入</a>
-        {% if it.bo %}<a class="button secondary" href="{{ it.backoffice }}">後台</a>{% endif %}</p>
+        {% if it.bo %}<a class="button secondary" href="{{ it.backoffice }}">後台</a>{% endif %}
+        {% if it.help %}<a class="card-help" href="{{ it.help }}">教學</a>{% endif %}</p>
     {% endif %}
   </section>
   {% endfor %}

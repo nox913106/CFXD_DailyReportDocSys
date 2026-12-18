@@ -82,6 +82,11 @@ class Project:
         return "start_pass" in self.features
 
     @property
+    def tutorials(self):
+        """專案有教學影片頁 /help（v5.9 起）。"""
+        return "tutorials" in self.features
+
+    @property
     def grant_roles(self):
         """入口可以指派的角色（專案可指派的角色，不含訪客）。"""
         return tuple(r for r in self.assignable_roles if r != "guest")

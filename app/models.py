@@ -60,6 +60,8 @@ class User(UserMixin, db.Model):
     # v5.5.0 平台入口：個別指定的平台管理員（AD 帳號）。由平台管理員在帳號管理或主機指令設定，
     # AD 登入時的平台管理員群組判斷（sys_admin）永遠不會清除它；專案一律是 false
     platform_admin = db.Column(db.Boolean, default=False, server_default=db.false(), nullable=False)
+    # v5.9.0 教學影片：使用者關閉「第一次使用？先看教學影片」提示（或打開教學頁）的時間；之後新上傳的影片會再提示
+    tutorial_seen_at = db.Column(db.DateTime)
 
     @property
     def name(self):
@@ -411,6 +413,28 @@ class ReportImage(db.Model):
     placed_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     placed_at = db.Column(db.DateTime)
     misplaced = db.Column(db.Boolean)  # 審核者標記「放錯章節」，移到正確章節後清除
+
+
+class TutorialVideo(db.Model):
+    """教學影片（v5.9.0）：系統管理員在「系統設定 → 教學影片」上傳，檔案存在 instance/tutorials/（完整備份會包含）。
+    每個專案各自上傳自己的影片，專案之間沒有關聯。audience 是逗號分隔的對象代號（見 tutorials.AUDIENCES）。"""
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(128), nullable=False)
+    description = db.Column(db.String(512), default="")
+    audience = db.Column(db.String(128), nullable=False, default="")
+    video_file = db.Column(db.String(64), nullable=False)  # instance/tutorials/ 下的檔名（隨機名稱，不用上傳時的檔名）
+    subs_file = db.Column(db.String(64))  # 字幕 WebVTT
+    chapters_file = db.Column(db.String(64))  # 章節 WebVTT
+    original_name = db.Column(db.String(256), default="")
+    size = db.Column(db.BigInteger, default=0)
+    sha256 = db.Column(db.String(64))
+    duration = db.Column(db.Integer)  # 秒（從 mp4 的 mvhd 讀出；讀不到時空白）
+    recorded_version = db.Column(db.String(16), default="")  # 錄製時的系統版本（例如 5.8.1）：版本差太多時健康檢查提醒
+    order = db.Column(db.Integer, default=0, nullable=False)
+    uploaded_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    updated_at = db.Column(db.DateTime, default=datetime.now)
 
 
 class ApprovalDelegation(db.Model):

@@ -5,6 +5,7 @@
 .project-card .code { color: #656d76; font-weight: normal; font-size: 13px; }
 .project-card .host { color: #656d76; margin: 0 0 8px; word-break: break-all; }
 .project-card .role { font-weight: bold; }
+.project-card .card-help { margin-left: 6px; font-size: 14px; }
 .project-card .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .project-card.state-ldap, .project-card.state-incompatible { opacity: .85; }
 .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin-bottom: 12px; }

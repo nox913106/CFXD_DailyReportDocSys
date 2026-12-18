@@ -160,7 +160,8 @@ def _cards(user):
         role, sa, _gver = entry
         out.append({"p": proj, "role": proj.role_label(role) + ("・系統管理員" if sa else ""), "bo": proj.bo_ok(role, sa),
                     "state": card_state(proj), "enter": url_for("portal.go", code=proj.code, bo="0"),
-                    "backoffice": url_for("portal.go", code=proj.code, bo="1")})
+                    "backoffice": url_for("portal.go", code=proj.code, bo="1"),
+                    "help": url_for("portal.go", code=proj.code, bo="0", to="/help") if proj.tutorials else None})
     return out
 
 

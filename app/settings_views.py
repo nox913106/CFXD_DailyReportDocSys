@@ -374,3 +374,4 @@ def test_provider(pid):
 
 
 from . import admin_views  # noqa: E402,F401  在同一個 blueprint 註冊其他分頁
+from . import tutorial_admin  # noqa: E402,F401  教學影片分頁

@@ -832,6 +832,7 @@ def run(system=False):
     else:
         _ocr_items(out, g, now)
     _ai_items(out, g, prov, AIProvider, CheckReport)
+    _tutorial_items(out)
 
     # ---------------------------------------------------------------- 儲存空間（80% 事件、85% 注意、90% 告警、95% 危險）
     _storage_checks(out)
@@ -843,6 +844,40 @@ def run(system=False):
     if system:
         _system_checks(out)
     return out
+
+
+def _tutorial_items(out):
+    """教學影片：數量與對象、檔案是否都在、錄製版本與目前版本差太多時提醒（畫面可能已經不同）。"""
+    from . import tutorials as tu
+    from .backup import semver
+    from .models import TutorialVideo
+
+    g = "教學影片"
+    videos = TutorialVideo.query.order_by(TutorialVideo.order, TutorialVideo.id).all()
+    if not videos:
+        _item(out, g, "教學影片", "ok", "尚未上傳（使用者的「教學」頁是空的；可在系統設定 → 教學影片上傳）")
+        return
+    folder = tu.folder(create=False)
+    missing = [v.title for v in videos
+               if any(n and not os.path.isfile(os.path.join(folder, n)) for n in (v.video_file, v.subs_file, v.chapters_file))]
+    if missing:
+        _item(out, g, "教學影片檔案", "warn", f"找不到檔案：{'、'.join(missing)}",
+              "系統設定 → 教學影片：重新上傳，或從備份還原")
+    covered = {c for v in videos for c in (v.audience or "").split(",") if c}
+    lacking = [label for code, label in tu.AUDIENCES if code in ("first_line", "second_line", "file_manager")
+               and code not in covered]
+    detail = f"{len(videos)} 支：" + "；".join(f"{v.title}（{tu.audience_text(v)}）" for v in videos)
+    if lacking:
+        detail += f"。{'、'.join(lacking)}沒有對應的影片"
+    _item(out, g, "教學影片", "ok", detail)
+    current = semver()
+    old = [f"{v.title}（v{v.recorded_version}）" for v in videos if tu.stale(v, current)]
+    if old:
+        _item(out, g, "影片版本", "warn", f"教學影片可能和目前畫面不同（目前 v{current}）：{'、'.join(old)}",
+              "依 tools/tutorial/README.md 重新錄製，在系統設定 → 教學影片上傳新版並刪除舊版")
+    if os.path.isdir(folder) and not os.access(folder, os.W_OK):
+        _item(out, g, "影片資料夾", "warn", f"{folder} 無法寫入（無法上傳教學影片）",
+              f"sudo chown -R {naming.os_user()}:{naming.os_user()} {folder}")
 
 
 def _backup_checks(out):

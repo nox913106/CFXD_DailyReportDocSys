@@ -567,3 +567,27 @@ dialog.confirm-dlg .op-list { max-height: 180px; overflow: auto; margin: 4px 0 8
 .backup-pager select { width: auto; }
 .backup-pages { margin-top: 10px; }
 .backup-pages a:not(.button), .backup-pages strong { padding: 2px 6px; }
+
+/* v5.9.0 教學影片 */
+.tutorial-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.tutorial-player video { width: 100%; max-height: 72vh; background: #000; border-radius: 6px; display: block; }
+.tutorial-chapters { padding-left: 0; list-style: none; columns: 2; column-gap: 24px; margin: 0; }
+.tutorial-chapters li { break-inside: avoid; margin: 2px 0; }
+.tutorial-chapters a { display: block; padding: 4px 8px; border-radius: 4px; text-decoration: none; }
+.tutorial-chapters a:hover, .tutorial-chapters a.current { background: #e8f0fe; }
+.tutorial-chapters .t { display: inline-block; min-width: 3.2em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tutorial-list ul { list-style: none; padding: 0; margin: 0; }
+.tutorial-list li { padding: 8px 10px; border-radius: 6px; margin-bottom: 4px; }
+.tutorial-list li.active { background: #e8f0fe; }
+.tutorial-list li small { display: block; color: var(--muted); }
+.tutorial-hint { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tutorial-hint-close { order: 2; margin-left: auto; }
+.tutorial-admin td { vertical-align: top; }
+.tutorial-admin .nowrap { white-space: nowrap; }
+.tutorial-edit-row td { border-top: 0; padding-top: 0; }
+.badge.warn { background: #fff8c5; color: #7d4e00; }
+@media (max-width: 900px) {
+  .tutorial-layout { grid-template-columns: 1fr; }
+  .tutorial-chapters { columns: 1; }
+}
+.tutorial-upload fieldset label.inline, .tutorial-admin fieldset label.inline { margin-right: 16px; }
