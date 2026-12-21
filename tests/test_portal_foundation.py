@@ -1,4 +1,4 @@
-"""v5.2.0 基礎：Alembic 版本 v5_2_0_portal 與之後的 v5_3_0_access_gate、v5_5_0_platform_admin、v5_9_0_tutorials（升級、降級、再升級）、命名與保留代號、EXTRA_DEFAULTS、
+"""v5.2.0 基礎：Alembic 版本 v5_2_0_portal 與之後的 v5_3_0_access_gate、v5_5_0_platform_admin、v5_9_0_tutorials、v5_10_0_storage_samples（升級、降級、再升級）、命名與保留代號、EXTRA_DEFAULTS、
 還原備份後清除登入中的工作階段（網頁還原、主機指令 restore-backup、SQLite 轉入）。"""
 
 import os
@@ -32,7 +32,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("DATABASE_URL", url)
     app = create_app({"TESTING": True, "DR_SKIP_DB_CHECK": True})
-    assert head_revision() == "v5_9_0_tutorials"
+    assert head_revision() == "v5_10_0_storage_samples"
 
     def state():
         db.session.remove()
@@ -46,7 +46,8 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     with app.app_context():
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_9_0_tutorials" and PORTAL_TABLES <= tables and "gate_hit" in tables and "tutorial_video" in tables
+        assert rev == "v5_10_0_storage_samples" and PORTAL_TABLES <= tables and "gate_hit" in tables and "tutorial_video" in tables
+        assert "storage_sample" in tables
         assert SESSION_COLS <= cols["user_session"] and USER_COLS <= cols["user"]
         # v5.1.0 的程式（不認得新欄位）寫入的工作階段：預設值由資料庫補上
         db.session.execute(text("INSERT INTO \"user\" (username, role) VALUES ('wang.xiaoming', 'first_line')"))
@@ -60,13 +61,14 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
         flask_migrate.downgrade(revision="v5_0_0_baseline")
         tables, cols, rev = state()
         assert rev == "v5_0_0_baseline" and not (PORTAL_TABLES & tables) and "gate_hit" not in tables and "tutorial_video" not in tables
+        assert "storage_sample" not in tables
         assert not (SESSION_COLS & cols["user_session"]) and not (USER_COLS & cols["user"])
         assert db.session.execute(text("SELECT count(*) FROM user_session")).scalar() == 1  # 原有資料保留
         db.session.remove()
 
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_9_0_tutorials" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
+        assert rev == "v5_10_0_storage_samples" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
         assert "platform_admin" in cols["user"] and "tutorial_seen_at" in cols["user"]
         db.session.remove()
         db.engine.dispose()

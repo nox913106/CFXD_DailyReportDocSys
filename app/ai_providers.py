@@ -89,7 +89,7 @@ GROUP_LABELS = {"token": "按量計費（token）", "monthly": "包月（固定�
 # 預設提示詞：{subject} 由文件格式設定檔的 ai.prompt_subject 代入（用 str.replace，不是 format：內文的大括號照原樣）
 DEFAULT_SYSTEM_PROMPT_TEMPLATE = """你是 {subject} 每日維運日報的審核助理，協助審核者決定核准或退回。
 規則：
-1. 只能根據使用者提供的「檢查結果.md」內容回答，不可以推測或編造檢查結果裡沒有的事實、設備或數字。
+1. 只能根據使用者提供的「檢查結果.md」與「系統自身狀態」內容回答，不可以推測或編造這些內容裡沒有的事實、設備或數字。
 2. 每一點都要標出依據的檢查步驟編號（例如「一-2」「二-6」）和對象（設備或欄位）。
 3. 錯誤代表確定有誤、應修正後再送審；警告需要人判斷；提醒僅供參考。不要把提醒說成錯誤。
 4. 若提供了「參考：前幾份正式日報的檢查結果」，依其中的規則判斷每個異常連續幾天（全部都出現就寫「異常持續 >N 天」）；
@@ -103,6 +103,8 @@ DEFAULT_SYSTEM_PROMPT_TEMPLATE = """你是 {subject} 每日維運日報的審核
 - [步驟編號] 對象：問題與建議的處理方式（沒有就寫「無」）
 ## 提醒
 - 值得審核者注意但不影響核准的事項，例如持續很久或反覆發生的告警（沒有就寫「無」）
+## 系統狀態
+- 日報系統本身的狀態（只在提供了「系統自身狀態」時）：儲存剩餘空間與預估、備份、健康檢查、背景服務與佇列；數字照原文引用，全部正常就寫「正常」
 """
 
 
@@ -134,6 +136,12 @@ DEFAULTS = {
     "check_md_dir": None,  # None = 使用 instance/check_reports
 }
 
+# v5.10.0 起新增的設定放這裡，不放 DEFAULTS：golden 測試逐項傾印 DEFAULTS（新舊版必須完全相同）。
+# get_setting() 在 DEFAULTS 之後查這裡，settings() 包含這裡的項目（設定頁表單使用）。
+EXTRA_DEFAULTS = {
+    "ai_self_report": True,  # 在 AI 分析附上日報系統自身的狀態（儲存空間與預估、備份、健康檢查、佇列；見 selfreport.py）
+}
+
 
 # ---------------------------------------------------------------- 系統設定
 
@@ -147,7 +155,7 @@ def get_setting(key):
             return current_app.config.get("CHECK_MD_DIR")
         if key == "ai_system_prompt":
             return default_system_prompt()
-        return DEFAULTS.get(key)
+        return DEFAULTS[key] if key in DEFAULTS else EXTRA_DEFAULTS.get(key)
     return json.loads(row.value)
 
 
@@ -159,7 +167,7 @@ def set_setting(key, value, user=None):
 
 
 def settings():
-    return {k: get_setting(k) for k in DEFAULTS}
+    return {k: get_setting(k) for k in (*DEFAULTS, *EXTRA_DEFAULTS)}
 
 
 # ---------------------------------------------------------------- 金鑰加密

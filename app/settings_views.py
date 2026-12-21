@@ -174,6 +174,8 @@ def sysinfo_json():
 
 @bp.route("/ai", methods=["GET"])
 def ai():
+    from .naming import is_portal
+
     providers = AIProvider.query.order_by(AIProvider.priority, AIProvider.id).all()
     s = prov.settings()
     rows = []
@@ -181,7 +183,15 @@ def ai():
         u = prov.period_usage(p)
         rows.append((p, u, prov.blocked_reason(p, s["ai_allow_external"], u)))
     recent = AIUsage.query.order_by(AIUsage.id.desc()).limit(30).all()
-    return render_template("settings.html", tab="ai", s=s, rows=rows, recent=recent, presets=prov.PRESETS,
+    preview = None
+    if not is_portal() and s["ai_self_report"]:
+        from . import selfreport
+
+        try:  # 預覽：不寫入取樣、不重新統計檔案（只用今天已有的統計），不拖慢頁面
+            preview = selfreport.to_markdown(selfreport.collect(record=False, allow_scan=False))
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
+    return render_template("settings.html", tab="ai", s=s, rows=rows, recent=recent, self_report_preview=preview, presets=prov.PRESETS,
                            groups=prov.GROUP_LABELS, billing=prov.BILLING, kinds=prov.KINDS,
                            default_prompt=prov.default_system_prompt(), usable=sum(1 for *_, b in rows if not b))
 
@@ -193,7 +203,7 @@ def _int(name, lo, hi, default):
         return default
 
 
-PORTAL_HIDDEN_AI = ("ai_auto_on_submit", "ai_context_reports")  # 入口的 AI 設定頁不顯示（日報用途）
+PORTAL_HIDDEN_AI = ("ai_auto_on_submit", "ai_context_reports", "ai_self_report")  # 入口的 AI 設定頁不顯示（日報用途）
 
 
 @bp.route("/general", methods=["POST"])
@@ -203,6 +213,7 @@ def general():
     new = {
         "ai_enabled": f.get("ai_enabled") == "1",
         "ai_auto_on_submit": f.get("ai_auto_on_submit") == "1",
+        "ai_self_report": f.get("ai_self_report") == "1",
         "ai_allow_external": f.get("ai_allow_external") == "1",
         "ai_context_reports": _int("ai_context_reports", 0, 10, 7),
         "ai_max_chars": _int("ai_max_chars", 2000, 400000, 24000),

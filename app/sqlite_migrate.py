@@ -508,11 +508,11 @@ def _convert(conn, con, src, source, dry_run, echo):
     # 不能有人已經建立的帳號、設定或 AI 服務（例如先執行了 rallydrs install 並在網頁設定過）
     existing = []
     for t in tables:
-        if t.name in SEEDED_TABLES:
+        if t.name in SEEDED_TABLES or t.name == "storage_sample":  # storage_sample：維護服務每天寫入的取樣，不是人建立的資料
             continue
         q = f"SELECT count(*) FROM {_q(t.name)}"
         if t.name == "app_setting":
-            q += " WHERE key NOT IN ('install_id', 'profile_id') AND key NOT LIKE 'migr\\_%'"
+            q += " WHERE key NOT IN ('install_id', 'profile_id') AND key NOT LIKE 'migr\\_%' AND key NOT LIKE 'selfreport\\_%'"
         n = conn.execute(text(q)).scalar()
         if n:
             existing.append(f"{t.name} {n} 筆")

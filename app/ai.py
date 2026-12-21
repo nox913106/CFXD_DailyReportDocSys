@@ -3,9 +3,12 @@
 - 要用哪些 AI 服務（按量、包月、地端）、提示詞、參數都在前端「系統設定」頁設定（ai_providers.py），
   依優先順序嘗試，失敗或本期額度 / 預算用完就換下一個。
 - 由背景服務 `flask --app wsgi ai-worker` 處理，網頁不會等 AI 回應。
-- AI 的依據只有檢查結果.md：本次的檢查結果，加上 retrieve_context() 找到的過去檢查結果.md（RAG）。
+- AI 的依據是檢查結果.md：本次的檢查結果，加上 retrieve_context() 找到的過去檢查結果.md（RAG）。
   retrieve_context() 目前用資料庫條件挑選（前 N 份正式日報的檢查結果判斷異常連續性、同一份日報先前被退回的版本），
   日後改成向量檢索只要替換這個函式。
+- v5.10.0：另外附上「日報系統自身狀態」（selfreport.py，儲存空間與預估、備份、健康檢查、佇列；由程式計算，設定
+  ai_self_report，預設開啟）。它不是檢查結果，不放進 snap.markdown、不參與 retrieve_context() 的連續性判斷；
+  指示寫在使用者訊息（不依賴系統提示詞，管理員自訂的提示詞一樣有效），儲存的建議也會附上同一份程式彙整的資料表。
 """
 
 import logging
@@ -14,6 +17,7 @@ import time
 from datetime import datetime, timedelta
 
 from . import ai_providers as prov
+from . import db
 
 log = logging.getLogger(__name__)
 STALE_AFTER = timedelta(minutes=15)  # 背景服務中斷時，卡在 running 的工作重新排隊
@@ -70,7 +74,51 @@ def continuity_rule(n_days, limit):
             "找出從今天往前連續出現的天數（含今天），寫成「異常持續 N 天」；中斷就停止計算。" + tail)
 
 
-def build_messages(snap):
+SELF_REPORT_TITLE = "本日報系統自身狀態（由系統自動彙整，不是檢查結果.md，不要把它當成日報的檢查結果，也不要拿它判斷異常連續性）"
+SELF_REPORT_APPENDIX = "### 系統狀態數據（系統自動彙整）"
+_AUTO = object()
+
+
+def self_report_rule():
+    """系統狀態的回報規則（放在使用者訊息裡：不論系統提示詞怎麼改都有效，也明確說明這個區塊不受「只能根據檢查結果.md」的限制）。"""
+    return ("系統狀態回報規則：上面這個區塊是日報系統自己量測、由程式計算好的事實，是你可以引用的依據；"
+            "系統提示詞中「只能根據檢查結果.md 回答」的限制是指日報的檢查結果，不禁止你使用這個區塊。\n"
+            "請在回答的最後（在其他所有段落之後）加一段「## 系統狀態」，用 2 到 5 個簡短的條列（繁體中文）："
+            "(1) 儲存剩餘空間與預估剩餘時間，直接逐字引用上表的數字與日期，不要自己重算、換算或推測；"
+            "表裡寫「資料不足」就照寫；(2) 備份狀態；(3) 健康檢查的異常項目；(4) 背景服務與佇列的問題。"
+            "全部正常時用一句「正常」帶過即可，不必逐項列出。"
+            "區塊最後「系統判定需注意的項目」有列出的，也要在「## 提醒」（必要時在「## 建議」的理由）裡用一句話提到；"
+            "但系統自身的狀態不是日報的錯誤，不要因此建議退回日報。不要編造表裡沒有的數字、設備或日期。")
+
+
+def self_report_enabled():
+    from .naming import is_portal
+
+    return not is_portal() and bool(prov.get_setting("ai_self_report"))
+
+
+def collect_self_report(snap=None):
+    """蒐集系統自身狀態並轉成 Markdown：回傳 (data, markdown)；關閉或失敗時回傳 None（不影響 AI 分析）。"""
+    if not self_report_enabled():
+        return None
+    from . import selfreport
+
+    try:
+        data = selfreport.collect(exclude_ai_id=snap.id if snap is not None else None)
+        md = selfreport.to_markdown(data)
+    except Exception:  # noqa: BLE001
+        log.exception("蒐集系統自身狀態失敗，這次 AI 分析不附系統狀態")
+        db.session.rollback()
+        return None
+    from .selfreport import BLOCK_MAX_CHARS
+
+    if len(md) > BLOCK_MAX_CHARS:
+        md = md[:BLOCK_MAX_CHARS] + "\n\n…（內容過長，以下省略）"
+    return data, md
+
+
+def build_messages(snap, self_report=_AUTO):
+    """self_report：suggest() 先蒐集好再傳進來（儲存的建議附上同一份資料）；沒有傳時這裡自己蒐集（None = 不附）。"""
     max_chars = prov.get_setting("ai_max_chars")
     limit = prov.get_setting("ai_context_reports")
     parts = [f"以下是 {snap.report.doc_no}（{snap.report.report_date}）的檢查結果.md：\n\n{_clip(snap.markdown, max_chars)}"]
@@ -84,6 +132,10 @@ def build_messages(snap):
         parts.append("參考：本日報先前被退回時的檢查結果（用來確認退回的問題這次是否已修正）")
         for title, _, md in rejected:
             parts.append(f"### {title}\n\n{_clip(md, max_chars // 3)}")
+    if self_report is _AUTO:
+        self_report = collect_self_report(snap)
+    if self_report:
+        parts.append(f"{SELF_REPORT_TITLE}\n\n{self_report[1]}\n\n{self_report_rule()}")
     system = prov.get_setting("ai_system_prompt") or prov.default_system_prompt()
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
 
@@ -93,13 +145,17 @@ def suggest(snap, caller=None):
     providers = prov.available_providers()
     if not providers:
         raise RuntimeError("沒有可用的 AI 服務（請到「系統設定」新增或啟用，或確認本期額度 / 預算）")
-    msgs = build_messages(snap)
+    self_report = collect_self_report(snap)
+    msgs = build_messages(snap, self_report)
     prov.end_transaction()  # 讀取都完成了：呼叫 AI 服務的期間不持有交易（列鎖）
     errors = []
     for p in providers:
         try:
             r = prov.call(p, msgs[0]["content"], msgs[1]["content"], check_report_id=snap.id, caller=caller)
-            return r.text, f"{p.name} / {r.model}"
+            text = r.text
+            if self_report:  # 程式彙整的資料表接在後面：模型漏寫或寫錯「系統狀態」時，封存的建議仍有當時真實的數字
+                text = f"{text.rstrip()}\n\n{SELF_REPORT_APPENDIX}\n\n{self_report[1]}"
+            return text, f"{p.name} / {r.model}"
         except RuntimeError as e:
             errors.append(f"{p.name}：{e}")
     raise RuntimeError("；".join(errors))
@@ -179,8 +235,20 @@ def run_worker(app, once=False, idle_seconds=5):
 # ---------------------------------------------------------------- 畫面
 
 
+def _table_cells(line):
+    s = line.strip()
+    s = s[1:] if s.startswith("|") else s
+    s = s[:-1] if s.endswith("|") else s
+    return [c.strip() for c in s.split("|")]
+
+
+def _is_table_sep(line):
+    cells = _table_cells(line)
+    return bool(cells) and all(re.fullmatch(r":?-{1,}:?", c) for c in cells)
+
+
 def md_to_html(text):
-    """AI 回覆轉成 HTML。先跳脫所有 HTML（AI 輸出不可信），只支援標題、條列、粗體、行內程式碼、段落。"""
+    """AI 回覆轉成 HTML。先跳脫所有 HTML（AI 輸出不可信），只支援標題、條列、表格、粗體、行內程式碼、段落；程式附上的「系統狀態數據」收合在 <details> 裡。"""
     from markupsafe import Markup, escape
 
     def inline(s):
@@ -188,9 +256,39 @@ def md_to_html(text):
         s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
         return re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
 
-    out, in_list = [], False
-    for ln in (text or "").splitlines():
-        s = ln.strip()
+    out, in_list, in_data = [], False, False
+    lines = (text or "").splitlines()
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        i += 1
+        if s == SELF_REPORT_APPENDIX and not in_data:  # 程式附上的系統狀態資料表：收合起來，點開才看（內容照樣跳脫）
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            out.append('<details class="ai-sysdata"><summary>系統狀態數據（系統自動彙整）：儲存空間、備份、健康檢查、佇列</summary>')
+            in_data = True
+            continue
+        if s.startswith("|") and s.count("|") >= 2:  # 表格：連續以 | 開頭的行（第二行是 |---| 時第一行為表頭）
+            rows = [s]
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append(lines[i].strip())
+                i += 1
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            head = None
+            if len(rows) > 1 and _is_table_sep(rows[1]):
+                head, rows = _table_cells(rows[0]), rows[2:]
+            html = ['<div class="table-scroll"><table class="list">']
+            if head:
+                html.append("<tr>" + "".join(f"<th>{inline(c)}</th>" for c in head) + "</tr>")
+            for r in rows:
+                if not _is_table_sep(r):
+                    html.append("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in _table_cells(r)) + "</tr>")
+            html.append("</table></div>")
+            out.append("".join(html))
+            continue
         m_h = re.match(r"(#{1,6})\s+(.*)", s)
         m_li = re.match(r"(?:[-*•]|\d+[.)])\s+(.*)", s)
         if m_li:
@@ -208,4 +306,6 @@ def md_to_html(text):
             out.append(f"<p>{inline(s)}</p>")
     if in_list:
         out.append("</ul>")
+    if in_data:
+        out.append("</details>")
     return Markup("\n".join(out))

@@ -4,6 +4,7 @@
 - 依「系統設定 → 備份還原」的時間自動備份（錯過時間，例如當時關機，啟動後會補做）
 - 結案後的發送流程（正式 PDF → SharePoint → 連結 → 寄信）與每日提醒
 - 依「系統設定 → 健康檢查」的間隔自動檢查，結果顯示在設定頁；有失敗時系統管理員每一頁都會看到提醒
+- 每天第一輪記錄儲存空間取樣（selfreport.tick；AI 分析的「系統狀態」用它預估剩餘時間）
 
 所有設定每一輪重新讀取，不需要重啟。
 """
@@ -470,6 +471,13 @@ def tick(now=None):
         except Exception:
             log.exception("讀入未知子網域紀錄失敗")
             db.session.rollback()
+    try:
+        from . import selfreport
+
+        did = selfreport.tick(now) or did  # 每天第一輪：儲存空間取樣（AI 分析的「系統狀態」預估用）
+    except Exception:
+        log.exception("儲存空間每日取樣失敗")
+        db.session.rollback()
     if health_due(now):
         try:
             run_health()

@@ -24,12 +24,14 @@
     <div class="checks-col">
       <label class="inline"><input type="checkbox" name="ai_enabled" value="1" {{ 'checked' if s.ai_enabled }}> 啟用 AI {{ '' if IS_PORTAL else '建議' }}（總開關）</label>
       {% if not IS_PORTAL %}<label class="inline"><input type="checkbox" name="ai_auto_on_submit" value="1" {{ 'checked' if s.ai_auto_on_submit }}> 送審時自動產生（關閉時只能在日報頁手動產生）</label>{% endif %}
+      {% if not IS_PORTAL %}<label class="inline"><input type="checkbox" name="ai_self_report" value="1" {{ 'checked' if s.ai_self_report }}> 在 AI 分析附上日報系統自身的狀態（儲存剩餘空間與預估、備份、健康檢查、佇列）</label>
+      <p class="hint">由系統自動量測與計算，只有大小、百分比、日期與掛載點，不含主機名稱、IP、帳號或金鑰；AI 分析最後會多一段「系統狀態」，並把同一份資料表附在建議後面。</p>{% endif %}
       <label class="inline"><input type="checkbox" name="ai_allow_external" value="1" {{ 'checked' if s.ai_allow_external }} data-external-toggle>
         允許使用公司外部的 AI 服務（雲端按量 / 包月）</label>
       <div class="flash {{ '' if s.ai_allow_external else 'error' }}" data-external-warning {{ 'hidden' if s.ai_allow_external }}>
         {% if IS_PORTAL %}外部服務會收到送給 AI 的資料。請確認合約與資安規範允許後再開啟。
         <label class="inline"><input type="checkbox" name="external_ack" value="1"> 我確認資料會送到公司外部</label>
-        {% else %}外部服務會收到日報的檢查結果.md（設備名稱、告警內容、人員姓名）。請確認合約與資安規範允許後再開啟。
+        {% else %}外部服務會收到日報的檢查結果.md（設備名稱、告警內容、人員姓名），以及開啟時附上的日報系統自身狀態（儲存空間大小與百分比、日期、掛載點，不含主機名稱與 IP）。請確認合約與資安規範允許後再開啟。
         <label class="inline"><input type="checkbox" name="external_ack" value="1"> 我確認可以把檢查結果送到公司外部</label>{% endif %}
       </div>
     </div>
@@ -100,7 +102,16 @@
 
 <section class="card" id="prompt">
   <h3>提示詞（AI 的審核規則）</h3>
-  <p class="hint">送給 AI 的系統提示詞。AI 收到的內容只有：這段提示詞、本次檢查結果.md、參考用的過去檢查結果.md。</p>
+  <p class="hint">送給 AI 的系統提示詞。AI 收到的內容只有：這段提示詞、本次檢查結果.md、參考用的過去檢查結果.md，
+    以及系統自動附上的「日報系統自身狀態」（儲存空間、備份、健康檢查、佇列；上方「一般設定」可以關閉）。
+    系統狀態的回報規則由系統附在送給 AI 的訊息裡，不必寫在這段提示詞（寫了也不衝突）；
+    若你的提示詞限制「只能根據檢查結果.md」，不影響系統狀態的使用。</p>
+  {% if self_report_preview %}
+  <details class="top-gap">
+    <summary>預覽目前送給 AI 的「系統自身狀態」</summary>
+    <div class="ai-box"><div class="ai-body">{{ self_report_preview|ai_html }}</div></div>
+  </details>
+  {% endif %}
   <form method="post" action="{{ url_for('settings.prompt') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <textarea name="ai_system_prompt" rows="14">{{ s.ai_system_prompt }}</textarea>

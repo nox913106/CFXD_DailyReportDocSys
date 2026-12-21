@@ -440,7 +440,8 @@ def _settings_dump():
     from app import ai_providers, sysconf, teams
 
     out = {"sysconf": {k: sysconf.get(k) for k in sysconf.DEFAULTS},
-           "ai": {k: ai_providers.get_setting(k) for k in ai_providers.DEFAULTS if k != "check_md_dir"},
+           "ai": {k: ai_providers.get_setting(k) for k in ai_providers.DEFAULTS
+                  if k not in ("check_md_dir", "ai_system_prompt")},  # 預設提示詞另存 ai_prompt.md（見 EXCLUDED_FILES）
            "teams": {k: sysconf.get(k) for k in teams.defaults()}}
     return out
 
@@ -458,7 +459,11 @@ def _samples_dump(app):
 # ---------------------------------------------------------------- 比對（測試與記錄共用）
 
 
-EXCLUDED_FILES = ()  # 行為傾印中不列入新舊版比對的檔案（相對 behaviour/）
+# 行為傾印中不列入新舊版比對的檔案（相對 behaviour/）。
+# ai_prompt.md：v5.10.0 預設提示詞加入「系統自身狀態」（規則 1 與輸出格式的「## 系統狀態」），與 v5.0.1 的基準版本刻意不同；
+# 儲存的基準（tests/golden/cfxd/behaviour/ai_prompt.md）已更新為 v5.10.0 的預設提示詞，由 test_stored_baseline 與
+# test_profile_settings::test_default_prompt_follows_profile 保護；此後若再變更預設提示詞要一併更新那個檔案。
+EXCLUDED_FILES = ("ai_prompt.md",)
 
 
 def compare(a, b, normalize=None, keys=("pdf_manifest.json", "behaviour"), extra=False):

@@ -613,6 +613,25 @@ class GateHit(db.Model):
     __table_args__ = (db.Index("ix_gate_hit_ip_action_window", "ip", "action", "window_start"),)
 
 
+class StorageSample(db.Model):
+    """每天一筆的儲存空間取樣（v5.10.0，selfreport.record_sample）：每個掛載點每天一列（day + mount 是主鍵，
+    同一天重複取樣只更新那一列）。used / free / total 是 shutil.disk_usage 的 bytes；db / upload / pdf / backup 是
+    各元件的大小（歸在它所在的掛載點，沒有統計到的為空白）。維護服務每天第一輪寫入，AI 分析產生時再更新當天那一列，
+    保留 400 天；用來預估儲存空間還能用多久（AI 分析的「系統狀態」）。專案與入口的資料庫都有（入口不使用）。"""
+
+    __tablename__ = "storage_sample"
+    day = db.Column(db.Date, primary_key=True)
+    mount = db.Column(db.String(255), primary_key=True)
+    used = db.Column(db.BigInteger, nullable=False)
+    free = db.Column(db.BigInteger, nullable=False)
+    total = db.Column(db.BigInteger, nullable=False)
+    db_bytes = db.Column(db.BigInteger)
+    upload_bytes = db.Column(db.BigInteger)
+    pdf_bytes = db.Column(db.BigInteger)
+    backup_bytes = db.Column(db.BigInteger)
+    updated_at = db.Column(db.DateTime, default=datetime.now, server_default=NOW, nullable=False)
+
+
 class AuditLog(db.Model):
     """不隨日報刪除的稽核紀錄：刪除日報、角色變更。"""
 

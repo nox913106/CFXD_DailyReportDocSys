@@ -383,12 +383,12 @@ def test_alembic_head_unchanged():
     from app.dbcheck import head_revision
 
     versions = os.path.join(ROOT, "migrations", "versions")
-    files = sorted(f for f in os.listdir(versions) if f.endswith(".py"))
+    files = sorted((f for f in os.listdir(versions) if f.endswith(".py")), key=lambda f: [int(x) for x in f[1:].split("_")[:3]])
     # v5.1.0（文件格式設定檔）不需要結構變更；v5.2.0 加平台入口；之後加直接訪問閘門的 gate_hit
-    # （見 test_portal_foundation.py）；v5.5.0 加個別指定的平台管理員 user.platform_admin
+    # （見 test_portal_foundation.py）；v5.5.0 加個別指定的平台管理員 user.platform_admin；v5.10.0 加 storage_sample
     assert files == ["v5_0_0_baseline.py", "v5_2_0_portal.py", "v5_3_0_access_gate.py", "v5_5_0_platform_admin.py",
-                     "v5_9_0_tutorials.py"]
-    assert head_revision() == "v5_9_0_tutorials"
+                     "v5_9_0_tutorials.py", "v5_10_0_storage_samples.py"]
+    assert head_revision() == "v5_10_0_storage_samples"
 
 
 def test_autogenerate_empty(app):
