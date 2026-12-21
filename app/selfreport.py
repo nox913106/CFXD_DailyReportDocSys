@@ -123,7 +123,11 @@ def forecast(samples, now=None, window_days=WINDOW_DAYS):
         return {**out, "status": "insufficient"}
     x0 = _day_of(pts[0])
     xs = [(_day_of(p) - x0).days for p in pts]
-    ys = [p["used"] for p in pts]
+    # 備份依保留份數輪替（完整備份寫入時上升、刪舊的時候下降），用量會呈鋸齒，直接擬合會誇大或低估成長。
+    # 每一筆取樣都有備份大小時，擬合「已用 - 備份」（資料、截圖、系統的成長），備份視為固定大小；否則照原樣用已用量。
+    excl = all(p.get("backup") is not None for p in pts)
+    out["excl_backup"] = excl
+    ys = [p["used"] - (p["backup"] if excl else 0) for p in pts]
     mx, my = sum(xs) / n, sum(ys) / n
     var = sum((x - mx) ** 2 for x in xs)
     slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / var
@@ -162,9 +166,10 @@ def forecast_text(fc):
     if st == "full":
         return "空間已滿"
     per_day = fmt_bytes(fc["slope"]) + "／天"
+    note = "（不含備份的成長：備份依保留份數固定在一個大小）" if fc.get("excl_backup") else ""
     if st == "flat":
-        return f"未呈增長（最近 {fc['span'] + 1} 天，每日平均 {per_day}）"
-    return (f"每日平均增長 {per_day}；預計達到 95%（危險等級）{_when(fc['days95'], fc['date95'], fc['over95'])}，"
+        return f"未呈增長（最近 {fc['span'] + 1} 天，每日平均 {per_day}）{note}"
+    return (f"每日平均增長 {per_day}{note}；預計達到 95%（危險等級）{_when(fc['days95'], fc['date95'], fc['over95'])}，"
             f"達到 100% {_when(fc['days100'], fc['date100'], fc['over100'])}")
 
 
@@ -378,7 +383,7 @@ def load_samples(mount):
     from .models import StorageSample
 
     rows = StorageSample.query.filter_by(mount=mount).order_by(StorageSample.day).all()
-    return [{"day": r.day, "used": r.used, "free": r.free, "total": r.total} for r in rows]
+    return [{"day": r.day, "used": r.used, "free": r.free, "total": r.total, "backup": r.backup_bytes} for r in rows]
 
 
 # ---------------------------------------------------------------- 蒐集

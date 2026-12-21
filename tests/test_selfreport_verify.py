@@ -489,3 +489,50 @@ def test_default_prompt_and_docs_mention_system_status():
         assert "系統狀態" in txt or "系統自身" in txt, f
     with open(os.path.join(ROOT, "app/templates/settings.html"), encoding="utf-8") as fh:
         assert "AI 收到的內容只有：這段提示詞、本次檢查結果.md、參考用的過去檢查結果.md。" not in fh.read()
+
+
+
+# ---------------------------------------------------------------- 備份鋸齒：擬合「已用 - 備份」（lead 加）
+
+
+def _saw(days, perm_step_gb, with_backup=True, cycle=10, ramp_gb=20):
+    """資料每天增加 perm_step_gb；備份每 cycle 天從 0 升到 ramp_gb*cycle 再掉回 0（鋸齒），已用 = 資料 + 備份。"""
+    out = []
+    for i in range(days):
+        d = NOW.date() - timedelta(days=days - 1 - i)
+        perm = (100 + perm_step_gb * i) * GB
+        bk = (i % cycle) * ramp_gb * GB
+        used = int(perm + bk)
+        row = {"day": d, "used": used, "free": 2000 * GB - used, "total": 2000 * GB}
+        if with_backup:
+            row["backup"] = int(bk)
+        out.append(row)
+    return out
+
+
+def test_forecast_excludes_backup_sawtooth():
+    from app import selfreport as sr
+
+    fc = sr.forecast(_saw(30, 0.0), NOW)               # 資料沒有增長，只有備份鋸齒
+    assert fc["excl_backup"] is True and fc["status"] in ("flat", "ok")
+    if fc["status"] == "ok":
+        assert fc["slope"] < 1  # 幾乎 0（浮點誤差）
+    fc = sr.forecast(_saw(30, 1.0), NOW)               # 資料每天 +1 GB
+    assert fc["status"] == "ok" and abs(fc["slope"] - 1.0 * GB) < 0.01 * GB
+    assert "不含備份" in sr.forecast_text(fc)
+
+
+def test_forecast_without_backup_column_is_unchanged_and_biased_only_as_before():
+    from app import selfreport as sr
+
+    fc = sr.forecast(_saw(30, 1.0, with_backup=False), NOW)
+    assert fc["excl_backup"] is False
+    assert "不含備份" not in sr.forecast_text(fc)
+
+
+def test_forecast_one_missing_backup_value_falls_back_to_used():
+    from app import selfreport as sr
+
+    pts = _saw(30, 1.0)
+    pts[5]["backup"] = None
+    assert sr.forecast(pts, NOW)["excl_backup"] is False
