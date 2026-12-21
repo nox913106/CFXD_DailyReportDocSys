@@ -40,8 +40,11 @@ GROWTH_WINDOW_DAYS = 30
 BLOCK_MAX_CHARS = 6000  # 送給 AI 的系統狀態區塊上限（防呆；實際約 1500–2500 字）
 SCAN_KEY = "selfreport_scan"  # sysconf：每天一次的元件大小與檔案時間統計
 SAMPLE_DAY_KEY = "selfreport_sample_day"  # sysconf：維護服務最後一次取樣的日期
+SAMPLE_FAIL_KEY = "selfreport_sample_fail"  # sysconf：最近一次取樣失敗的時間（1 小時內不再重試，避免每一輪都重新統計檔案）
+SAMPLE_RETRY = timedelta(hours=1)
 
 GB = 1024 ** 3
+ACCOUNT_ITEMS = ("IP 備援入口登入", "帳號連結衝突")  # 這幾項的說明文字是帳號名稱清單：不送出
 
 
 # ---------------------------------------------------------------- 文字工具
@@ -57,13 +60,18 @@ def fmt_bytes(n):
     return f"{int(n)} B"
 
 
+# 邊界一律用 ASCII 的英數判斷：中文緊貼著 IP / 主機名稱 / 路徑（「連線10.1.2.3」「於/var/lib/x」）時，
+# \b 與 \w 會把中文字當成單字的一部分而漏掉，這份內容可能送到公司外部，寧可多去掉。
+_A = r"A-Za-z0-9_"
 _SCRUBS = (
     (re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.I), "<網址>"),
-    (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "<信箱>"),
-    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"), "<IP>"),
-    (re.compile(r"\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b|[0-9a-f:]*::[0-9a-f:]*", re.I), "<IP>"),
-    (re.compile(r"(?<![\w/])/(?:[\w.@+~-]+/)+[\w.@+~-]*"), "<路徑>"),
-    (re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.I), "<主機>"),
+    (re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"), "<信箱>"),
+    (re.compile(r"(?:帳號|使用者|用戶|account|user(?:name)?)\s*[：:=]\s*[^\s；;。]+(?:\s*[、,，]\s*[^\s；;。、,，]+)*", re.I), "帳號：<帳號>"),
+    (re.compile(rf"(?<![{_A}.])(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?::\d+)?(?![{_A}])"), "<IP>"),
+    (re.compile(rf"(?<![{_A}:])(?:[0-9a-f]{{1,4}}:){{3,7}}[0-9a-f]{{1,4}}(?![{_A}])|[0-9a-f:]*::[0-9a-f:]*", re.I), "<IP>"),
+    (re.compile(r"\\\\[^\s\\]+(?:\\[^\s\\]*)*"), "<路徑>"),
+    (re.compile(rf"(?<![{_A}/])/(?:[\w.@+~-]+/)+[\w.@+~-]*"), "<路徑>"),
+    (re.compile(rf"(?<![{_A}-])(?:[a-z0-9-]+\.)+[a-z]{{2,}}(?![{_A}-])", re.I), "<主機>"),
 )
 
 
@@ -347,10 +355,22 @@ def tick(now=None):
     now = now or datetime.now()
     if sysconf.get(SAMPLE_DAY_KEY) == now.date().isoformat():
         return False
-    record_sample(now)
-    purge_samples(now)
-    sysconf.put(SAMPLE_DAY_KEY, now.date().isoformat())
-    db.session.commit()
+    try:
+        failed = datetime.fromisoformat(sysconf.get(SAMPLE_FAIL_KEY) or "")
+    except (TypeError, ValueError):
+        failed = None
+    if failed and timedelta(0) <= now - failed < SAMPLE_RETRY:
+        return False
+    try:
+        record_sample(now)
+        purge_samples(now)
+        sysconf.put(SAMPLE_DAY_KEY, now.date().isoformat())
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        sysconf.put(SAMPLE_FAIL_KEY, now.isoformat(timespec="seconds"))  # 每一輪都重試會反覆統計檔案（最多 3 秒）
+        db.session.commit()
+        raise
     return True
 
 
@@ -497,7 +517,8 @@ def _health(now):
     counts = {k: int(last.get(k, 0)) for k in doctor.LEVELS}
     bad = doctor.abnormal_items(items)
     abnormal = [{"status": i["status"], "level": doctor.LEVEL_LABELS.get(i["status"], i["status"]),
-                 "name": scrub(f"{i.get('group', '')} {i.get('name', '')}".strip(), 40), "detail": scrub(i.get("detail"))}
+                 "name": scrub(f"{i.get('group', '')} {i.get('name', '')}".strip(), 40),
+                 "detail": "（內容含帳號名稱，不附）" if i.get("name") in ACCOUNT_ITEMS else scrub(i.get("detail"))}
                 for i in bad[:8]]
     cert = None
     for i in items:
