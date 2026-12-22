@@ -402,6 +402,7 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
     <table class="t zh">
       <tr><th>分頁</th><th>做什麼</th></tr>
       <tr><td>系統狀態</td><td>健康檢查（與 doctor 同一套），可定時自動檢查，失敗時每一頁上方提醒</td></tr>
+      <tr><td>主機分析（入口）</td><td>整台主機的硬體、入口與各專案的服務狀態、磁碟空間；每天自動一次或立即分析，可由 AI 整理重點</td></tr>
       <tr><td>AD 驗證（入口）</td><td>網域控制站、群組、平台管理員群組、LDAPS CA 憑證；儲存前先測試</td></tr>
       <tr><td>帳號管理（入口）</td><td>一份清單管理所有帳號：各專案的角色用下拉選單，平台管理員與各專案的系統管理員用勾選，改完按「套用變更」一次生效（管理者等級的變更需再次確認身分）；等待開通、平台緊急帳號；專案只顯示唯讀的專案成員</td></tr>
       <tr><td>備份還原</td><td>每日備份時間、保留份數、NAS 位置；立即備份、下載、還原</td></tr>
@@ -413,6 +414,7 @@ curl -fsSL https://raw.githubusercontent.com/nox913106/CFXD_DailyReportDocSys/ma
     <table class="t en">
       <tr><th>Tab</th><th>What it does</th></tr>
       <tr><td>System status</td><td>Health check (same checks as doctor), scheduled runs, banner on failure</td></tr>
+      <tr><td>Host analysis (portal)</td><td>Hardware of the whole host, service status of the portal and every project, disk space; daily or on demand, optionally summarised by AI</td></tr>
       <tr><td>AD (portal)</td><td>Domain controller, groups, platform admin group, LDAPS CA certificate; test before saving</td></tr>
       <tr><td>Accounts (portal)</td><td>One list for every account: project roles from drop-downs, platform admin and project admins as checkboxes, all applied together with one click (admin-level changes need your password again); pending sign-ups, platform break-glass accounts; projects show a read-only member list</td></tr>
       <tr><td>Backup</td><td>Daily time, retention, NAS target; back up now, download, restore</td></tr>

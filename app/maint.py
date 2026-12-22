@@ -13,6 +13,8 @@ import logging
 import time
 from datetime import datetime, timedelta
 
+from flask import current_app
+
 from . import db, sysconf
 
 log = logging.getLogger("dailyreport.maint")
@@ -474,10 +476,18 @@ def tick(now=None):
     try:
         from . import selfreport
 
-        did = selfreport.tick(now) or did  # 每天第一輪：儲存空間取樣（AI 分析的「系統狀態」預估用）
+        did = selfreport.tick(now) or did  # 每天第一輪：儲存空間取樣（AI 分析的「系統狀態」、入口「主機分析」的預估用）
     except Exception:
         log.exception("儲存空間每日取樣失敗")
         db.session.rollback()
+    if naming.is_portal():
+        try:
+            from . import hostreport
+
+            did = hostreport.tick(now, background=not current_app.testing) or did  # 主機分析（每天的排程與按鈕排入的）
+        except Exception:
+            log.exception("主機分析失敗")
+            db.session.rollback()
     if health_due(now):
         try:
             run_health()
@@ -532,6 +542,10 @@ def _run_worker(once, lock_alive=lambda: True):
     # 上次服務中斷時留下的「執行中」工作
     for j in MaintJob.query.filter_by(status="running"):
         j.status, j.message, j.finished_at = "error", "維護服務中斷，工作未完成", datetime.now()
+    from .models import HostAnalysis
+
+    for h in HostAnalysis.query.filter_by(status="running"):
+        h.status, h.note, h.finished_at = "error", "維護服務中斷，分析未完成", datetime.now()
     db.session.commit()
     from . import delivery, naming
 

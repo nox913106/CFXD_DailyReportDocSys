@@ -32,7 +32,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "dev")
     monkeypatch.setenv("DATABASE_URL", url)
     app = create_app({"TESTING": True, "DR_SKIP_DB_CHECK": True})
-    assert head_revision() == "v5_10_0_storage_samples"
+    assert head_revision() == "v5_11_0_host_analysis"
 
     def state():
         db.session.remove()
@@ -46,7 +46,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
     with app.app_context():
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_10_0_storage_samples" and PORTAL_TABLES <= tables and "gate_hit" in tables and "tutorial_video" in tables
+        assert rev == "v5_11_0_host_analysis" and PORTAL_TABLES <= tables and "gate_hit" in tables and "tutorial_video" in tables
         assert "storage_sample" in tables
         assert SESSION_COLS <= cols["user_session"] and USER_COLS <= cols["user"]
         # v5.1.0 的程式（不認得新欄位）寫入的工作階段：預設值由資料庫補上
@@ -68,7 +68,7 @@ def test_migration_down_and_up(empty_database, tmp_path, monkeypatch):
 
         flask_migrate.upgrade()
         tables, cols, rev = state()
-        assert rev == "v5_10_0_storage_samples" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
+        assert rev == "v5_11_0_host_analysis" and PORTAL_TABLES <= tables and SESSION_COLS <= cols["user_session"]
         assert "platform_admin" in cols["user"] and "tutorial_seen_at" in cols["user"]
         db.session.remove()
         db.engine.dispose()

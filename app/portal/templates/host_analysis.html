@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}主機分析 - {{ SITE_TITLE }}{% endblock %}
+{% block content %}
+{% include "_admin_nav.html" %}
+<section class="card">
+  <h3>主機分析</h3>
+  <p class="hint">分析整台主機：硬體、平台入口與各專案的服務狀態、入口磁碟的儲存空間、入口的健康檢查與備份。
+    只讀服務狀態與專案代號，不讀任何專案的資料。分析用的提示詞在「<a href="{{ url_for('settings.ai') }}#prompt">AI 設定</a>」。</p>
+  {% if not ai_enabled %}<p class="hint">AI 目前未啟用：分析只提供量測資料。到「<a href="{{ url_for('settings.ai') }}">AI 設定</a>」新增服務並啟用後，會加上 AI 的分析。</p>{% endif %}
+  <form method="post" action="{{ url_for('portal.host_analysis_run') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="actions">
+      <button type="submit" {% if busy %}disabled{% endif %}>立即分析</button>
+      <a class="button secondary" href="{{ url_for('portal.host_analysis') }}">重新整理</a>
+    </div>
+  </form>
+  {% if busy %}<p class="hint">分析排隊中或進行中，約一分鐘後重新整理。一直沒有完成時，請確認入口的維護背景服務在執行。</p>{% endif %}
+</section>
+
+{% if row %}
+<section class="card">
+  <h3>{{ row.created_at.strftime('%Y-%m-%d %H:%M') }}（{{ '每天自動' if row.trigger == 'scheduled' else '手動' }}）· {{ labels.get(row.status, row.status) }}</h3>
+  {% if row.risk_count %}<p><span class="badge warn">{{ row.risk_count }} 項需要注意</span></p>{% endif %}
+  {% if row.note %}<p class="hint">{{ row.note }}</p>{% endif %}
+  {% if row.content %}
+  <div class="ai-box"><div class="ai-body">{{ row.content|ai_html }}</div></div>
+  <p class="hint">AI 產生（{{ row.model }}），僅供參考。</p>
+  {% endif %}
+  {% if row.data_md %}
+  <details {% if not row.content %}open{% endif %} class="top-gap">
+    <summary>系統量測資料（程式計算）</summary>
+    <div class="ai-box"><div class="ai-body">{{ row.data_md|ai_html }}</div></div>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h3>排程</h3>
+  <form method="post" action="{{ url_for('portal.host_analysis_config') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="inline"><input type="checkbox" name="host_analysis_daily" value="1" {% if daily %}checked{% endif %}> 每天自動分析一次</label>
+    <label>執行時間 <input type="time" name="host_analysis_time" value="{{ at }}" required></label>
+    <p class="hint">每天自動分析發現需要注意的項目時可以發 Teams：到「<a href="{{ url_for('settings.delivery') }}">通知</a>」開啟「主機分析」事件。</p>
+    <div class="actions"><button type="submit">儲存排程</button></div>
+  </form>
+</section>
+
+{% if history %}
+<section class="card">
+  <h3>歷次分析（最近 30 次）</h3>
+  <table class="list cards">
+    <tr><th>時間</th><th>方式</th><th>狀態</th><th>需注意</th></tr>
+    {% for h in history %}
+    <tr><td data-label="時間"><a href="{{ url_for('portal.host_analysis', id=h.id) }}">{{ h.created_at.strftime('%Y-%m-%d %H:%M') }}</a></td>
+      <td data-label="方式">{{ '每天自動' if h.trigger == 'scheduled' else '手動' }}</td>
+      <td data-label="狀態">{{ labels.get(h.status, h.status) }}</td>
+      <td data-label="需注意">{{ h.risk_count if h.risk_count is not none else '—' }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+{% endblock %}

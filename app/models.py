@@ -617,7 +617,7 @@ class StorageSample(db.Model):
     """每天一筆的儲存空間取樣（v5.10.0，selfreport.record_sample）：每個掛載點每天一列（day + mount 是主鍵，
     同一天重複取樣只更新那一列）。used / free / total 是 shutil.disk_usage 的 bytes；db / upload / pdf / backup 是
     各元件的大小（歸在它所在的掛載點，沒有統計到的為空白）。維護服務每天第一輪寫入，AI 分析產生時再更新當天那一列，
-    保留 400 天；用來預估儲存空間還能用多久（AI 分析的「系統狀態」）。專案與入口的資料庫都有（入口不使用）。"""
+    保留 400 天；用來預估儲存空間還能用多久（AI 分析的「系統狀態」與入口的「主機分析」）。專案與入口的資料庫各自取樣。"""
 
     __tablename__ = "storage_sample"
     day = db.Column(db.Date, primary_key=True)
@@ -630,6 +630,23 @@ class StorageSample(db.Model):
     pdf_bytes = db.Column(db.BigInteger)
     backup_bytes = db.Column(db.BigInteger)
     updated_at = db.Column(db.DateTime, default=datetime.now, server_default=NOW, nullable=False)
+
+
+class HostAnalysis(db.Model):
+    """平台入口的「主機分析」（v5.11.0，app/hostreport.py）：一次一列。網頁按鈕與每天的排程寫入 pending，
+    入口的維護背景服務量測並（AI 啟用時）呼叫 AI。保留最近 90 列。專案的資料庫也有這張表（共用版本鏈），不使用。"""
+
+    __tablename__ = "host_analysis"
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.now, server_default=NOW, nullable=False, index=True)
+    finished_at = db.Column(db.DateTime)
+    trigger = db.Column(db.String(16), default="manual", server_default="manual", nullable=False)  # manual / scheduled
+    status = db.Column(db.String(16), default="pending", server_default="pending", nullable=False)  # pending / running / done / error
+    data_md = db.Column(db.Text, default="")  # 程式量測的資料（給 AI 的依據）
+    content = db.Column(db.Text, default="")  # AI 的分析
+    model = db.Column(db.String(256), default="")
+    note = db.Column(db.Text, default="")  # 沒有呼叫 AI 的原因或錯誤訊息
+    risk_count = db.Column(db.Integer)
 
 
 class AuditLog(db.Model):

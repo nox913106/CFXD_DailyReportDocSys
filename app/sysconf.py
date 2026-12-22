@@ -108,6 +108,8 @@ DEFAULTS = {
 EXTRA_DEFAULTS = {
     # 平台入口（DR_KIND=portal）
     "platform_admin_group": [],  # 平台管理員 AD 群組 DN（可多個，含巢狀成員）；安裝時指定，不寫在程式裡
+    "host_analysis_daily": True,  # 入口「主機分析」每天自動執行一次（v5.11.0）
+    "host_analysis_time": "08:00",  # 每天幾點之後執行
     "ticket_ttl_seconds": 30,  # 進入票有效秒數（10–60）
     "portal_grace_seconds": 300,  # 入口無法連線時，已登入的專案工作階段可繼續使用的秒數（0–1800；0 = 立即登出）
     "portal_uid_epoch": "",  # 入口帳號編號的世代：安裝時產生、每次還原後更新（專案據此重新連結帳號，見 members）

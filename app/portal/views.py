@@ -20,8 +20,10 @@ from flask import (Blueprint, abort, current_app, flash, g, make_response, redir
 from flask_login import current_user
 from sqlalchemy import text as sql_text
 
-from .. import db, naming, security, sysconf
-from ..models import FRONT_ONLY, AuditLog, PortalGrant, PortalProject, TicketIssue, User, UserSession
+from .. import ai_providers as prov
+from .. import db, hostreport, naming, security, sysconf
+from ..models import (FRONT_ONLY, AuditLog, HostAnalysis, PortalGrant, PortalProject, TicketIssue, User,
+                      UserSession)
 from . import grants, registry, tickets
 
 bp = Blueprint("portal", __name__)
@@ -906,3 +908,57 @@ def delegations_overview():
     if deny:
         return deny
     return render_template("delegations_overview.html", tab="delegations", projects=registry.projects())
+
+
+HOST_STATUS = {"pending": "排隊中", "running": "分析中", "done": "完成", "error": "失敗"}
+
+
+@bp.route("/host-analysis")
+def host_analysis():
+    """主機分析：硬體與入口、各專案的服務狀態（只限平台管理員）。"""
+    r = _require_platform_admin()
+    if r:
+        return r
+    history = HostAnalysis.query.order_by(HostAnalysis.id.desc()).limit(30).all()
+    rid = request.args.get("id", type=int)
+    row = next((x for x in history if x.id == rid), None)
+    if row is None:  # 沒有指定：最新一份有內容的；都沒有就是最新一列
+        row = next((x for x in history if x.data_md), history[0] if history else None)
+    busy = any(x.status in ("pending", "running") for x in history)
+    return render_template("host_analysis.html", tab="host", row=row, history=history, busy=busy,
+                           labels=HOST_STATUS, daily=sysconf.get("host_analysis_daily"),
+                           at=sysconf.get("host_analysis_time"), ai_enabled=prov.get_setting("ai_enabled"))
+
+
+@bp.route("/host-analysis/run", methods=["POST"])
+def host_analysis_run():
+    r = _require_platform_admin()
+    if r:
+        return r
+    if hostreport.queue("manual") is None:
+        flash("已經有一次分析在排隊或進行中", "error")
+    else:
+        db.session.add(AuditLog(action="host_analysis", actor_id=current_user.id, target="", detail="立即分析"))
+        db.session.commit()
+        flash("已排入分析，約一分鐘內完成；請重新整理本頁查看", "ok")
+    return redirect(url_for("portal.host_analysis"), 303)
+
+
+@bp.route("/host-analysis/config", methods=["POST"])
+def host_analysis_config():
+    r = _require_platform_admin()
+    if r:
+        return r
+    daily = bool(request.form.get("host_analysis_daily"))
+    at = request.form.get("host_analysis_time", "").strip()
+    if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", at):
+        flash("時間格式是 HH:MM（00:00–23:59）", "error")
+        return redirect(url_for("portal.host_analysis"), 303)
+    sysconf.put("host_analysis_daily", daily, current_user)
+    sysconf.put("host_analysis_time", at, current_user)
+    db.session.add(AuditLog(action="host_analysis", actor_id=current_user.id, target="",
+                            detail=f"每天自動分析：{'開啟，' + at if daily else '關閉'}"))
+    db.session.commit()
+    flash("已儲存", "ok")
+    return redirect(url_for("portal.host_analysis"), 303)
+

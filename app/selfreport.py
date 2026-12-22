@@ -1,6 +1,7 @@
 """日報系統自身狀態（v5.10.0）：附在 AI 分析裡的「系統狀態」。
 
-AI 分析除了日報的檢查結果.md，也要回報日報系統本身：儲存剩餘空間與預估、備份、健康檢查、背景服務與佇列。
+AI 分析除了日報的檢查結果.md，也要回報日報系統本身：主機硬體、服務狀態（v5.11.0）、儲存剩餘空間與預估、備份、
+健康檢查、背景服務與佇列。
 所有數字都由這個模組以程式計算（不呼叫 AI、不連網路、不執行 doctor.run()），AI 只負責把表裡的內容寫成簡短的條列：
 
 - collect(now)：蒐集成一個 dict（每一段各自失敗不影響其他段，失敗的段落記在 errors）。
@@ -64,6 +65,8 @@ def fmt_bytes(n):
 # \b 與 \w 會把中文字當成單字的一部分而漏掉，這份內容可能送到公司外部，寧可多去掉。
 _A = r"A-Za-z0-9_"
 _SCRUBS = (
+    (re.compile(r"(?:CN|OU|DC)\s*=\s*[^,;；。（）()=]+(?:\s*,\s*(?:CN|OU|DC)\s*=\s*[^,;；。（）()=]+)*", re.I), "<AD 名稱>"),
+    (re.compile(r"(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9-]*:(?:389|636|3268|3269)(?!\d)"), "<主機>"),
     (re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.I), "<網址>"),
     (re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"), "<信箱>"),
     (re.compile(r"(?:帳號|使用者|用戶|account|user(?:name)?)\s*[：:=]\s*[^\s；;。]+(?:\s*[、,，]\s*[^\s；;。、,，]+)*", re.I), "帳號：<帳號>"),
@@ -75,9 +78,12 @@ _SCRUBS = (
 )
 
 
+_UNIT_SUFFIX = re.compile(r"\b((?:rallydrs|postgresql|nginx)[\w@-]*)\.(?:service|path|target|timer)\b")
+
+
 def scrub(text, limit=90, paths=True):
     """去掉網址、信箱、IP、路徑與主機名稱（可能送到公司外部），並截斷。paths=False：保留路徑（掛載點本身可以送出）。"""
-    s = " ".join(str(text or "").split())
+    s = _UNIT_SUFFIX.sub(r"\1", " ".join(str(text or "").split()))  # 服務單元名稱不是主機名稱
     for rx, repl in _SCRUBS:
         if paths or repl != "<路徑>":
             s = rx.sub(repl, s)
@@ -353,10 +359,8 @@ def purge_samples(now=None):
 
 def tick(now=None):
     """維護服務每一輪呼叫：每天第一輪取樣一次（含元件大小統計），並清除超過 400 天的取樣。回傳是否做了事。"""
-    from . import naming, sysconf
+    from . import sysconf
 
-    if naming.is_portal():
-        return False
     now = now or datetime.now()
     if sysconf.get(SAMPLE_DAY_KEY) == now.date().isoformat():
         return False
@@ -432,26 +436,18 @@ def _read_proc(path):
 
 
 def _host():
-    mem = {}
-    for ln in _read_proc("/proc/meminfo").splitlines():
-        k, _, v = ln.partition(":")
-        if k in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
-            try:
-                mem[k] = int(v.split()[0]) * 1024
-            except (ValueError, IndexError):
-                pass
-    out = {}
-    if "MemTotal" in mem and "MemAvailable" in mem:
-        out["mem_total"], out["mem_available"] = mem["MemTotal"], mem["MemAvailable"]
-    try:
-        out["uptime_days"] = float(_read_proc("/proc/uptime").split()[0]) / 86400
-    except (ValueError, IndexError):
-        pass
-    try:
-        out["load1"], out["cpus"] = os.getloadavg()[0], os.cpu_count()
-    except (OSError, AttributeError):
-        pass
-    return out
+    from . import hostinfo
+
+    hw = hostinfo.hardware()
+    return {**hw, "risks": hostinfo.hardware_risks(hw)}
+
+
+def _units():
+    """這個專案自己的服務與主機共用的 nginx、PostgreSQL（專案隔離：不查其他專案的服務）。"""
+    from . import hostinfo, naming
+
+    states = hostinfo.unit_states(list(naming.services()) + list(hostinfo.SHARED_UNITS))
+    return {"states": states, "risks": hostinfo.unit_risks(states)}
 
 
 def _age_text(then, now):
@@ -507,7 +503,8 @@ def _services(now, exclude_ai_id=None):
     return out
 
 
-def _health(now):
+def _health(now, names=None, details=True):
+    """names：項目名稱裡要換掉的文字（入口：專案名稱 → 代號）；details=False：只列等級與名稱，不附說明。"""
     from . import doctor, sysconf
 
     last = sysconf.get("health_last")
@@ -521,9 +518,15 @@ def _health(now):
     items = last.get("items") or []
     counts = {k: int(last.get(k, 0)) for k in doctor.LEVELS}
     bad = doctor.abnormal_items(items)
+    def title(i):
+        t = f"{i.get('group', '')} {i.get('name', '')}".strip()
+        for old, new in sorted((names or {}).items(), key=lambda x: -len(x[0])):
+            t = t.replace(old, new)
+        return scrub(t, 40)
+
     abnormal = [{"status": i["status"], "level": doctor.LEVEL_LABELS.get(i["status"], i["status"]),
-                 "name": scrub(f"{i.get('group', '')} {i.get('name', '')}".strip(), 40),
-                 "detail": "（內容含帳號名稱，不附）" if i.get("name") in ACCOUNT_ITEMS else scrub(i.get("detail"))}
+                 "name": title(i),
+                 "detail": "" if not details else "（內容含帳號名稱，不附）" if i.get("name") in ACCOUNT_ITEMS else scrub(i.get("detail"))}
                 for i in bad[:8]]
     cert = None
     for i in items:
@@ -644,8 +647,9 @@ def collect(now=None, record=True, allow_scan=True, exclude_ai_id=None):
     part("backup", "備份", _backup, now)
     part("ai_usage", "AI 用量", _ai_usage, now)
     part("reports", "日報數量", _reports)
-    data["host"] = _host()
-    for k in ("storage", "services", "health", "backup", "ai_usage"):
+    part("host", "主機硬體", _host)
+    part("units", "服務狀態", _units)
+    for k in ("storage", "host", "units", "services", "health", "backup", "ai_usage"):
         sec = data.get(k)
         if not sec:
             continue
@@ -660,11 +664,8 @@ def collect(now=None, record=True, allow_scan=True, exclude_ai_id=None):
 # ---------------------------------------------------------------- Markdown
 
 
-def to_markdown(data):
-    """系統自身狀態的 Markdown（給 AI 的依據，也原樣附在儲存的 AI 建議後面）。表格只放大小、百分比、日期。"""
-    L = []
-    gen = data["generated_at"]
-    L.append(f"- 系統版本：{data.get('version') or '—'}；彙整時間：{gen:%Y-%m-%d %H:%M}")
+def md_storage(L, data):
+    """儲存空間段落。"""
     st = data.get("storage")
     L.append("")
     L.append("**儲存空間**")
@@ -696,20 +697,10 @@ def to_markdown(data):
             L.append("使用量組成（每天統計一次）：" + "、".join(
                 [cell("db", "資料庫"), cell("pdf", "正式 PDF"), cell("upload", "截圖"), cell("backup", "備份")])
                 + ("（≥ 表示檔案太多，只統計到一部分）" if any(not v["complete"] for v in c.values()) else ""))
-    sv = data.get("services")
-    L.append("")
-    L.append("**背景服務與佇列**")
-    L.append("")
-    if sv is None:
-        L.append("（無法取得）")
-    else:
-        L.append(f"- 維護背景服務（備份、健康檢查）：{'執行中' if sv['maint_alive'] else '沒有回應'}（最後心跳 {sv['maint_age']}）")
-        o = sv["ocr"]
-        L.append(f"- 截圖 OCR 佇列：等待 {o['pending']} 張、辨識中 {o['running']} 張、失敗 {o['error']} 張；"
-                 f"OCR 服務{'執行中' if o['alive'] else '沒有心跳'}（{o['age']}）")
-        a = sv["ai"]
-        wait = f"，最久已等 {a['oldest_wait'].replace('前', '')}" if a["oldest_wait"] else ""
-        L.append(f"- AI 建議佇列：等待 {a['pending']} 份{wait}、產生中 {a['running']} 份；最近 7 天失敗 {a['error_7d']} 份")
+
+
+def md_health(L, data):
+    """健康檢查段落。"""
     h = data.get("health")
     L.append("")
     L.append("**健康檢查（最近一次的儲存結果）**")
@@ -726,7 +717,7 @@ def to_markdown(data):
         L.append(f"- 檢查時間 {when}：" + "、".join(f"{LEVEL_LABELS[k]} {cn[k]}" for k in LEVELS))
         if h["abnormal"]:
             for i in h["abnormal"]:
-                L.append(f"- 【{i['level']}】{i['name']}：{i['detail'] or '—'}")
+                L.append(f"- 【{i['level']}】{i['name']}" + (f"：{i['detail'] or '—'}" if i.get("detail") != "" else ""))
             if h["n_abnormal"] > len(h["abnormal"]):
                 L.append(f"- 另有 {h['n_abnormal'] - len(h['abnormal'])} 項較輕的異常未列出")
         else:
@@ -734,6 +725,10 @@ def to_markdown(data):
         if h["cert"] and h["cert"]["level"] == "ok":  # 憑證有異常時已在上面列出
             cr = h["cert"]
             L.append(f"- HTTPS 憑證：{'自簽，' if cr['self_signed'] else ''}剩 {cr['days_left']} 天到期（{cr['not_after']}）")
+
+
+def md_backup(L, data):
+    """備份段落。"""
     b = data.get("backup")
     L.append("")
     L.append("**備份**")
@@ -763,9 +758,40 @@ def to_markdown(data):
             L.append("- 下次排程：" + "、".join(nxt))
         L.append(f"- 目前 {b['count']} 份，逐份加總 {fmt_bytes(b['total_bytes'])}（增量備份共用的檔案會重複計算）；"
                  f"保留：完整 {b['keep_full']} 份、增量 {b['keep_incr']} 份")
+
+
+def to_markdown(data):
+    """系統自身狀態的 Markdown（給 AI 的依據，也原樣附在儲存的 AI 建議後面）。表格只放大小、百分比、日期。"""
+    L = []
+    gen = data["generated_at"]
+    L.append(f"- 系統版本：{data.get('version') or '—'}；彙整時間：{gen:%Y-%m-%d %H:%M}")
+    md_storage(L, data)
+    from . import hostinfo
+
+    L += ["", "**主機硬體**", ""]
+    hw = data.get("host")
+    L += hostinfo.hardware_markdown(hw) if hw else ["（無法取得）"]
+    L += ["", "**服務狀態**", ""]
+    un = data.get("units")
+    L += hostinfo.units_markdown(un["states"]) if un else ["（無法查詢服務狀態）"]
+    sv = data.get("services")
+    L.append("")
+    L.append("**背景服務與佇列**")
+    L.append("")
+    if sv is None:
+        L.append("（無法取得）")
+    else:
+        L.append(f"- 維護背景服務（備份、健康檢查）：{'執行中' if sv['maint_alive'] else '沒有回應'}（最後心跳 {sv['maint_age']}）")
+        o = sv["ocr"]
+        L.append(f"- 截圖 OCR 佇列：等待 {o['pending']} 張、辨識中 {o['running']} 張、失敗 {o['error']} 張；"
+                 f"OCR 服務{'執行中' if o['alive'] else '沒有心跳'}（{o['age']}）")
+        a = sv["ai"]
+        wait = f"，最久已等 {a['oldest_wait'].replace('前', '')}" if a["oldest_wait"] else ""
+        L.append(f"- AI 建議佇列：等待 {a['pending']} 份{wait}、產生中 {a['running']} 份；最近 7 天失敗 {a['error_7d']} 份")
+    md_health(L, data)
+    md_backup(L, data)
     u = data.get("ai_usage")
     r = data.get("reports")
-    host = data.get("host") or {}
     L.append("")
     L.append("**其他**")
     L.append("")
@@ -776,17 +802,13 @@ def to_markdown(data):
         ratio = f"；預算 / 額度最高已用 {u['worst_ratio'] * 100:.0f}%" if u["worst_ratio"] is not None else ""
         L.append(f"- AI 服務：可用 {u['usable']}/{u['providers']} 個；本期 {u['calls']} 次呼叫、{u['tokens']:,} token"
                  + (f"、費用 {cost}" if cost else "") + ratio)
-    if host.get("mem_total"):
-        L.append(f"- 主機記憶體：可用 {fmt_bytes(host['mem_available'])} / 共 {fmt_bytes(host['mem_total'])}"
-                 + (f"；已開機 {host['uptime_days']:.0f} 天" if "uptime_days" in host else "")
-                 + (f"；負載 {host['load1']:.2f}（{host['cpus']} 核心）" if "load1" in host else ""))
     L.append("")
     L.append("**系統判定需注意的項目**")
     L.append("")
     if data["risks"]:
         L += [f"- {scrub(x, 120)}" for x in data["risks"]]
     else:
-        L.append("- 無（儲存空間、備份、健康檢查、背景服務都沒有達到需注意的門檻）")
+        L.append("- 無（主機硬體、服務、儲存空間、備份、健康檢查、背景服務都沒有達到需注意的門檻）")
     if data["errors"]:
         L.append("")
         L.append("（以下資料無法取得：" + "、".join(data["errors"]) + "）")

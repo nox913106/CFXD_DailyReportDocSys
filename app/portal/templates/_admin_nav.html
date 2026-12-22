@@ -3,6 +3,7 @@
 <nav class="tabs admin-tabs">
   {% for key, endpoint, label in [
       ('status', 'settings.index', '系統狀態'),
+      ('host', 'portal.host_analysis', '主機分析'),
       ('ldap', 'settings.ldap', 'AD 驗證'),
       ('users', 'portal.accounts', '帳號管理'),
       ('security', 'settings.login_security', '登入安全'),

@@ -295,7 +295,7 @@ def test_record_sample_is_idempotent_and_updates_same_day(app, monkeypatch):
         assert [s["used"] for s in sr.load_samples("/")] == [101 * GB, 101 * GB]
 
 
-def test_tick_once_per_day_purges_and_skips_portal(app, monkeypatch):
+def test_tick_once_per_day_purges_and_portal_samples_too(app, monkeypatch):
     from app import db, doctor, selfreport as sr, sysconf
     from app.models import StorageSample
 
@@ -314,7 +314,7 @@ def test_tick_once_per_day_purges_and_skips_portal(app, monkeypatch):
         assert StorageSample.query.filter_by(day=NOW.date()).count() == 1
         assert sr.tick(NOW + timedelta(days=1)) is True
         monkeypatch.setattr("app.naming.is_portal", lambda: True)
-        assert sr.tick(NOW + timedelta(days=2)) is False  # 入口沒有日報：不取樣
+        assert sr.tick(NOW + timedelta(days=2)) is True  # v5.11.0：入口也取樣（主機分析的預估）
 
 
 def test_maint_tick_records_sample(app, monkeypatch):

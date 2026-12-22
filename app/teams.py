@@ -92,6 +92,12 @@ PORTAL_EVENTS = {
         "text": "{error}\n\n請到入口後台 → 備份還原查看。",
         "default_on": False,
     },
+    "p_host": {
+        "label": "主機分析：每天自動分析發現需要注意的項目",
+        "title": "【主機分析】{summary}",
+        "text": "{abnormal}\n\n請到入口後台 → 主機分析查看。",
+        "default_on": False,
+    },
     "p_health": {
         "label": "排程推送：入口健康檢查（不是正常的項目逐條列出）",
         "title": "【平台入口健康檢查】{summary}",
