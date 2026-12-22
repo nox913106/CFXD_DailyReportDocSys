@@ -325,8 +325,9 @@ NOTES = ["The replacement unit was ordered and the on-site team will install it 
          "line one\nline two\nline three\nline four"]
 
 
-@pytest.mark.parametrize("note", NOTES)
-def test_filled_text_is_fully_visible(demo_app, note):
+@pytest.mark.parametrize("excel", [False, True])
+@pytest.mark.parametrize("note", [*NOTES, "http://example.com/" + "abcdef0123456789" * 8])
+def test_filled_text_is_fully_visible(demo_app, note, excel):
     """填入的備註：列高依 _line_count 加高後，每一行的基線都在儲存格裁切框內（抽文字查不出被框住的字）。"""
     import openpyxl
     from openpyxl.styles import Alignment
@@ -355,7 +356,7 @@ def test_filled_text_is_fully_visible(demo_app, note):
 
     with demo_app.app_context():
         P = demo_app.extensions["profile"]
-        profile.attach(demo_app, dataclasses.replace(P, workbook=dataclasses.replace(P.workbook, match_excel_print=True)))
+        profile.attach(demo_app, dataclasses.replace(P, workbook=dataclasses.replace(P.workbook, match_excel_print=excel)))
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.column_dimensions["A"].width = 30
@@ -372,3 +373,77 @@ def test_filled_text_is_fully_visible(demo_app, note):
     assert len(cv.drawn) == lines > 1
     for text, base, (low, high) in cv.drawn:
         assert low <= base <= high, text
+
+
+def test_template_text_wraps_as_before(demo_app):
+    """範本的固定文字（比欄寬長的單字）換行方式不變；只有系統填入的文字才逐字切。"""
+    import openpyxl
+    from openpyxl.styles import Alignment
+    from reportlab.pdfgen import canvas
+
+    from app.pdf.xlsx_print import Workbook, render_sheets
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.column_dimensions["A"].width = 8
+    ws.row_dimensions[1].height = 60
+    ws["A1"] = "Supercalifragilisticexpialidocious"
+    ws["A1"].alignment = Alignment(wrap_text=True, vertical="center")
+    raw = io.BytesIO()
+    wb.save(raw)
+    drawn = []
+
+    class Recorder(canvas.Canvas):
+        def drawString(self, x, y, text, *a, **kw):
+            drawn.append(text)
+            super().drawString(x, y, text, *a, **kw)
+
+    def lines(value):
+        drawn.clear()
+        book = Workbook(io.BytesIO(raw.getvalue()), recalc=True)
+        if value:
+            book.set(ws.title, "A1", value)
+        cv = Recorder(io.BytesIO(), pagesize=(595, 842))
+        render_sheets(book, [ws.title], cv, (595, 842))
+        return len(drawn)
+
+    with demo_app.app_context():
+        assert lines(None) == 1
+        assert lines("Supercalifragilisticexpialidocious") == 1  # 填入的和範本相同
+        assert lines("Pneumonoultramicroscopicsilicovolcanoconiosis") > 1
+
+
+@pytest.mark.parametrize("reason", ["short", NOTES[1], NOTES[2]])
+def test_alarm_row_height_fits_filled_text(demo_app, reason):
+    """Alarm Summary：換行欄填了長文字，列高要容得下實際印出的每一行；短文字維持一行的列高。"""
+    from types import SimpleNamespace
+
+    import openpyxl
+    from openpyxl.styles import Alignment
+
+    from app.pdf import report_pdf
+    from app.pdf.xlsx_print import K_GEOM_Y, LINE_H, Workbook, printed_lines, CHAR_PT
+
+    with demo_app.app_context():
+        AS = demo_app.extensions["profile"].workbook.alarm_summary
+        col = AS.columns["reason"]
+        assert col in AS.wrap_columns
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = AS.sheet
+        ws.column_dimensions[col].width = 30
+        for c in AS.wrap_columns:
+            ws[f"{c}{AS.first_row}"].alignment = Alignment(wrap_text=True, vertical="center")
+        raw = io.BytesIO()
+        wb.save(raw)
+        book = Workbook(io.BytesIO(raw.getvalue()), recalc=True)
+        row = SimpleNamespace(**{key: None for key in AS.columns})
+        row.reason = reason
+        report_pdf._fill_alarm_rows(book, SimpleNamespace(alarm_rows=[row]))
+        ws = book.wb[AS.sheet]
+        height = ws.row_dimensions[AS.first_row].height
+        n = printed_lines(ws[f"{col}{AS.first_row}"], 30 * CHAR_PT, reason)
+        if reason == "short":
+            assert height == AS.line_height
+        else:
+            assert n > 1 and height * K_GEOM_Y >= n * 11 * LINE_H

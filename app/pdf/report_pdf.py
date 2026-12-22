@@ -445,22 +445,24 @@ def _fill_alarm_rows(book, report):
         for key, col in AS.columns.items():
             values[col] = getattr(row, key) if row else None
         tpl = book.cached[sheet]
-        lines = 1
-        changed = 0  # 換行欄中和範本不同的內容需要幾行
+        height = AS.line_height
+        changed, changed_height = 0, 0  # 換行欄中和範本不同的內容需要幾行、多高
         for col, v in values.items():
             book.set(sheet, f"{col}{r}", v or None)
             if col in AS.wrap_columns and v:
                 n_lines = _line_count(ws, col, r, str(v))
-                lines = max(lines, n_lines)
+                need = _rows_height(ws, col, r, n_lines, AS.line_height)
+                height = max(height, need)
                 if (tpl[f"{col}{r}"].value or "") != v:
-                    changed = max(changed, n_lines)
+                    changed, changed_height = max(changed, n_lines), max(changed_height, need)
         same = row is not None and r <= template_last and all(
             (tpl[f"{c}{r}"].value or "") == (values[c] or "") for c in AS.same_text_columns)
         if not (same and ws.row_dimensions[r].height):
             # 範本中同一列內容相同時沿用其（可能手動調整過的）列高，否則依換行行數計算
-            ws.row_dimensions[r].height = lines * AS.line_height
-        elif current().workbook.match_excel_print and changed * AS.line_height > ws.row_dimensions[r].height:
-            ws.row_dimensions[r].height = changed * AS.line_height  # 沿用範本列高時，其他欄新填的字也要放得下
+            ws.row_dimensions[r].height = height
+        elif ((changed > 1 or current().workbook.match_excel_print and changed)
+              and changed_height > ws.row_dimensions[r].height):
+            ws.row_dimensions[r].height = changed_height  # 沿用範本列高時，其他欄新填的字也要放得下
     last = first + n - 1
     for r in range(last + 1, template_last + 1):
         for col in cols:
@@ -468,15 +470,27 @@ def _fill_alarm_rows(book, report):
     ws.print_area = f"{AS.print_area_start}:{last_col}{last}"
 
 
+def _rows_height(ws, col, row, lines, line_height):
+    """換行儲存格需要的列高：每行 line_height；多行而字級較大時依字級（否則最後一行會被框住）。"""
+    from .xlsx_print import K_GEOM_Y, LINE_H
+
+    if lines <= 1:
+        return line_height
+    return lines * max(line_height, (ws[f"{col}{row}"].font.sz or 11) * LINE_H / K_GEOM_Y)
+
+
 def _line_count(ws, col, row, text):
+    """列高要留幾行。一定不少於實際繪製的行數（字才不會被框住）。沒開 match_excel_print 的格式另外取
+    原本估法的較大值：已經放得下的儲存格列高不變。"""
     from .xlsx_print import CHAR_PT, PAD_X, _wrap, printed_lines
 
     cell = ws[f"{col}{row}"]
     width = (ws.column_dimensions[col].width or 9) * CHAR_PT
+    printed = printed_lines(cell, width, text)
     if current().workbook.match_excel_print:
-        return printed_lines(cell, width, text)  # 和實際繪製一致，列高不會算短
-    f = fonts.font(cell.font.name, bool(cell.font.b))  # 沒開這個選項的格式維持原本的估法（版面不變）
-    return sum(len(_wrap(p, f, cell.font.sz or 11, width - 2 * PAD_X)) for p in text.split("\n"))
+        return printed
+    f = fonts.font(cell.font.name, bool(cell.font.b))
+    return max(printed, sum(len(_wrap(p, f, cell.font.sz or 11, width - 2 * PAD_X)) for p in text.split("\n")))
 
 
 def _fill_checklist(book, report):

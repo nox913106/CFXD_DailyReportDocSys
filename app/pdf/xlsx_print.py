@@ -513,6 +513,11 @@ class SheetPainter:
         return (isinstance(v, str) and not v.startswith("=")
                 and self.b.values.get((self.s.name, cell.coordinate), v) == v)
 
+    def _filled_text(self, cell):
+        """系統填入、和範本不同的文字（備註、告警）。這種格子裡比欄寬長的「單字」要逐字換行，不能切掉。"""
+        v = self.b.values.get((self.s.name, cell.coordinate))
+        return isinstance(v, str) and v != cell.value
+
     def _text(self, box):
         v, cell = self._display(box)
         if v is None or v == "":
@@ -542,7 +547,8 @@ class SheetPainter:
         avail = bw - 2 * pad - indent * self.f
         for para in text.split("\n"):
             if al.wrap_text:
-                lines.extend(_wrap(para, rl_font, size, avail, split_first=self._excel_print()))
+                lines.extend(_wrap(para, rl_font, size, avail,
+                                   split_first=self._excel_print() or self._filled_text(cell)))
             else:
                 lines.append(para)
         lh = size * LINE_H
@@ -844,7 +850,8 @@ def printed_lines(cell, width, text):
 
 
 def _wrap(text, rl_font, size, avail, split_first=False):
-    """split_first：第一個「單字」就比欄寬長時也逐字切（整段沒有空格的中文）；match_excel_print 才用，預設版面不變。"""
+    """split_first：第一個「單字」就比欄寬長時也逐字切（整段沒有空格的中文）。
+    用在系統填入的文字與 match_excel_print；範本固定文字的換行不變。"""
     if not text:
         return [""]
     avail = avail / WRAP_K
