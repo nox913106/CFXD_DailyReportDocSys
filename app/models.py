@@ -263,6 +263,7 @@ class Report(db.Model):
     delivery = db.relationship("Delivery", uselist=False, cascade="all, delete-orphan", back_populates="report")
     # 從過去的 CheckList Excel 匯入的已結案日報：JSON {file, sha256, author, warnings, at, by}
     import_meta = db.Column(db.Text)
+    screenshot_summary = db.Column(db.JSON)  # 截圖報告的 Summary（app/summary.py）；沒有這一節的格式為 NULL
 
     @property
     def imported(self):

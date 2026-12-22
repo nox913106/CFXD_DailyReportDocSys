@@ -88,6 +88,7 @@ seed/screenshot_sections.json 截圖章節 [[代碼, 標題], …]
 | | `label` | 畫面與錯誤訊息的名稱 |
 | | `format`、`offset` | 例如 `"XX-{seq:06d}"`；值 = format(seq + offset)，最多 64 字 |
 | | `import_regex` | Excel 匯入時找文件編號 |
+| | `former_formats`（選填） | 以前用過的編號寫法（例如改正拼字前）。匯入的 Excel 各工作表一致使用舊寫法、且序號符合該日期時接受，日報沿用當初發出的編號；`import_regex` 要同時比對得到 |
 | | `import_missing` | `warn`（Excel 沒有編號時提醒）或 `auto`（自動補上） |
 | `[report]` | `default_issue_purpose`、`default_inspection_time`、`inspection_time_formats`、`import_time_format` | 新日報的預設值與時間格式 |
 | | `narrative` | 是否有「問題 / 現場記錄」的說明文字；`false` 時兩個預設說明必須是 `""` |
@@ -101,13 +102,17 @@ seed/screenshot_sections.json 截圖章節 [[代碼, 標題], …]
 | `[workbook]` | `template_display_name`、`import_glob` | 範本檔名（顯示用）、匯入檔名樣式（說明文字） |
 | | `print_sheets`、`checklist_outline` | PDF 列印的工作表與書籤 |
 | | `docno_scan_rows`、`header_labels`、`header_value_span`、`chart_anchor_header` | 範本表頭與圖表的定位 |
-| `[workbook.alarm_summary]` | `sheet`、`date_cell`、`time_cell`、`revision_cell`、`author_cell`、`first_row`、`style_row_offset`、`no_column`、`columns`、`presence_columns`、`wrap_columns`、`same_text_columns`、`line_height`、`print_area_start`、`false_alarm_yes` | Alarm Summary 的讀取（匯入）與填寫（PDF）用同一組設定 |
+| | `match_excel_print`（選填） | `true`：範本固定文字超出列高時只印放得下的行；填入備註、告警時依實際換行結果加高列（沒有空格的中文也換行）、壓扁且不屬於任何統計表的圖不印、圖例的整數百分比加總為 100%（同 Excel 列印） |
+| `[workbook.alarm_summary]` | `sheet`、`date_cell`、`time_cell`、`revision_cell`、`author_cell`、`first_row`、`style_row_offset`、`no_column`、`columns`、`presence_columns`、`wrap_columns`、`same_text_columns`、`line_height`、`print_area_start`、`false_alarm_yes` | Alarm Summary 的讀取（匯入）與填寫（PDF）用同一組設定。`doc_no_cell`（選填）：範本用公式組文件編號時，填寫 PDF 以日報的編號覆寫該儲存格 |
 | `[records.shift]` | `section_title`、`section_height`、`rows` | 值班列：`{ label, value, height, required }`；`value` 為 `first_line_officer`、`second_line_support`、`approver`、`author`；`required`（選填）為 `錯誤` 或 `警告` |
 | `[records.issue]`、`[records.onsite]`、`[records.system_update]`、`[records.true_alarm]` | `section_title`、`editor_title`（true_alarm 沒有）、`section_height`、`fields` | 欄位：`{ key, label, height, main, kind, image_height }`；`key` 必須是資料表的欄位；每區正好一個 `main = true`；`kind = "photo"` 只用於 onsite（最多 1 個）與 true_alarm（正好 1 個） |
 | `[records.alarm_row]` | `fields` | 告警表的欄位名稱 |
 | `[cover]` | `na_text`、`header_line1`、`header_line2`、`title_lines`、`identity_rows`、`contents_title`、`contents`、`tables_title`、`tables`、`revision_title`、`revision_heads`、`revision_bullet`、`reports_control_heads`、`headings`、`alarm_count_lines`、`outline_root`、`outline` | 封面文字。`contents` 6 項（`lot, rev, s1..s4`）、`tables` 4 項、`headings` 4 項、`outline` 7 項、`identity_rows` 1–10 項；`alarm_counts = false` 時 `alarm_count_lines = []` |
 | `[cover.layout]`（選填） | `record_table_top_without_narrative`、`true_alarm_table_top_without_counts` | 關閉 `narrative` / `alarm_counts` 時必填：表格起始高度（pt） |
-| `[screenshots]` | `header_line1`、`header_line2`、`title`、`ui_title`、`outline_root`、`contents_title`、`page_breaks`、`legacy_zwsp` | 截圖報告的文字與換頁章節 |
+| | `section_heading_top`、`revision_table_top`、`reports_table_top`、`reports_header_height`、`reports_min_rows` | 選填：章節標題高度、修訂表與 Reports Control 表的位置、表頭高度、最少列數（沒寫就是內建版面） |
+| `[screenshots]` | `header_line1`、`header_line2`、`title`、`ui_title`、`outline_root`、`contents_title`、`page_breaks`、`legacy_zwsp` | 截圖報告的文字與換頁章節；`title` 可用 `\n` 指定換行 |
+| | `level2_x`、`image_sections`（選填） | 第二層章節標題的左緣；有子章節、但本身也要放截圖的大章節（未上傳時提醒） |
+| `[screenshots.summary]`（選填） | `title`、`groups = [{ title, items = [...] }]` | 截圖報告最後的文字總結章節（章節 → 群組 → 項目）。日報多一個同名分頁，一行一則條列；要隨「新增日報」帶入前一天的內容，把 `screenshot_summary` 加進 `report.copy_fields` |
 | `[ocr]` | `enabled`、`date_order`（`MDY` / `DMY`）、`regions` | `regions`：`{ name, box = [x0, y0, x1, y1] }`（0–1 的比例）；`enabled = false` 時不排入辨識、不檢查截圖日期 |
 | `[checks]` | `record_check` | `narrative`（依說明文字）或 `fields`（逐欄：主要欄位空白而其他欄位有填時錯誤） |
 | | `no_issue_re`、`no_onsite_re` | 敘述句模式判斷「沒有問題 / 沒有現場作業」 |
@@ -130,7 +135,7 @@ seed/screenshot_sections.json 截圖章節 [[代碼, 標題], …]
 | 鍵 | 可用的欄位 |
 |---|---|
 | `doc_numbers[].format` | `seq` |
-| `pdf.filename` | `doc_no`、`contractor_doc_no`、`revision`、`purpose`、`date` |
+| `pdf.filename` | `doc_no`、`contractor_doc_no`、`revision`、`purpose`、`date`、`seq`（文件編號結尾的數字，例如 `{seq:07d}`） |
 | `pdf.title` | `doc_no`、`contractor_doc_no` |
 | `cover.*`、`screenshots.*` 的文字 | `doc_no`、`contractor_doc_no`、`issue_purpose`、`revision`、`date_dot`、`author`、`approver`、`month_label`、`month_label_upper`、`project_title`、`document_title`、`contractor`、`alarm_new`、`alarm_known`、`alarm_false` |
 | `ai.prompt_subject` | 不能有欄位（純文字） |
@@ -156,28 +161,13 @@ seed/screenshot_sections.json 截圖章節 [[代碼, 標題], …]
    （日期、時間、版次、記錄者儲存格、第一列、各欄字母）。
 3. 依客戶的範例 PDF 填文件編號（基準日與序號：任選一份已知日期的文件編號換算）、封面與截圖文字、PDF 檔名與 `/Title`。
 4. 決定 `narrative`、`alarm_counts`、`record_check`、`alarm_total_rule`、`ocr.enabled`，關閉時補上 `[cover.layout]`。
-5. 產生 `seed/checklist.json`（可先用 `[]`，之後在「檢查項目」頁新增）與 `seed/screenshot_sections.json`。
+5. 產生 `seed/checklist.json`：`python tools/checklist/from_xlsx.py <目錄> <CheckList.xlsx>`（依 `[[sheets]]` 與各表的
+   「No.」表頭列讀取；欄位規則見該檔開頭的說明）。也可先用 `[]`，之後在「檢查項目」頁新增。另建 `seed/screenshot_sections.json`。
 6. 檢查：`sudo rallydrs --project <專案> profile check <目錄>`（不變更任何東西；專案尚未安裝時，
    用這台主機其他已安裝專案的程式檢查）；開發環境在程式目錄執行 `python -m app.profile check <目錄>`
    （不啟動網頁程式，不需要資料庫與 app.env）。
 7. 新專案安裝：`sudo rallydrs --project <專案> install --profile <代號> --profile-dir <目錄>`。
    用客戶範本建立幾份日報、匯出 PDF，與客戶的範例 PDF 逐頁對照。
-
-### 導入 TotalEnergies（v5.12.0）前要確認的資料
-
-v5.1.0 已支援並以 demo 設定檔測試：單一文件編號、不計 New / Known / False 與 W+F 規則、逐欄檢查記錄、沒有說明文字、
-值班列全部必填、沒有 Jira 欄、同義詞、兩張工作表與不同位置的 Alarm Summary、不做 OCR、主機設定檔、資料庫綁定（不會寫入 CFXD 的主檔）。
-
-還需要客戶提供或確認：
-
-- 範本的工作表名稱、N / W / F / Note 欄、Alarm Summary 儲存格與第一列；表頭文字；是否有 Summary 工作表、是否有 Location 欄
-- 文件編號的基準日與序號、公司代碼
-- 封面與截圖的文字、PDF 檔名與 `/Title`、截圖章節與換頁
-- 檢查項目（由客戶 Excel 轉成 `seed/checklist.json` 的工具在 v5.12.0 製作）
-- SharePoint / Mail 預設值、是否使用追蹤表
-- OCR 讀取時鐘的位置與日期格式（依匿名截圖樣本）
-
-v5.12.0 可能需要的程式擴充（新增選填鍵，預設值讓 CFXD 維持相同，由 golden 測試保護）：封面版面座標、跨日比對以 Item 編號對應。
 
 ## 修改設定檔
 

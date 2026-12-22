@@ -173,8 +173,15 @@ def parse(filename, data):
         return "、".join(cells[:4]) + (f" 等 {len(cells)} 處" if len(cells) > 4 else "")
 
     # 文件編號依日期固定（設定檔的編號規則）：Excel 內的編號必須等於該日期的正確編號，而且各工作表一致
+    issued = {}  # 欄位 → Excel 裡沿用舊寫法的編號（當初發出的編號，照原樣保存）
     for i, (n, hits) in enumerate(zip(numbers, found)):
         want = expect[n.field]
+        former = n.former_values(P.seq(p.report_date))
+        used = [value for value in hits if value in former]
+        if used and len(hits) == 1:  # 各工作表一致才接受
+            issued[n.field] = used[0]
+            p.warnings.append(f"沿用當初發出的文件編號 {used[0]}（現在的寫法是 {want}）")
+            continue
         for value, cells in hits.items():
             if value == want:
                 continue
@@ -184,7 +191,7 @@ def parse(filename, data):
             else:
                 p.errors.append(f"承包商文件編號錯誤：{p.report_date} 應為 {want}，但 Excel 填的是 {value}（{where(cells)}）")
     for n, hits in zip(numbers, found):
-        want = expect[n.field]
+        want = issued.get(n.field, expect[n.field])
         if n.import_missing == "warn":
             setattr(p, n.field, want)
             if not hits:

@@ -595,3 +595,6 @@ dialog.confirm-dlg .op-list { max-height: 180px; overflow: auto; margin: 4px 0 8
   .tutorial-chapters { columns: 1; }
 }
 .tutorial-upload fieldset label.inline, .tutorial-admin fieldset label.inline { margin-right: 16px; }
+
+/* Summary 分頁：項目之間留間距 */
+.summary-item + .summary-item { margin-top: 14px; }

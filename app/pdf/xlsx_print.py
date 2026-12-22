@@ -507,6 +507,12 @@ class SheetPainter:
         v = self.b.value(self.s.name, cell.coordinate)
         return v, cell
 
+    def _template_text(self, cell):
+        """這一格印的是不是範本原本的固定文字（沒有填入，或填入的和範本相同）。公式的結果不算。"""
+        v = cell.value
+        return (isinstance(v, str) and not v.startswith("=")
+                and self.b.values.get((self.s.name, cell.coordinate), v) == v)
+
     def _text(self, box):
         v, cell = self._display(box)
         if v is None or v == "":
@@ -519,11 +525,7 @@ class SheetPainter:
             self._checkbox(box, v, size)
             return
         text = format_value(v, cell.number_format)
-        rl_font = fonts.font(font_def.name, bold, italic)
-        if fonts.needs_cjk(text):
-            rl_font = fonts.cjk()
-        elif not fonts.has_glyphs(rl_font, text):
-            rl_font = fonts.symbol()
+        rl_font = _font_for(text, font_def.name, bold, italic)
         color = resolve_color(font_def.color, self.theme, "000000") or "000000"
         is_num = isinstance(v, (int, float, dt.date, dt.time)) and cell.number_format != "@"
         horiz = al.horizontal or ("right" if is_num else "left")
@@ -540,7 +542,7 @@ class SheetPainter:
         avail = bw - 2 * pad - indent * self.f
         for para in text.split("\n"):
             if al.wrap_text:
-                lines.extend(_wrap(para, rl_font, size, avail))
+                lines.extend(_wrap(para, rl_font, size, avail, split_first=self._excel_print()))
             else:
                 lines.append(para)
         lh = size * LINE_H
@@ -554,6 +556,11 @@ class SheetPainter:
             first_top = top_y - (bh - block) / 2
         else:
             first_top = top_y - bh + block + pad_y
+        if block > bh + lh / 2 and len(lines) > 1 and self._excel_print() and self._template_text(cell):
+            # Excel 列印：換行後放不下的儲存格從第一行開始印，只印放得下的行。
+            # 只用在範本的固定文字；系統填入的內容（備註、告警、公式結果）不能被截掉
+            lines = lines[:max(1, int((bh + lh / 2) // lh))]
+            first_top = top_y - pad_y
         # 每行基線：行框頂 - (行高 - 下降)
         clip_x, clip_w = bx, bw
         if not al.wrap_text and len(lines) == 1:
@@ -582,6 +589,12 @@ class SheetPainter:
                 cv.setStrokeColorRGB(*hex_to_rgb(color))
                 cv.line(x, base - size * 0.12, x + tw, base - size * 0.12)
         cv.restoreState()
+
+    @staticmethod
+    def _excel_print():
+        from ..profile import current
+
+        return current().workbook.match_excel_print
 
     def _overflow(self, box, horiz, need):
         """未換行文字可溢出到右側（或左側）空白儲存格。"""
@@ -716,7 +729,7 @@ class SheetPainter:
         if OPTIMIZE_CHARTS:
             for chart, x, top, w, h in self._optimized_charts(rows):
                 draw_chart(self.cv, chart, self.X(x), self.Y(top) - h * self.fy, w * self.f, h * self.fy,
-                           self.fs, self._chart_values(chart), optimize=True)
+                           self.fs, self._chart_values(chart), optimize=True, excel_percent=self._excel_print())
             return
         s = self.s
         for (fx, frow, foff), (tx, trow, toff), chart in s.charts:
@@ -771,6 +784,8 @@ class SheetPainter:
                 tx = statistics.median(i[1] for i in items)
                 for chart, fx, w, top, h in items:
                     cands = [r for r in headers if abs(abs_y[r] - top) < max(h, 40)]
+                    if not cands and h < th / 2 and self._excel_print():
+                        continue  # 範本裡被壓扁、不屬於任何統計表的圖（Excel 列印看不到）
                     if not cands:
                         plan.append((chart, fx, None, top, w, h))
                         continue
@@ -813,7 +828,23 @@ class SheetPainter:
 WRAP_K = 1.035  # Excel 以螢幕字寬（GDI hinting 後較寬）決定換行位置
 
 
-def _wrap(text, rl_font, size, avail):
+def _font_for(text, name, bold, italic):
+    f = fonts.font(name, bold, italic)
+    if fonts.needs_cjk(text):
+        return fonts.cjk()
+    return f if fonts.has_glyphs(f, text) else fonts.symbol()
+
+
+def printed_lines(cell, width, text):
+    """這段文字寫進 cell（欄寬 width，工作表 pt）後，實際印出來是幾行；字型與可用寬度同 SheetPainter._text。"""
+    font, al = cell.font, cell.alignment
+    f = _font_for(text, font.name, bool(font.b), bool(font.i))
+    avail = (width - 2 * PAD_X - (al.indent or 0) * 3 * 7 * 0.75) * K_GEOM
+    return sum(len(_wrap(p, f, font.sz or 11, avail, split_first=True)) for p in text.split("\n"))
+
+
+def _wrap(text, rl_font, size, avail, split_first=False):
+    """split_first：第一個「單字」就比欄寬長時也逐字切（整段沒有空格的中文）；match_excel_print 才用，預設版面不變。"""
     if not text:
         return [""]
     avail = avail / WRAP_K
@@ -821,8 +852,9 @@ def _wrap(text, rl_font, size, avail):
     lines, cur = [], ""
     for wd in words:
         trial = cur + wd
-        if cur and fonts.width(trial.rstrip(), rl_font, size) > avail:
-            lines.append(cur.rstrip())
+        if (cur or split_first) and fonts.width(trial.rstrip(), rl_font, size) > avail:
+            if cur or not split_first:
+                lines.append(cur.rstrip())
             cur = wd.lstrip()
             # 單字本身過長：逐字切
             while fonts.width(cur, rl_font, size) > avail and len(cur) > 1:

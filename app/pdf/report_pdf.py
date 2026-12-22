@@ -7,11 +7,12 @@ import hashlib
 import io
 import json
 import os
+import re
 
 from flask import current_app
 from reportlab.pdfgen import canvas
 
-from .. import db
+from .. import db, summary
 from ..models import OFFICIAL_STATUSES, Report, ScreenshotSection
 from ..profile import current
 from . import fonts
@@ -44,8 +45,12 @@ def template_path():
 def pdf_filename(report):
     P = current()
     purpose = (report.issue_purpose or P.pdf.purpose_fallback).split(" ")[0]
+    # {seq}：跟著畫面上的文件編號（本格式的寫法時取結尾的數字）；覆寫成其他寫法時用日期推算
+    first = P.doc_numbers[0]
+    tail = re.search(r"\d+$", report.doc_no or "") if first.import_regex.fullmatch(report.doc_no or "") else None
+    seq = int(tail.group()) if tail else P.seq(report.report_date) + first.offset
     return P.fmt(P.pdf.filename, doc_no=report.doc_no, contractor_doc_no=getattr(report, "contractor_doc_no", "") or "",
-                 revision=report.revision, purpose=purpose, date=report.report_date.isoformat())
+                 revision=report.revision, purpose=purpose, date=report.report_date.isoformat(), seq=seq)
 
 
 def _image_path(report, img):
@@ -109,7 +114,8 @@ def content_fingerprint(report):
 
     images = sorted(report.images, key=lambda i: (i.order, i.id))
     data = {
-        "report": rows([report], skip=("updated_at", "updated_by_id"))[0],
+        # screenshot_summary 有內容時另外列入（下面），沒有 Summary 的日報雜湊值和加欄位前相同
+        "report": rows([report], skip=("updated_at", "updated_by_id", "screenshot_summary"))[0],
         "issues": rows(report.issues), "onsite": rows(report.onsite_records),
         "updates": rows(report.system_updates), "true_alarms": rows(report.true_alarms),
         "alarm_rows": rows(report.alarm_rows),
@@ -120,6 +126,8 @@ def content_fingerprint(report):
                     "sha256": file_sha(_image_path(report, i))} for i in images],
         "template": file_sha(current_app.config.get("PDF_TEMPLATE_XLSX") or "") if not report.imported else None,
     }
+    if text := summary.values(report):
+        data["summary"] = text
     raw = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -286,7 +294,9 @@ def render_pdf(report, preview=False, stamp=None):
         book = fill_workbook(report)
         render_sheets(book, sheets, cv, PAGE, outline=outline)
     if not (report.imported and not report.images):  # 匯入的沒有截圖，不印空白的截圖章節
-        ScreenshotDoc(screenshot_sections(report), logo, fields=format_fields(data, P)).render(cv)
+        sections = screenshot_sections(report)
+        ScreenshotDoc(sections, logo, fields=format_fields(data, P),
+                      summary=summary.outline(report, [x["code"] for x in sections])).render(cv)
     cv.save()
     return buf.getvalue()
 
@@ -363,6 +373,8 @@ def fill_workbook(report):
     book.set(AS.sheet, AS.time_cell, t)
     book.set(AS.sheet, AS.revision_cell, report.revision)
     book.set(AS.sheet, AS.author_cell, author)
+    if AS.doc_no_cell:  # 範本用公式組文件編號時，以日報的編號為準
+        book.set(AS.sheet, AS.doc_no_cell, report.doc_no)
     rev_label = W.header_labels["revision"]
     labels = (rev_label, W.header_labels["inspection_time"])
     for name in print_sheets():
@@ -432,17 +444,23 @@ def _fill_alarm_rows(book, report):
         values = {AS.no_column: k + 1 if row else None}
         for key, col in AS.columns.items():
             values[col] = getattr(row, key) if row else None
+        tpl = book.cached[sheet]
         lines = 1
+        changed = 0  # 換行欄中和範本不同的內容需要幾行
         for col, v in values.items():
             book.set(sheet, f"{col}{r}", v or None)
             if col in AS.wrap_columns and v:
-                lines = max(lines, _line_count(ws, col, r, str(v)))
-        tpl = book.cached[sheet]
+                n_lines = _line_count(ws, col, r, str(v))
+                lines = max(lines, n_lines)
+                if (tpl[f"{col}{r}"].value or "") != v:
+                    changed = max(changed, n_lines)
         same = row is not None and r <= template_last and all(
             (tpl[f"{c}{r}"].value or "") == (values[c] or "") for c in AS.same_text_columns)
         if not (same and ws.row_dimensions[r].height):
             # 範本中同一列內容相同時沿用其（可能手動調整過的）列高，否則依換行行數計算
             ws.row_dimensions[r].height = lines * AS.line_height
+        elif current().workbook.match_excel_print and changed * AS.line_height > ws.row_dimensions[r].height:
+            ws.row_dimensions[r].height = changed * AS.line_height  # 沿用範本列高時，其他欄新填的字也要放得下
     last = first + n - 1
     for r in range(last + 1, template_last + 1):
         for col in cols:
@@ -451,12 +469,14 @@ def _fill_alarm_rows(book, report):
 
 
 def _line_count(ws, col, row, text):
-    from .xlsx_print import CHAR_PT, PAD_X, _wrap
+    from .xlsx_print import CHAR_PT, PAD_X, _wrap, printed_lines
 
     cell = ws[f"{col}{row}"]
-    width = (ws.column_dimensions[col].width or 9) * CHAR_PT - 2 * PAD_X
-    f = fonts.font(cell.font.name, bool(cell.font.b))
-    return sum(len(_wrap(p, f, cell.font.sz or 11, width)) for p in text.split("\n"))
+    width = (ws.column_dimensions[col].width or 9) * CHAR_PT
+    if current().workbook.match_excel_print:
+        return printed_lines(cell, width, text)  # 和實際繪製一致，列高不會算短
+    f = fonts.font(cell.font.name, bool(cell.font.b))  # 沒開這個選項的格式維持原本的估法（版面不變）
+    return sum(len(_wrap(p, f, cell.font.sz or 11, width - 2 * PAD_X)) for p in text.split("\n"))
 
 
 def _fill_checklist(book, report):

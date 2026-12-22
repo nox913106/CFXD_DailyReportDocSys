@@ -14,7 +14,7 @@ TEXT_FIELDS = frozenset({
 
 WHITELISTS = {
     "seq": frozenset({"seq"}),
-    "filename": frozenset({"doc_no", "contractor_doc_no", "revision", "purpose", "date"}),
+    "filename": frozenset({"doc_no", "contractor_doc_no", "revision", "purpose", "date", "seq"}),
     "title": frozenset({"doc_no", "contractor_doc_no"}),
     "text": TEXT_FIELDS,
     "plain": frozenset(),

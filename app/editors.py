@@ -8,6 +8,7 @@ from sqlalchemy.orm import contains_eager
 
 from . import db
 from . import approval as perm
+from . import summary as report_summary
 from .approval import approvers
 from .helpers import (
     autosave_reply,
@@ -352,6 +353,32 @@ def checklist(report_id, sheet):
         groups=groups,
         show_location=spec.show_location,
     )
+
+
+@bp.route("/summary", methods=["GET", "POST"])
+def summary_tab(report_id):
+    """截圖報告最後的文字總結；只有設定檔有 screenshots.summary 的格式有這一頁。"""
+    report = get_report(report_id)
+    spec = report_summary.spec()
+    if spec is None:
+        abort(404)
+    if request.method == "POST":
+        if (r := locked_redirect(report)) is not None:
+            return r
+        data = report_summary.from_form(request.form, report.screenshot_summary)
+        if data is None:  # 開著的是舊頁面（項目已調整）：不存，明確告訴使用者
+            msg = f"{spec.title} 的項目已更新，沒有儲存。請先複製您輸入的內容，重新整理頁面後再填寫。"
+            if is_autosave():
+                return autosave_reply(msg, 409)
+            flash(msg, "error")
+            return redirect(url_for("editors.summary_tab", report_id=report.id))
+        report.screenshot_summary = data or None
+        _touch(report)
+        db.session.commit()
+        return saved(report, "已儲存。", "editors.summary_tab")
+    return render_template("edit_summary.html", report=report, tab="summary", summary=spec,
+                           values=report_summary.values(report), max_length=report_summary.FIELD_MAX,
+                           field_id=report_summary.field_id)
 
 
 @bp.route("/screenshots")

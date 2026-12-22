@@ -3,22 +3,48 @@
 
 截圖一律縮放到內容寬度 487.3pt（原範本每張都是 487.3 × 274.1）。
 章節第一層一定換頁；第二層依範本設定（page_break）決定是否換頁，放不下時自動換頁。
+最後可以有一節文字總結（設定檔 screenshots.summary，見 app/summary.py）：章節 → 群組 → 項目三層標題加條列。
 """
 
 from reportlab.lib.utils import ImageReader
 
 from . import fonts
-from .cover import DOT_EM, GRAY_TEXT, HEAD_COLOR, PAGE_H, PAGE_W, dot_leader, text
+from .cover import DOT_EM, GRAY_TEXT, HEAD_COLOR, PAGE_H, PAGE_W, dot_leader, text, wrap
 
 H2_COLOR = (0.118, 0.369, 0.624)
 CONTENT_X = 54.0
 CONTENT_W = 487.3
 BOTTOM = PAGE_H - 72.0
 IMG_GAP = 7.73
+# 文字總結的版面（取自原始 Word 輸出）：條列符號與文字的左緣、右緣、行距
+BULLET_X, BULLET_TEXT_X, BULLET_RIGHT, BULLET_PITCH, BULLET_SIZE = 68.2, 82.1, 541.3, 21.97, 12
+H1_TOP, NEW_PAGE_TOP = 77.36, 76.97
 
 
 def F(bold=False):
     return fonts.font("Calibri", bold=bold)
+
+
+def font_for(s, bold=False):
+    """Calibri 沒有的字（中文）改用中文字型。"""
+    return F(bold) if fonts.has_glyphs(F(bold), s) else fonts.cjk()
+
+
+def bullet_lines(s):
+    """一則條列依寬度換行；沒有空白可斷的長字串（中文、長檔名）逐字切開。"""
+    width = BULLET_RIGHT - BULLET_TEXT_X
+    fn = font_for(s)
+    out = []
+    for line in wrap(s, width) if fn == F() else [s]:
+        cur = ""
+        for ch in line:
+            if cur and fonts.width(cur + ch, fn, BULLET_SIZE) > width + 1.0:
+                out.append(cur.rstrip())
+                cur = ch.lstrip()
+            else:
+                cur += ch
+        out.append(cur.rstrip())
+    return out
 
 
 def jpeg_reader(path, max_px=1500):
@@ -44,9 +70,9 @@ def jpeg_reader(path, max_px=1500):
 
 
 class ScreenshotDoc:
-    def __init__(self, sections, logo_path, profile=None, fields=None):
+    def __init__(self, sections, logo_path, profile=None, fields=None, summary=None):
         """sections: [{'code','title','level','page_break','images':[path,...]}]
-        profile 為 None 時用目前程式的設定檔。
+        profile 為 None 時用目前程式的設定檔。summary：summary.outline() 的結果，None = 沒有文字總結。
         fields：文字範本的欄位（cover.format_fields() 的結果，與封面相同）；None 時只有專案名稱、文件名稱與承攬商。"""
         if profile is None:
             from ..profile import current
@@ -61,6 +87,7 @@ class ScreenshotDoc:
                       "contractor": ident.contractor}
         self.fields = dict(fields)
         self.toc_pages = {}
+        self.summary = summary
 
     def fmt(self, template):
         return template.format(**self.fields)
@@ -124,7 +151,66 @@ class ScreenshotDoc:
                 cur.append(("img", path, top, h))
                 y = top + h
                 last = "img"
+        if self.summary is not None:
+            self._layout_summary(pages, first_page_no)
         return pages
+
+    def _layout_summary(self, pages, first_page_no):
+        """文字總結：自成一頁起；標題和它下面的第一則條列放在同一頁，一則條列不拆頁（比一頁長才拆）。"""
+        code, title, groups = self.summary
+        cur = [("h1", code, title, H1_TOP)]
+        pages.append(cur)
+        self.toc_pages[code] = first_page_no + len(pages) - 1
+        last, y = "h1", H1_TOP  # y：上一個元素的上緣
+
+        def new_page():
+            nonlocal cur, last
+            cur = []
+            pages.append(cur)
+            last = None
+
+        def block(lines):  # 一則條列佔的高度
+            return (len(lines) - 1) * BULLET_PITCH + BULLET_SIZE
+
+        def fits(top, height):
+            return top + height <= BOTTOM
+
+        # 整則放得進新的一頁才要求整則同頁；更長的只要求第一行跟著標題，其餘拆頁
+        limit = BOTTOM - (109.97 + 28.9 + 25.05)
+
+        def keep(lines):
+            return block(lines) if block(lines) <= limit else BULLET_SIZE
+
+        for g_code, g_title, items in groups:
+            wrapped = [[bullet_lines(b) for b in bullets] for _, _, bullets in items]
+            first = keep(wrapped[0][0]) if wrapped[0] else 0
+            top = {None: NEW_PAGE_TOP, "h1": 109.97, "bullet": y + 22.8, "h3": y + 29.1}[last]
+            if last is not None and not fits(top, 28.9 + 25.05 + first):
+                new_page()
+                top = NEW_PAGE_TOP
+            cur.append(("h2", g_code, g_title, top))
+            self.toc_pages[g_code] = first_page_no + len(pages) - 1
+            last, y = "h2", top
+            for (i_code, i_title, _), bullets in zip(items, wrapped):
+                top = {None: NEW_PAGE_TOP, "h2": y + 28.9, "bullet": y + 22.5, "h3": y + 28.9}[last]
+                if last not in (None, "h2") and not fits(top, 25.05 + (keep(bullets[0]) if bullets else 0)):
+                    new_page()
+                    top = NEW_PAGE_TOP
+                cur.append(("h3", i_code, i_title, top))
+                self.toc_pages[i_code] = first_page_no + len(pages) - 1
+                last, y = "h3", top
+                for lines in bullets:
+                    top = {None: NEW_PAGE_TOP, "h3": y + 25.05, "bullet": y + BULLET_PITCH}[last]
+                    if last is not None and not fits(top, keep(lines)):
+                        new_page()
+                        top = NEW_PAGE_TOP
+                    for n, line in enumerate(lines):
+                        if n and not fits(top, BULLET_SIZE):
+                            new_page()
+                            top = NEW_PAGE_TOP
+                        cur.append(("bullet", line, n == 0, top))
+                        last, y = "bullet", top
+                        top += BULLET_PITCH
 
     @staticmethod
     def _img_h(path):
@@ -132,7 +218,14 @@ class ScreenshotDoc:
         return CONTENT_W * ih / iw
 
     def _toc_entries(self):
-        return [(s["level"], s["code"], s["title"]) for s in self.sections]
+        entries = [(s["level"], s["code"], s["title"]) for s in self.sections]
+        if self.summary is not None:
+            code, title, groups = self.summary
+            entries.append((1, code, title))
+            for g_code, g_title, items in groups:
+                entries.append((2, g_code, g_title))
+                entries += [(3, i_code, i_title) for i_code, i_title, _ in items]
+        return entries
 
     def _layout_toc(self):
         """回傳 [[(level, code, title, top), ...], ...]（每頁）。"""
@@ -141,7 +234,7 @@ class ScreenshotDoc:
         top = 107.57
         for lvl, code, title in self._toc_entries():
             if prev is not None:
-                step = {(1, 1): 23.04, (1, 2): 22.65, (2, 2): 14.64, (2, 1): 21.1}[(prev, lvl)]
+                step = {(1, 1): 23.04, (1, 2): 22.65, (2, 1): 21.1, (3, 1): 21.1}.get((prev, lvl), 14.64)
                 top += step
             size = 14.04 if lvl == 1 else 12
             if top + size > 762.0:
@@ -167,7 +260,7 @@ class ScreenshotDoc:
             size, bold = 14.04, True
             label = f"{code} {title.upper()}"
             num_right, anchor = 504.14, 494.86 - DOT_EM[True] * 14.04
-        else:
+        else:  # 第二、三層
             size, bold = 12, False
             label = f"{code} {title}"
             num_right, anchor = 504.9, 54.02
@@ -178,7 +271,8 @@ class ScreenshotDoc:
             end += text(cv, code, 54.0, top - 0.41, size, font=fonts.font("Times New Roman"))
             end += text(cv, " " + title.replace("​", "").strip(), end, top, size, bold)
         else:
-            end += text(cv, label.replace("​", ""), 54.0, top, size, bold)
+            label = label.replace("​", "")
+            end += text(cv, label, 54.0, top, size, bold, font=font_for(label, bold))
         nw = fonts.width(num, F(bold), size)
         dot_leader(cv, end, num_right - nw, top, size, bold, anchor)
         text(cv, num, num_right - nw, top, size, bold)
@@ -197,10 +291,12 @@ class ScreenshotDoc:
         cv.bookmarkPage("ss_cover")
         cv.addOutlineEntry(self.fmt(self.S.outline_root), "ss_cover", level=0)
         self._header(cv, title_page=True)
-        title = self.fmt(self.S.title)
+        title_lines = self.fmt(self.S.title).split("\n")
         contents = self.fmt(self.S.contents_title)
-        w = fonts.width(title, F(), 27.96)
-        text(cv, title, (PAGE_W - w) / 2, 382.76, 27.96)
+        first_top = 382.76 if len(title_lines) == 1 else 377.36  # 設定檔用 \n 指定換行
+        for i, line in enumerate(title_lines):
+            w = fonts.width(line, F(), 27.96)
+            text(cv, line, (PAGE_W - w) / 2, first_top + 51.26 * i, 27.96)
         cv.showPage()
 
         for i, entries in enumerate(toc):
@@ -217,20 +313,27 @@ class ScreenshotDoc:
         for ops in body:
             self._header(cv)
             for op in ops:
-                if op[0] in ("h1", "h2"):
+                if op[0] in ("h1", "h2", "h3"):
                     _, code, title, top = op
                     cv.bookmarkPage(f"ss_{code}", fit="XYZ", left=0, top=PAGE_H - top + 30)
-                    lvl = min(1 if op[0] == "h1" else 2, prev_level + 1)
+                    lvl = min(int(op[0][1]), prev_level + 1)
                     cv.addOutlineEntry(f"{code} {title.replace(chr(0x200b), '').strip()}", f"ss_{code}", level=lvl)
                     prev_level = lvl
                 if op[0] == "h1":
                     _, code, title, top = op
                     end = 54.0 + text(cv, code, 54.0, top, 18, True, HEAD_COLOR)
-                    text(cv, title, end + 5.05, top, 18, True, HEAD_COLOR)
-                elif op[0] == "h2":
+                    text(cv, title, end + 5.05, top, 18, True, HEAD_COLOR, font=font_for(title, True))
+                elif op[0] in ("h2", "h3"):
                     _, code, title, top = op
-                    end = 54.0 + text(cv, code, 54.0, top, 15.96, False, H2_COLOR)
-                    text(cv, title.replace("​", "").strip(), end + 4.53, top, 15.96, False, H2_COLOR)
+                    size, x = 15.96 if op[0] == "h2" else 14.04, self.S.level2_x
+                    title = title.replace("​", "").strip()
+                    end = x + text(cv, code, x, top, size, False, H2_COLOR)
+                    text(cv, title, end + 4.53, top, size, False, H2_COLOR, font=font_for(title))
+                elif op[0] == "bullet":
+                    _, line, is_first, top = op
+                    if is_first:
+                        text(cv, "o", BULLET_X, top, BULLET_SIZE)
+                    text(cv, line, BULLET_TEXT_X, top, BULLET_SIZE, font=font_for(line))
                 else:
                     _, path, top, h = op
                     cv.drawImage(jpeg_reader(path), CONTENT_X, PAGE_H - top - h, CONTENT_W, h)

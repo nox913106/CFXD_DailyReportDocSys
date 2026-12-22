@@ -193,6 +193,8 @@ def _step_pdf(d):
     r = d.report
     name = pdf_filename(r)
     rel = os.path.join("final_pdf", f"{r.report_date:%Y}", f"{r.report_date:%m}", name)
+    if Delivery.query.filter(Delivery.pdf_path == rel, Delivery.report_id != r.id).first():
+        raise StepError(f"另一份日報的正式 PDF 已使用檔名 {name}，請檢查兩份日報的文件編號")
     full = os.path.join(current_app.instance_path, rel)
     os.makedirs(os.path.dirname(full), exist_ok=True)
     from .pdf.render_proc import official_to_file, render_lock, trim, use_subprocess

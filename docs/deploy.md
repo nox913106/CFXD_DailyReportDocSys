@@ -306,6 +306,7 @@ cd / && rm -rf $W
 | 程式從 v5.9.0 退回 v5.8.x | v5.9.0 的資料庫版本 `v5_9_0_tutorials` 套用在入口與每一個專案。以目前 v5.9.0 的程式對入口與每個專案執行 `sudo rallydrs portal flask db downgrade v5_5_0_platform_admin`、`sudo rallydrs --project <p> flask db downgrade v5_5_0_platform_admin`，之後才換回 v5.8.x 的程式 | 刪除 `tutorial_video` 與 `user.tutorial_seen_at`：教學影片的設定消失（`instance/tutorials/` 的檔案留著，再升級後要重新上傳） |
 | 程式從 v5.10.0 退回 v5.9.x | v5.10.0 的資料庫版本 `v5_10_0_storage_samples` 套用在入口與每一個專案，v5.9.x 的程式在這個結構上拒絕啟動。以目前 v5.10.0 的程式對入口與每個專案執行 `sudo rallydrs portal flask db downgrade v5_9_0_tutorials`、`sudo rallydrs --project <p> flask db downgrade v5_9_0_tutorials`，之後才換回 v5.9.x 的程式 | 刪除 `storage_sample`（儲存空間每日取樣）：之後再升級會從頭累積，AI 分析的「預估剩餘時間」要再等 7 天才有數字 |
 | 程式從 v5.11.0 退回 v5.10.x | v5.11.0 的資料庫版本 `v5_11_0_host_analysis` 套用在入口與每一個專案，v5.10.x 的程式在這個結構上拒絕啟動。以目前 v5.11.0 的程式對入口與每個專案執行 `sudo rallydrs portal flask db downgrade v5_10_0_storage_samples`、`sudo rallydrs --project <p> flask db downgrade v5_10_0_storage_samples`，之後才換回 v5.10.x 的程式 | 刪除 `host_analysis`（入口「主機分析」的歷次結果） |
+| 程式從 v5.12.0 退回 v5.11.x | v5.12.0 的資料庫版本 `v5_12_0_screenshot_summary` 套用在入口與每一個專案，v5.11.x 的程式在這個結構上拒絕啟動。以目前 v5.12.0 的程式對入口與每個專案執行 `sudo rallydrs portal flask db downgrade v5_11_0_host_analysis`、`sudo rallydrs --project <p> flask db downgrade v5_11_0_host_analysis`，之後才換回 v5.11.x 的程式。使用 v5.12.0 新設定鍵的客戶專案（例如 TE）不能退回 | 刪除 `report.screenshot_summary`（已填寫的文字總結消失） |
 | 主機退回 v4 | `portal remove` 之後 `rollback-legacy` | 入口安裝時 `rollback-legacy` 拒絕 |
 
 v5.2.0 不刪除專案的密碼雜湊、專案的 AD 設定與登入失敗紀錄（退回用）；入口正式使用一段時間後再移除（見 TODO.md）。

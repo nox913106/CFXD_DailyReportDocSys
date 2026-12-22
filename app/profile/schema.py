@@ -66,9 +66,13 @@ class DocNumber:
     offset: int
     import_regex: re.Pattern
     import_missing: str  # "warn" | "auto"
+    former_formats: tuple = ()  # 以前用過的編號寫法：匯入舊 Excel 時接受，日報沿用當初發出的編號
 
     def value(self, seq):
         return self.format.format(seq=seq + self.offset)
+
+    def former_values(self, seq):
+        return [f.format(seq=seq + self.offset) for f in self.former_formats]
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,7 @@ class AlarmSummary:
     line_height: Any
     print_area_start: str
     false_alarm_yes: str
+    doc_no_cell: Any = None  # 範本以公式產生文件編號時，改寫成日報的編號
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,8 @@ class WorkbookSpec:
     header_value_span: int
     chart_anchor_header: str
     alarm_summary: AlarmSummary
+    # 同 Excel 列印：超出列高的文字只印放得下的行、壓扁且沒有對應統計表的圖不印、圖例百分比加總為 100%
+    match_excel_print: bool = False
 
 
 @dataclass(frozen=True)
@@ -202,6 +209,12 @@ class ContentsEntry:
 class CoverLayout:
     record_table_top_without_narrative: Any = None
     true_alarm_table_top_without_counts: Any = None
+    # 以下 None = 內建版面
+    section_heading_top: Any = None  # 第 1–4 章標題的上緣
+    revision_table_top: Any = None
+    reports_table_top: Any = None
+    reports_header_height: Any = None
+    reports_min_rows: Any = None
 
 
 @dataclass(frozen=True)
@@ -236,6 +249,26 @@ class ScreenshotSpec:
     contents_title: str
     page_breaks: tuple
     legacy_zwsp: tuple
+    level2_x: Any = 54.0  # 第二層章節標題的左緣
+    image_sections: tuple = ()  # 有子章節、但本身也要放圖的大章節
+    summary: Any = None  # SummarySpec：截圖報告最後的文字總結章節
+
+
+@dataclass(frozen=True)
+class SummaryGroup:
+    title: str
+    items: tuple
+
+
+@dataclass(frozen=True)
+class SummarySpec:
+    """截圖報告最後的文字總結：固定的三層標題（章節 → 群組 → 項目），每個項目的條列內容每天填寫。"""
+    title: str
+    groups: tuple
+
+    def keys(self):
+        """[(儲存用的 key, 群組名稱, 項目名稱)]"""
+        return [(f"{g.title} / {item}", g.title, item) for g in self.groups for item in g.items]
 
 
 @dataclass(frozen=True)
@@ -598,6 +631,7 @@ SPEC = {
     "doc_numbers": (_list(_table(DocNumber, {
         "field": (_choice(*DOC_FIELDS), _REQ), "label": (_nonempty, _REQ), "format": (_template("seq"), _REQ),
         "offset": (_int, _REQ), "import_regex": (_regex(), _REQ), "import_missing": (_choice("warn", "auto"), _REQ),
+        "former_formats": (_list(_template("seq")), ()),
     }), 1, 2), _REQ),
     "report": (_table(ReportSpec, {
         "default_issue_purpose": (_str, _REQ), "default_inspection_time": (_str, _REQ),
@@ -624,7 +658,9 @@ SPEC = {
             "columns": (_map(_col, ALARM_COLUMN_KEYS), _REQ), "presence_columns": (_list(_col, 1), _REQ),
             "wrap_columns": (_list(_col), _REQ), "same_text_columns": (_list(_col), _REQ),
             "line_height": (_pos_num, _REQ), "print_area_start": (_cell, _REQ), "false_alarm_yes": (_nonempty, _REQ),
+            "doc_no_cell": (_cell, None),
         }), _REQ),
+        "match_excel_print": (_bool, False),
     }), _REQ),
     "records": (_table(Records, {
         "shift": (_table(ShiftSpec, {
@@ -653,14 +689,24 @@ SPEC = {
         "revision_bullet": (_text, _REQ), "reports_control_heads": (_list(_text, 4, 4), _REQ),
         "headings": (_list(_text, 4, 4), _REQ), "alarm_count_lines": (_list(_text), _REQ),
         "outline_root": (_text, _REQ), "outline": (_list(_text, 7, 7), _REQ),
-        "layout": (_table(CoverLayout, {"record_table_top_without_narrative": (_pos_num, None),
-                                        "true_alarm_table_top_without_counts": (_pos_num, None)}), CoverLayout()),
+        "layout": (_table(CoverLayout, {
+            **{k: (_pos_num, None) for k in (
+                "record_table_top_without_narrative", "true_alarm_table_top_without_counts", "section_heading_top",
+                "revision_table_top", "reports_table_top", "reports_header_height")},
+            "reports_min_rows": (_pos_int, None)}), CoverLayout()),
     }), _REQ),
     "screenshots": (_table(ScreenshotSpec, {
         "header_line1": (_text, _REQ), "header_line2": (_text, _REQ), "title": (_text, _REQ),
         "ui_title": (_text, _REQ), "outline_root": (_text, _REQ), "contents_title": (_text, _REQ),
         "page_breaks": (_list(_match(SECTION_CODE_RE, "章節編號（例如 4.2）")), _REQ),
         "legacy_zwsp": (_list(_match(SECTION_CODE_RE, "章節編號（例如 4.2）")), _REQ),
+        "level2_x": (_pos_num, 54.0),
+        "image_sections": (_list(_match(SECTION_CODE_RE, "章節編號（例如 2）")), ()),
+        "summary": (_table(SummarySpec, {
+            "title": (_nonempty, _REQ),
+            "groups": (_list(_table(SummaryGroup, {
+                "title": (_nonempty, _REQ), "items": (_list(_nonempty, 1), _REQ)}), 1), _REQ),
+        }), None),
     }), _REQ),
     "ocr": (_table(OcrSpec, {
         "enabled": (_bool, _REQ), "date_order": (_choice("MDY", "DMY"), _REQ),
@@ -738,19 +784,21 @@ def _rules(v, p):
     if fields and fields[0] != "doc_no":
         v.err("doc_numbers[0].field", "第一個編號必須是 doc_no（存入 Report.doc_no）")
     for i, n in enumerate(p.doc_numbers):
-        for s in DOCNO_TEST_SEQS:
-            try:
-                val = n.format.format(seq=s)
-            except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
-                v.err(f"doc_numbers[{i}].format", f"無法產生編號（seq={s}）：{e}")
-                break
-            if len(val) > DOCNO_MAX_LEN:
-                v.err(f"doc_numbers[{i}].format", f"編號超過 {DOCNO_MAX_LEN} 個字元：{val}")
-                break
-            ok = n.import_regex.fullmatch(val) if i == 0 else n.import_regex.search(val)
-            if not ok:
-                v.err(f"doc_numbers[{i}].import_regex", f"與 format 產生的編號 {val} 不符")
-                break
+        formats = [("format", n.format)] + [(f"former_formats[{k}]", f) for k, f in enumerate(n.former_formats)]
+        for name, template in formats:
+            for s in DOCNO_TEST_SEQS:
+                try:
+                    val = template.format(seq=s)
+                except (ValueError, TypeError, KeyError, IndexError, AttributeError) as e:
+                    v.err(f"doc_numbers[{i}].{name}", f"無法產生編號（seq={s}）：{e}")
+                    break
+                if len(val) > DOCNO_MAX_LEN:
+                    v.err(f"doc_numbers[{i}].{name}", f"編號超過 {DOCNO_MAX_LEN} 個字元：{val}")
+                    break
+                ok = n.import_regex.fullmatch(val) if i == 0 else n.import_regex.search(val)
+                if not ok:
+                    v.err(f"doc_numbers[{i}].import_regex", f"與 {name} 產生的編號 {val} 不符")
+                    break
 
     # 檢查表工作表
     print_sheets = set(p.workbook.print_sheets)
@@ -826,10 +874,15 @@ def _rules(v, p):
     if keys != CONTENTS_KEYS:
         v.err("cover.contents", "key 必須依序是 " + "、".join(CONTENTS_KEYS))
 
+    if p.screenshots.summary is not None:
+        skeys = [k for k, _, _ in p.screenshots.summary.keys()]
+        if len(set(skeys)) != len(skeys):
+            v.err("screenshots.summary.groups", "群組與項目名稱的組合不能重複")
+
     # PDF 檔名（文件編號的 format 有錯時已列出錯誤，不再試產生檔名）
     if any(k.startswith("doc_numbers") for k, _ in v.errors):
         return
-    dummy = {"doc_no": p.doc_numbers[0].value(1000), "contractor_doc_no": "", "revision": 0,
+    dummy = {"doc_no": p.doc_numbers[0].value(1000), "contractor_doc_no": "", "revision": 0, "seq": 1000,
              "purpose": p.pdf.purpose_fallback.split(" ")[0], "date": "2026-01-01"}
     second = p.doc_number("contractor_doc_no")
     if second is not None:
@@ -899,9 +952,10 @@ def _seed_data(v, p, seeds):
 
 
 def missing_section_codes(p):
-    """screenshots.page_breaks / legacy_zwsp 中、種子章節沒有的編號（只記錄警告）。"""
+    """screenshots.page_breaks / legacy_zwsp / image_sections 中、種子章節沒有的編號（只記錄警告）。"""
     codes = {c for c, _ in p.seed.sections}
-    return sorted({c for c in p.screenshots.page_breaks + p.screenshots.legacy_zwsp if c not in codes})
+    listed = p.screenshots.page_breaks + p.screenshots.legacy_zwsp + p.screenshots.image_sections
+    return sorted({c for c in listed if c not in codes})
 
 
 MODEL_BLOCKS = (("issue", "IssueRecord"), ("onsite", "OnsiteRecord"), ("system_update", "SystemUpdateRecord"),

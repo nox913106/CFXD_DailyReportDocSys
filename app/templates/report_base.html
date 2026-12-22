@@ -29,6 +29,9 @@
     ('checklist', '檢查表', url_for('editors.checklist_overview', report_id=report.id)),
     ('screenshots', '截圖', url_for('editors.screenshots', report_id=report.id)),
   ] %}
+  {% if PROFILE.screenshots.summary %}
+    {% set tabs = tabs + [('summary', PROFILE.screenshots.summary.title, url_for('editors.summary_tab', report_id=report.id))] %}
+  {% endif %}
   {% for key, label, href in tabs %}
   <a href="{{ href }}" class="{{ 'active' if tab == key }}">{{ label }}</a>
   {% endfor %}

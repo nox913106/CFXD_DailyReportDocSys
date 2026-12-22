@@ -296,7 +296,18 @@ def _fmt_val(v, code):
     return ("%g" % v) if isinstance(v, float) else str(v)
 
 
-def draw_chart(cv, ch, x, y, w, h, fs, values, optimize=False):
+def _whole_percents(shares):
+    """整數百分比且加總為 100%（餘數最大的先進位，與 Excel 圓餅圖的資料標籤相同）。"""
+    if not sum(shares):
+        return shares
+    raw = [s * 100 for s in shares]
+    whole = [int(v) for v in raw]
+    for i in sorted(range(len(raw)), key=lambda i: (whole[i] - raw[i], i))[:100 - sum(whole)]:
+        whole[i] += 1
+    return [v / 100 for v in whole]
+
+
+def draw_chart(cv, ch, x, y, w, h, fs, values, optimize=False, excel_percent=False):
     """x,y 為圖表左下角（reportlab 座標）。
 
     optimize=True：統一版面（標題置中、圓餅在左、圖例在右且垂直置中），
@@ -358,7 +369,10 @@ def draw_chart(cv, ch, x, y, w, h, fs, values, optimize=False):
     if optimize:
         total_ = sum(vals) or 0
         pct_fmt = ch.get("label_numfmt") or "0%"
-        leg_texts = [f"{c}  {_fmt_val(vals[i] / total_ if total_ else 0, pct_fmt)}" if i < len(vals) else c
+        shares = [v / total_ if total_ else 0 for v in vals]
+        if excel_percent and pct_fmt == "0%":
+            shares = _whole_percents(shares)
+        leg_texts = [f"{c}  {_fmt_val(shares[i], pct_fmt)}" if i < len(vals) else c
                      for i, c in enumerate(cats)]
     if optimize and leg:
         n_leg = max(len(cats), 1)

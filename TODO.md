@@ -2,35 +2,18 @@
 
 尚未動工、等待決定或資料的項目。動工時移到對應版本的 CHANGELOG，並從這裡刪除。
 
-## 1. 導入 TotalEnergies 日報（預計 v5.12.0）
+## 1. TotalEnergies 日報上線
 
-**狀態**：等待資料。v5.1.0 已完成文件格式設定檔（見 [docs/profiles.md](docs/profiles.md)），TE 的格式放在主機的
-`/etc/rallydrs/te/profile/`（不公開，不放進 repo）。
+**狀態**：程式已在 v5.12.0 完成。TE 的格式（設定檔、種子檔）放在主機的 `/etc/rallydrs/te/profile/`（不公開，不放進 repo）。
 
-參考 RLY-ITO_DDoc_compare 的 TE 設定：沒有 New / Known / False 計數、沒有敘述句、沒有 Jira，
-工作表只有 Alarm Summary / Software / Physical devices，文件編號格式與 CFXD 不同。
+**上線前**：
 
-**v5.1.0 已支援並以 demo 設定檔測試**：單一文件編號；不計 New / Known / False，改用 W+F 勾選數與告警項數相符的規則；
-逐欄檢查記錄；沒有說明文字；值班列（含 Document Control）全部必填；沒有 Jira 欄；同義詞（equivalent_words）；
-兩張工作表與不同位置的 Alarm Summary；不做 OCR；主機上的設定檔；資料庫綁定（不會寫入 CFXD 的主檔）。
-
-**動工前需要的資料**：
-
-- TotalEnergies 的 CheckList Excel 範本與一份範例 PDF（不放進 repo）
-  - 工作表名稱、N / W / F / Note 欄、Alarm Summary 儲存格與第一列、表頭文字
-  - 是否有 Summary 工作表、是否有 Location 欄
-- 文件編號規則：基準日與序號、公司代碼
-- 封面與截圖的文字、PDF 檔名與 `/Title`、截圖章節清單與換頁
-- 檢查項目（由 TE 的 Excel 轉成 `seed/checklist.json` 的工具在 v5.12.0 製作）
-- 幾張匿名的截圖樣本（OCR 讀取時鐘的位置與日期格式依此設定，不對會誤判「日期不符」擋住送審）
-- 核准人、SharePoint 資料夾、收件人與信件內容、是否使用追蹤表
+- 主機安裝 `te` 專案：`sudo rallydrs --project te install --profile te --profile-dir <目錄>`，放上 CheckList 範本
+- 匯入過去的日報 Excel（封面的 Reports Control 才會有當月紀錄）
 - TE 專用的 Microsoft 365 應用程式註冊、Teams Workflow 網址與 AI 金鑰（各專案不共用）
+- 確認 PDF 檔名、郵件主旨、SharePoint 資料夾與收件人
 
-**可能需要的程式擴充**（新增選填的設定檔鍵，預設值讓 CFXD 維持相同，由 golden 測試保護）：封面版面座標（v5.1.0 留在程式中）、
-跨日比對以 Item 編號對應。
-
-主機端：`sudo rallydrs --project te install --name "TotalEnergies" --profile te --profile-dir <設定檔目錄>`，
-DNS / 憑證涵蓋 `te.drs.rallytech.com.tw`；完成前用 `profile check` 檢查設定檔。
+**尚待資料驗證**：再取得幾天的實際 PDF 與 Excel（含 False Alarm 的一天、30 天的月份），核對告警數量規則與 Reports Control 列數。
 
 ## 2. 封面版面自動比對工具
 

@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from functools import lru_cache
 
 from . import db
+from . import summary as report_summary
 from .helpers import sheet_titles
 from .models import (OFFICIAL_STATUSES, AlarmSummaryRow, ChecklistItem, ChecklistResult, Report, ScreenshotSection,
                      note_says_not_launched)
@@ -387,11 +388,15 @@ def _check_screenshots(r, report):
     with_images = {i.section_id for i in report.images if i.kind == "screenshot"}
     sections = ScreenshotSection.query.order_by(ScreenshotSection.order).all()
     # 有子章節的大章節本身不放圖
-    parents = {s.code.split(".")[0] for s in sections if "." in s.code}
+    parents = {s.code.split(".")[0] for s in sections if "." in s.code} - set(current().screenshots.image_sections)
     missing = [s for s in sections if s.id not in with_images and not (s.level == 1 and s.code in parents)]
     if missing:
         r.add("警告", "截圖", f"{len(missing)} 個章節沒有上傳截圖", obj="、".join(f"{s.code} {s.title}" for s in missing[:12])
               + ("…" if len(missing) > 12 else ""), link="screenshots")
+    if empty := report_summary.missing(report):
+        title = report_summary.spec().title
+        r.add("警告", "截圖", f"{len(empty)} 個 {title} 項目沒有填寫", obj="、".join(empty[:12])
+              + ("…" if len(empty) > 12 else ""), link="summary_tab")
 
 
 def _check_screenshot_clocks(r, report):

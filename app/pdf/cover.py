@@ -191,6 +191,16 @@ class CoverDoc:
         self._onsite_record()
         self._true_alarm()
 
+    def _opt(self, name, default):
+        """cover.layout 的可選座標；沒有設定時用內建版面。"""
+        value = getattr(self.C.layout, name)
+        return default if value is None else value
+
+    @property
+    def _head_shift(self):
+        """section_heading_top 讓第 2–4 章的標題移動時，跟著固定位置走的文字與表格一起移動。"""
+        return self._opt("section_heading_top", 99.32) - 99.32
+
     def _cover(self):
         p = self.new_page("cover")
         titles = [self.fmt(t) for t in self.C.title_lines]
@@ -257,11 +267,12 @@ class CoverDoc:
         d = self.d
         xs = [54.24, 107.18, 194.21, 236.09, 383.83, 462.1, 541.18]
         rows = d["revisions"]
+        table_top = self._opt("revision_table_top", 138.14)
         heading, heads, bullet = self.C.revision_title, self.C.revision_heads, self.C.revision_bullet
 
         def op(cv, n, total):
             text(cv, heading, 54.0, 94.49, 15.96, True)
-            y = 138.14
+            y = table_top
             for i, h in enumerate(heads):
                 ctext(cv, h, (xs[i] + xs[i + 1]) / 2, y + 2.64, bold=True)
             for r in rows:
@@ -272,11 +283,11 @@ class CoverDoc:
                         ctext(cv, v, (xs[i] + xs[i + 1]) / 2, y + 2.96)
                 text(cv, bullet, 242.2, y + 2.1, 12)
                 text(cv, r["changes"], 255.65, y + 2.96)
-            bottom = 138.14 + 16.32 * (len(rows) + 1)
+            bottom = table_top + 16.32 * (len(rows) + 1)
             for i in range(len(rows) + 2):
-                hline(cv, 138.14 + 16.32 * i, 54.48 - 0.24, 540.94 + 0.24)
+                hline(cv, table_top + 16.32 * i, 54.48 - 0.24, 540.94 + 0.24)
             for x in xs:
-                vline(cv, x, 138.14, bottom)
+                vline(cv, x, table_top, bottom)
 
         p.ops.append(op)
 
@@ -285,7 +296,10 @@ class CoverDoc:
         self.toc["s1"] = self.toc["t1"] = len(self.pages)
         d = self.d
         xs = [74.54, 123.98, 216.05, 322.51, 520.9]
-        n_rows = max(30, len(d["reports"]))
+        n_rows = max(self._opt("reports_min_rows", 30), len(d["reports"]))
+        heading_top = self._opt("section_heading_top", 98.48)
+        table_top = self._opt("reports_table_top", 128.06)
+        head_h = self._opt("reports_header_height", 29.16)
         # 原始列高：15.24 / 15.12 交錯
         base = [15.24, 15.12, 15.12, 15.12, 15.12, 15.24, 15.15, 15.12, 15.12, 15.24, 15.12, 15.12, 15.12, 15.24,
                 15.12, 15.12, 15.12, 15.24, 15.14, 15.12, 15.12, 15.24, 15.12, 15.12, 15.12, 15.12, 15.24, 15.12,
@@ -295,12 +309,14 @@ class CoverDoc:
         caption = self.fmt(self.C.tables[0])
 
         def op(cv, n, total):
-            self._heading_draw(cv, 1, heading, 98.48)
-            top = 128.06
-            shade(cv, xs[0] + 0.24, top + 0.24, xs[-1] - 0.24, top + 29.16 - 0.24)
+            self._heading_draw(cv, 1, heading, heading_top)
+            top = table_top
+            shade(cv, xs[0] + 0.24, top + 0.24, xs[-1] - 0.24, top + head_h - 0.24)
+            # 表頭文字垂直置中（內建高度 29.16 時與原範本座標相同）
+            label_top = 137.78 if head_h == 29.16 and top == 128.06 else top + (head_h - 15.12) / 2 + 2.64
             for i, h in enumerate(heads):
-                ctext(cv, h, (xs[i] + xs[i + 1]) / 2, 137.78)
-            y = top + 29.16
+                ctext(cv, h, (xs[i] + xs[i + 1]) / 2, label_top)
+            y = top + head_h
             lines = [top, y]
             for i in range(n_rows):
                 vals = [str(i + 1)] + (list(d["reports"][i]) if i < len(d["reports"]) else ["", "", ""])
@@ -399,17 +415,19 @@ class CoverDoc:
         heading = self.fmt(self.C.headings[num - 1])
         narrative = self.P.report.narrative
 
+        shift = self._head_shift
+
         def op(cv, n, total):
-            self._heading_draw(cv, num, heading, top)
+            self._heading_draw(cv, num, heading, top + shift)
             if narrative:
                 for i, s in enumerate(wrap(summary, 487.18)):
-                    text(cv, s, 54.0, 131.06 + 14.64 * i)
+                    text(cv, s, 54.0, 131.06 + shift + 14.64 * i)
 
         p.ops.append(op)
         if not narrative:
             return p, self.C.layout.record_table_top_without_narrative
         extra = 14.64 * (len(wrap(summary, 487.18)) - 1)
-        return p, 158.18 + extra
+        return p, 158.18 + shift + extra
 
     def _record_rows(self, block, records, photo=None):
         """一個紀錄區塊（每筆一個區段標題 + 各欄位）的表格列；沒有紀錄時畫一筆全部 N/A。
@@ -454,7 +472,7 @@ class CoverDoc:
         heading = self.fmt(self.C.headings[3])
         count_lines = [self.fmt(s) for s in self.C.alarm_count_lines]
         if self.P.report.alarm_counts:
-            first_top = 174.62
+            first_top = 174.62 + self._head_shift
         else:  # 沒有 New / Known / False 計數：表格從 cover.layout 指定的位置開始
             first_top = self.C.layout.true_alarm_table_top_without_counts
         records = d["true_alarms"] or [None]
@@ -466,9 +484,9 @@ class CoverDoc:
 
             def op(cv, n, total, first=first):
                 if first:
-                    self._heading_draw(cv, 4, heading, 101.12)
+                    self._heading_draw(cv, 4, heading, self._opt("section_heading_top", 101.12))
                     for i, s in enumerate(count_lines):
-                        text(cv, s, 54.0, _nth(COUNT_TOPS, i, 14.64))
+                        text(cv, s, 54.0, _nth(COUNT_TOPS, i, 14.64) + self._head_shift)
 
             p.ops.append(op)
             r = rec or {}

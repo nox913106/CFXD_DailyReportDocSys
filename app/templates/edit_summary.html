@@ -1,0 +1,21 @@
+{% extends "report_base.html" %}
+{% block tab %}
+<form method="post" data-dirty-guard {% if report.editable %}data-autosave data-updated="{{ report.updated_at.isoformat() if report.updated_at }}"{% endif %}>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p class="hint">這裡的內容會印在截圖報告最後的「{{ summary.title }}」章節。一行一則條列，不用自己打項目符號。
+    複製前一份正式日報建立新日報時會一併帶入，請確認每一項是否仍符合今天的狀況。</p>
+  {% for g in summary.groups %}
+  <section class="card">
+    <h3>{{ g.title }}</h3>
+    {% for item in g['items'] %}
+    {% set key = g.title ~ ' / ' ~ item %}
+    {% set text = values.get(key, '') %}
+    <label class="wide summary-item">{{ item }}
+      <textarea name="{{ field_id(key) }}" rows="{{ [text.count('\n') + 2, 4]|max }}" maxlength="{{ max_length }}" {{ 'disabled' if not report.editable }}>{{ text }}</textarea>
+    </label>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  {% if report.editable %}<div class="sticky-save"><span class="autosave-status hint" data-autosave-status>每分鐘自動儲存</span><button type="submit">儲存</button></div>{% endif %}
+</form>
+{% endblock %}
