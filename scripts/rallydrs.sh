@@ -2126,6 +2126,30 @@ profile_check_uninstalled() {  # 尚未安裝的專案：用這台主機已安�
   info "代號 $id；沒有做任何變更（新專案安裝：sudo rallydrs --project $P install --profile $id --profile-dir $src）"
 }
 
+refresh_assembled_profile() {  # scripts/partial-profile.sh 組合的設定檔：升級後用新版的格式與主機上的範本重新組合
+  local tpl="$P_INST/templates/checklist.xlsx" work
+  [[ -n "$PROFILE_DIR" && -f "$PROFILE_DIR/assembled.json" && -f "$P_CODE/app/profile/partial/$PROFILE/profile.toml" ]] || return 0
+  if [[ ! -f "$tpl" ]]; then warn "沒有 CheckList 範本，沿用原本的文件格式設定檔"; return 0; fi
+  work="$(mktemp -d)"
+  as_user cat "$tpl" > "$work/checklist.xlsx" || { rm -rf "$work"; warn "讀不到 $tpl，沿用原本的文件格式設定檔"; return 0; }
+  chown -R nobody "$work"
+  if ! runuser -u nobody -- env -i -C "$P_CODE" PATH=/usr/bin:/bin HOME=/ LANG=C.UTF-8 "$P_VENV/bin/python" -I -c \
+      'import sys; sys.path.insert(0, "tools/checklist"); import assemble; assemble.assemble(sys.argv[1], sys.argv[2], sys.argv[3])' \
+      "$PROFILE" "$work/checklist.xlsx" "$work/profile"; then
+    rm -rf "$work"; warn "無法重新組合文件格式設定檔，沿用原本的"; return 0
+  fi
+  if diff -rq "$work/profile" "$PROFILE_DIR" >/dev/null 2>&1; then rm -rf "$work"; return 0; fi
+  step "文件格式設定檔 $PROFILE：依新版格式重新組合"
+  stage_profile "$work/profile"
+  rm -rf "$work"
+  if ! profile_validate "$P_PROFILE_STAGE" "$PROFILE" >/dev/null; then
+    rm -rf "$P_PROFILE_STAGE"; PROFILE_STAGED=0
+    warn "新組合的文件格式設定檔有錯誤，沿用原本的"
+    return 0
+  fi
+  swap_profile keep  # 升級失敗退回舊版程式時，設定檔也要退回（upgrade_failed）
+}
+
 swap_profile() {  # 這次已檢查的 profile.new 換成 /etc/rallydrs/<p>/profile（呼叫前停止服務，之後重新啟動）
   # swap_profile keep：原本的目錄留在 profile.old，成功後 finish_profile_swap 刪除、失敗時 revert_profile_swap 放回
   [[ "${PROFILE_STAGED:-0}" == 1 && -d "$P_PROFILE_STAGE" ]] || return 0
@@ -3525,6 +3549,7 @@ cmd_post_upgrade() {
   upgrade_protocol_guard "$rev_before"
   stop_project_units
   setup_project_dirs
+  is_portal_p || refresh_assembled_profile
   write_app_env
   if ! is_portal_p && [[ -z "$PROFILE" ]]; then
     upgrade_failed "$rev_before" "沒有文件格式設定檔：在 $P_CONF 加上 PROFILE=<設定檔代號>（客戶自有的設定檔另加 PROFILE_DIR=$P_PROFILE_DIR 並放入設定檔）"
@@ -3532,6 +3557,7 @@ cmd_post_upgrade() {
   is_portal_p || check_profile_loads || upgrade_failed "$rev_before" "文件格式設定檔 $PROFILE 無法載入（見上方訊息）"
   save_project_conf
   ( db_migrate ) || upgrade_failed "$rev_before"
+  finish_profile_swap
   write_project_nginx
   start_project_units
   clear_pdf_cache
@@ -3574,6 +3600,7 @@ upgrade_failed() {  # upgrade_failed <升級前的結構版本> [原因]：資�
   local rev_before="$1" why="${2:-資料庫結構升級失敗}" from="${DR_UPGRADE_FROM:-}" rev_now
   rev_now="$(psql_q "SELECT version_num FROM alembic_version" "$P_DB" 2>/dev/null || true)"
   # 結構升級在單一交易中執行，失敗時資料庫維持原本的版本：退回升級前的程式，服務以原本的版本恢復
+  revert_profile_swap
   if [[ -n "$from" && "$rev_now" == "$rev_before" && "$from" != "$(git -C "$P_CODE" rev-parse HEAD 2>/dev/null)" ]] \
      && git -C "$P_CODE" cat-file -e "$from^{commit}" 2>/dev/null; then
     warn "$why（資料庫維持原本的版本 ${rev_before:-?}）：程式退回升級前的 ${from:0:7}"

@@ -4,7 +4,7 @@
 
 ## 1. TotalEnergies 日報上線
 
-**狀態**：程式已在 v5.12.0 完成。TE 的格式（設定檔、種子檔）放在主機的 `/etc/rallydrs/te/profile/`（不公開，不放進 repo）。
+**狀態**：v5.13.0 起 TE 的格式在版本庫（`app/profile/partial/te/`），檢查清單由主機上的 CheckList 範本產生（`scripts/partial-profile.sh`）。
 
 **上線前**：
 

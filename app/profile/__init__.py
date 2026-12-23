@@ -3,6 +3,7 @@
 - 每個程序只載入一個設定檔，在 create_app 中選定（DR_PROFILE / DR_PROFILE_DIR），之後不能更換；
   內容是凍結的 dataclass，存在 app.extensions["profile"]。
 - 內建設定檔在 app/profile/builtin/<id>/；客戶自有（不公開）的設定檔放在主機的 /etc/rallydrs/<專案>/profile/。
+- app/profile/partial/<id>/ 是只有格式的部分設定檔（沒有檢查清單），由 scripts/partial-profile.sh 和 CheckList 範本組合後放到主機。
 - 設定檔只有資料（TOML 與 JSON），不載入或執行任何程式碼。
 - 資料庫以 app_setting 的 profile_id 綁定設定檔，不符時拒絕啟動（見 check_binding）。
 

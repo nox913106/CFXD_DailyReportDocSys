@@ -13,7 +13,18 @@
 | 種類 | 位置 | 說明 |
 |---|---|---|
 | 內建 | `app/profile/builtin/<代號>/`（repo 內） | 內容已公開的格式，目前只有 `cfxd` |
-| 主機 | `/etc/rallydrs/<專案>/profile/`（root:rallydrs_<專案>，目錄 0750、檔案 0640） | 客戶自有、不公開的格式（例如 TE），會一起備份 |
+| 主機 | `/etc/rallydrs/<專案>/profile/`（root:rallydrs_<專案>，目錄 0750、檔案 0640） | 客戶自有、不公開的格式（含由下列「部分」組合出來的），會一起備份 |
+| 部分 | `app/profile/partial/<代號>/`（repo 內，只有格式） | 格式可公開、檢查清單（設備清冊）不可公開的客戶（`te`） |
+
+部分設定檔由主機上的 CheckList 範本產生檢查清單後，放進上表的「主機」目錄：
+
+```bash
+# 安裝（專案尚未安裝時）或更換範本 / 套用新版格式（已安裝時），同一行
+sudo bash /opt/rallydrs/cfxd/scripts/partial-profile.sh te /path/to/CheckList.xlsx
+```
+
+用的是哪個專案目錄的腳本，格式就以那個專案目前的版本為準（先升級它）。之後 `rallydrs --project te upgrade`
+（或後台的升級按鈕）會在格式有變時，用主機上的範本重新組合。已經寫進資料庫的檢查項目不會因此改動。
 
 **repo 是公開的**：客戶的範本、PDF、真實資料與不公開的文字一律不能放進 repo，只能放在主機的設定檔目錄。
 服務帳號可以寫入的設定檔目錄或檔案，正式環境拒絕載入。
