@@ -27,4 +27,21 @@
     {% endfor %}
   </table></div>
 </section>
+<section class="card" id="logos">
+  <h3>專案卡片 Logo</h3>
+  <p class="hint">顯示在「我的專案」卡片上，只有能進該專案的人看得到。接受 PNG、JPG、WebP（2 MB 以內，建議透明背景）；
+    圖檔只存在這台主機，完整備份會包含。</p>
+  {% for it in items %}
+  <form class="logo-row" method="post" enctype="multipart/form-data" action="{{ url_for('portal.project_logo', code=it.p.code) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <b>{{ it.p.name }}</b>
+    <span class="logo-preview">{% if it.logo %}<img src="{{ it.logo }}" alt="{{ it.p.name }}">{% else %}<span class="hint">尚未上傳</span>{% endif %}</span>
+    <input type="file" name="logo" accept="image/png,image/jpeg,image/webp" class="file-input">
+    <button type="submit" class="small">上傳</button>
+    {% if it.logo %}<button type="submit" class="small secondary" name="remove" value="1">移除</button>{% endif %}
+  </form>
+  {% else %}
+  <p class="hint">還沒有登記任何專案。</p>
+  {% endfor %}
+</section>
 {% endblock %}

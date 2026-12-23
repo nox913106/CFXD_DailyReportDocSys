@@ -9,9 +9,11 @@
 <div class="project-cards">
   {% for it in items %}
   <section class="card project-card state-{{ it.state }}">
+    <div class="logo">{% if it.logo %}<img src="{{ it.logo }}" alt="{{ it.p.name }}">{% else %}<span class="initials">{{ it.p.code|upper }}</span>{% endif %}</div>
+    <div class="body">
     <h3>{{ it.p.name }} <small class="code">{{ it.p.code }}</small></h3>
     <p class="host">{{ it.p.host }}{% if it.p.ip_url %}<br><span class="hint">IP 備援：{{ it.p.ip_url[8:] }}</span>{% endif %}</p>
-    <p class="role">{{ it.role }}</p>
+    <p class="role"><span>{{ it.role }}</span></p>
     {% if it.state == 'ldap' %}
       <p class="hint">此專案尚未改用入口登入</p>
       {% if it.p.url_here() %}<p><a class="button secondary" href="{{ it.p.url_here() }}/">到原網址登入</a></p>
@@ -20,10 +22,11 @@
       <p class="hint">此專案版本與入口不相容，請洽平台管理員。</p>
     {% else %}
       {% if it.state == 'unknown' %}<p><span class="sev sev-warn chip">狀態未知</span></p>{% endif %}
-      <p class="actions"><a class="button" href="{{ it.enter }}">進入</a>
+      <p class="actions"><a class="button enter" href="{{ it.enter }}">進入</a>
         {% if it.bo %}<a class="button secondary" href="{{ it.backoffice }}">後台</a>{% endif %}
         {% if it.help %}<a class="card-help" href="{{ it.help }}">教學</a>{% endif %}</p>
     {% endif %}
+    </div>
   </section>
   {% endfor %}
 </div>

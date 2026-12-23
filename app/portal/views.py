@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
-from flask import (Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, session,
+from flask import (Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, send_file, session,
                    url_for)
 from flask_login import current_user
 from sqlalchemy import text as sql_text
@@ -24,7 +24,7 @@ from .. import ai_providers as prov
 from .. import db, hostreport, naming, security, sysconf
 from ..models import (FRONT_ONLY, AuditLog, HostAnalysis, PortalGrant, PortalProject, TicketIssue, User,
                       UserSession)
-from . import grants, registry, tickets
+from . import grants, logos, registry, tickets
 
 bp = Blueprint("portal", __name__)
 
@@ -153,6 +153,11 @@ def card_state(proj):
     return "ok"
 
 
+def _logo_url(code):
+    v = logos.version(code)
+    return url_for("portal.logo", code=code, v=v) if v else None
+
+
 def _cards(user):
     out = []
     for proj in registry.projects():
@@ -163,7 +168,8 @@ def _cards(user):
         out.append({"p": proj, "role": proj.role_label(role) + ("・系統管理員" if sa else ""), "bo": proj.bo_ok(role, sa),
                     "state": card_state(proj), "enter": url_for("portal.go", code=proj.code, bo="0"),
                     "backoffice": url_for("portal.go", code=proj.code, bo="1"),
-                    "help": url_for("portal.go", code=proj.code, bo="0", to="/help") if proj.tutorials else None})
+                    "help": url_for("portal.go", code=proj.code, bo="0", to="/help") if proj.tutorials else None,
+                    "logo": _logo_url(proj.code)})
     return out
 
 
@@ -898,8 +904,51 @@ def projects():
         row = db.session.get(PortalProject, code)
         n = PortalGrant.query.filter_by(project=code).count()
         items.append({"p": p, "state": card_state(p) if p.ok else "error", "row": row, "grants": n,
-                      "last": _last_contact(code)})
+                      "last": _last_contact(code), "logo": _logo_url(code)})
     return render_template("projects.html", tab="projects", items=items)
+
+
+@bp.get("/logo/<code>")
+def logo(code):
+    """專案卡片的 Logo：只給能進這個專案的帳號（和以後台身分登入的平台管理員），其他人一律 404。"""
+    if not current_user.is_authenticated:
+        abort(404)
+    proj = registry.get(code)
+    admin = current_user.is_admin and not session.get(FRONT_ONLY)
+    if not admin and (proj is None or grants.entry_for(current_user, proj) is None):
+        abort(404)
+    if logos.version(code) is None:
+        abort(404)
+    resp = send_file(logos.path(code), mimetype="image/png")
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+@bp.post("/admin/settings/projects/<code>/logo")
+def project_logo(code):
+    deny = _require_platform_admin()
+    if deny:
+        return deny
+    if code not in registry.load_all() or logos.path(code) is None:
+        abort(404)
+    if request.form.get("remove"):
+        if logos.remove(code):
+            db.session.add(AuditLog(action="project_logo", actor_id=current_user.id, target=code, detail="移除"))
+            db.session.commit()
+            flash(f"已移除 {code} 的 Logo", "ok")
+    else:
+        f = request.files.get("logo")
+        try:
+            if f is None or not f.filename:
+                raise logos.LogoError("請選擇圖檔")
+            logos.save(code, f.stream)
+        except logos.LogoError as e:
+            flash(str(e), "error")
+        else:
+            db.session.add(AuditLog(action="project_logo", actor_id=current_user.id, target=code, detail="上傳"))
+            db.session.commit()
+            flash(f"已更新 {code} 的 Logo", "ok")
+    return redirect(url_for("portal.projects") + "#logos", 303)
 
 
 @bp.get("/admin/settings/delegations-overview")
