@@ -1,6 +1,6 @@
 profile_format = 1
 id = "te"
-version = "1.0.0"
+version = "1.0.1"
 
 [identity]
 display_name   = "TotalEnergies"
@@ -50,7 +50,7 @@ show_location  = true
 
 [workbook]
 template_display_name = "Yunlin OWF Managed services Daily Inspection CheckList.xlsx"
-import_glob           = "*Yunlin_OWF_Managed_services_Daily_Inspection_CheckList*.xlsx"
+import_glob           = "*Yunlin OWF Managed services_Daily Inspection CheckList*.xlsx"
 print_sheets   = ["Alarm Summary", "Summary", "Software", "Physical devices"]
 checklist_outline = "CheckList"
 docno_scan_rows   = 8
@@ -248,7 +248,7 @@ type = "te-daily-report-check"
 import_docno_re = 'RT260005-TotalE(?:nergies|ngrgies)-RP-\d{6}'
 
 [pdf]
-filename = "Yunlin_OWF_Managed_services-{seq:07d}_{revision}_{purpose}_{date}_Yunlin_OWF_Managed_services_Daily_Work_Report.pdf"
+filename = "Yunlin OWF Managed services-{seq:07d}_{revision}_{purpose}_{date}_Yunlin OWF Managed services Daily Work Report.pdf"
 purpose_fallback = "IFI"
 title = "{doc_no} Yunlin OWF Managed services Daily Work Report"
 reissued_by = "TotalEnergies Daily Report System"
